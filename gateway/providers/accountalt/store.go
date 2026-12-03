@@ -32,7 +32,7 @@ type Options struct {
 	AccessTTL     time.Duration // default 15m
 	RefreshTTL    time.Duration // default 30d
 	MaxDevices    int           // default 5
-	Iterations    int           // PBKDF2 iterations, default 210000 (tests lower it)
+	Iterations    int           // PBKDF2 iterations, default 600000 (tests lower it)
 	RatePerMinute int           // per-IP rate limit on sensitive endpoints, default 10
 	RateBurst     int           // default 10
 	DeleteGrace   time.Duration // delete grace period (v1.1): negative = unset, falls back to default 14d; 0 = delete immediately; capped at 30d
@@ -52,7 +52,7 @@ func (o *Options) fillDefaults() {
 		o.MaxDevices = 5
 	}
 	if o.Iterations <= 0 {
-		o.Iterations = 210000
+		o.Iterations = DefaultIterations
 	}
 	if o.RatePerMinute <= 0 {
 		o.RatePerMinute = 10
@@ -88,6 +88,9 @@ const (
 	StatusPendingDel   = "PENDING_DELETE"
 	StatusDeleted      = "DELETED"
 	DefaultDeleteGrace = 14 * 24 * time.Hour
+
+	// DefaultIterations PBKDF2 iteration count default (OWASP 2023 password storage: 600,000 for PBKDF2-HMAC-SHA256).
+	DefaultIterations = 600000
 )
 
 type altSession struct {

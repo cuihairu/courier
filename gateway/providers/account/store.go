@@ -29,7 +29,7 @@ type Options struct {
 	AccessTTL     time.Duration // default 15m
 	RefreshTTL    time.Duration // default 30d
 	MaxDevices    int           // default 5
-	Iterations    int           // PBKDF2 iterations, default 210000 (tests lower it)
+	Iterations    int           // PBKDF2 iterations, default 600000 (tests lower it)
 	RatePerMinute int           // per-IP rate limit on sensitive endpoints, default 10
 	RateBurst     int           // default 10
 	DeleteGrace   time.Duration // delete grace period (v1.1): negative = unset, falls back to default 14d; 0 = EMAIL also deletes immediately; capped at 30d (clamped by the admin face)

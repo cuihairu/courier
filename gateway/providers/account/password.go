@@ -11,8 +11,8 @@ import (
 // AlgoPBKDF2SHA256 credential algorithm identifier (contract auth.md: account_credentials.algo).
 const AlgoPBKDF2SHA256 = "PBKDF2-SHA256"
 
-// DefaultIterations PBKDF2 iteration count default (tests lower it via Options).
-const DefaultIterations = 210000
+// DefaultIterations PBKDF2 iteration count default (OWASP 2023 password storage: 600,000 for PBKDF2-HMAC-SHA256; tests lower it via Options).
+const DefaultIterations = 600000
 
 const saltLen = 16
 const hashLen = 32

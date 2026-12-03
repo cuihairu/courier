@@ -50,7 +50,7 @@
 | --- | --- |
 | `accountId` | → accounts.id |
 | `passwordHash` / `salt` | PBKDF2-HMAC-SHA256 存储;**禁止明文、禁止可逆** |
-| `algo` / `iterations` | 算法标识与迭代数(如 `PBKDF2-SHA256` / `210000`) |
+| `algo` / `iterations` | 算法标识与迭代数(如 `PBKDF2-SHA256` / `600000`) |
 | `updatedAt` | 密码变更时间 |
 
 `GUEST` 账号无凭证行;`bind` 成功后写入。`OAUTH` 账号同样无凭证行(身份映射在 [oauth.md](./oauth.md) `account_identities`,不在本表)。

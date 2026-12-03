@@ -50,7 +50,7 @@ Four tables; the fields are the contract's wording (implementations choose their
 | --- | --- |
 | `accountId` | → accounts.id |
 | `passwordHash` / `salt` | PBKDF2-HMAC-SHA256 storage; **plaintext forbidden, reversible forbidden** |
-| `algo` / `iterations` | Algorithm identifier and iteration count (e.g. `PBKDF2-SHA256` / `210000`) |
+| `algo` / `iterations` | Algorithm identifier and iteration count (e.g. `PBKDF2-SHA256` / `600000`) |
 | `updatedAt` | Time of the password change |
 
 `GUEST` accounts have no credential row; one is written after a successful `bind`. `OAUTH` accounts likewise have no credential row (the identity mapping lives in [oauth.md](./oauth.md) `account_identities`, not in this table).
