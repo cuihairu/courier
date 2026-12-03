@@ -1,6 +1,6 @@
-// L2 Service:小助手客户端(契约 assistant.md Frozen v1)。POST /v1/assistant/query(全 Bearer)。
-// 未命中不是错误:返回 matched=false 的结果对象,UI 据此引导转人工;
-// 501 能力未接 → null(隐藏小助手入口,能力安静地不存在);无本地缓存(即席查询)。
+// L2 Service: assistant client (contract assistant.md Frozen v1). POST /v1/assistant/query (all Bearer).
+// No match is not an error: a result object with matched=false is returned, and the UI guides the user to a human agent accordingly;
+// 501 capability not wired → null (hide the assistant entry, the capability quietly does not exist); no local cache (an on-the-spot query).
 #ifndef COURIER_SERVICE_ASSISTANT_SERVICE_HPP
 #define COURIER_SERVICE_ASSISTANT_SERVICE_HPP
 
@@ -14,7 +14,7 @@
 
 namespace courier {
 
-/// 知识条目快照(命中时原样返回;契约:不改写)。
+/// Knowledge entry snapshot (returned verbatim on a match; contract: no rewriting).
 struct AssistantAnswerDto {
     std::string id;
     std::string question;
@@ -22,7 +22,7 @@ struct AssistantAnswerDto {
     std::optional<std::vector<std::string>> keywords;
 };
 
-/// 查询结果:matched=false 时 answer 缺省且 suggestTransfer=true(未命中不是错误)。
+/// Query result: when matched=false, answer is absent and suggestTransfer=true (a no-match is not an error).
 struct AssistantQueryDto {
     bool matched = false;
     std::optional<AssistantAnswerDto> answer;
@@ -58,8 +58,8 @@ class AssistantService {
 public:
     explicit AssistantService(ApiClient* api) : api_(api) {}
 
-    /// 提问(1-500 字符;空/超长 = 使用方错误,服务端 400)。
-    /// 未命中 → matched=false + suggestTransfer=true;UI 据此调 Support 域提单转人工。
+    /// Ask a question (1-500 chars; empty/too long = consumer error, server returns 400).
+    /// No match → matched=false + suggestTransfer=true; the UI calls the Support domain to file a ticket and transfer to a human accordingly.
     ServiceOutcome<std::optional<AssistantQueryDto>> query(const std::string& text) {
         json::Value body = json::Value::object();
         body.set("text", json::Value::str(text));
@@ -70,9 +70,9 @@ public:
             result.data = decode_assistant_query(out.data);
         } else if (is_capability_disabled(out.error)) {
             result.ok = true;
-            result.data = std::nullopt;  // 契约:能力未接 → 隐藏小助手入口
+            result.data = std::nullopt;  // contract: capability not wired → hide the assistant entry
         } else {
-            result.error = out.error;  // 参数/限流/网络照常返给调用方
+            result.error = out.error;  // argument/rate-limit/network errors return to the caller as usual
         }
         return result;
     }

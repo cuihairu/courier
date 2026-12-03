@@ -1,6 +1,6 @@
-// L2 Core 身份域(契约 auth.md F1–F4 + v1.1 注销)。register/login/guest 匿名,bind 需 Bearer;
-// 成功响应一律是新会话(bind 除外:返回账号)——经 onSession 交还持有方落库。
-// restore(冷启动恢复)、refresh 轮换、登出吊销归 SessionService。
+// L2 Core identity domain (contract auth.md F1–F4 + v1.1 account deletion). register/login/guest are
+// anonymous, bind needs Bearer; every success response is a new session (except bind, which returns
+// the account) — handed to the owner via onSession for storage. restore/refresh rotation/logout revocation: SessionService.
 import type { ApiClient } from "./apiClient.ts";
 import type {
   AccountDto,
@@ -25,64 +25,64 @@ export class IdentityService {
     this.onSession = onSession;
   }
 
-  /** 邮箱+密码注册并登录(F1)。 */
+  /** Email+password register and login (F1). */
   async register(request: CredentialsRequest): Promise<SessionDto> {
     return await this.send<SessionDto>("POST", "register", request, false);
   }
 
-  /** 邮箱+密码登录(F2)。 */
+  /** Email+password login (F2). */
   async login(request: CredentialsRequest): Promise<SessionDto> {
     return await this.send<SessionDto>("POST", "login", request, false);
   }
 
-  /** 游客登录(F3,按设备幂等:同设备回到同一游客账号)。 */
+  /** Guest login (F3, idempotent per device: the same device lands on the same guest account). */
   async guest(request: GuestRequest): Promise<SessionDto> {
     return await this.send<SessionDto>("POST", "guest", request, false);
   }
 
-  /** 游客账号绑定邮箱(转正,F4;Bearer;返回转正后账号)。 */
+  /** Binds email to a guest account (promotion, F4; Bearer; returns the promoted account). */
   async bind(request: BindRequest): Promise<AccountDto> {
     return await this.send<AccountDto>("POST", "bind", request, true);
   }
 
-  /** refresh 轮换(F5,匿名;响应为轮换后的新会话)。 */
+  /** refresh rotation (F5, anonymous; response is the new session after rotation). */
   async refresh(refreshToken: string): Promise<SessionDto> {
     return await this.send<SessionDto>("POST", "refresh", { refreshToken }, false);
   }
 
-  /** 注销账号(v1.1):受理即吊销全部会话。EMAIL 走宽限期(响应 PENDING_DELETE + 一次性
-   *  cancelToken),GUEST 立即删(响应 DELETED + deletedAt);宽限期内登录被拒。 */
+  /** Deletes the account (v1.1): acceptance revokes all sessions. EMAIL goes through a grace period
+   *  (response PENDING_DELETE + one-time cancelToken), GUEST is deleted at once (response DELETED + deletedAt); login is refused during the grace period. */
   async deleteAccount(): Promise<DeleteAccountResult> {
     return await this.api.request<DeleteAccountResult>(
       "POST", prefix + "account/delete", undefined, true);
   }
 
-  /** 宽限期内撤销注销(v1.1,匿名):cancelToken 一次性;已吊销会话不恢复,需重登。 */
+  /** Cancels deletion within the grace period (v1.1, anonymous): cancelToken is one-time; already-revoked sessions are not restored, a new login is required. */
   async cancelDelete(cancelToken: string): Promise<void> {
     await this.api.request<unknown>(
       "POST", prefix + "account/delete/cancel", { cancelToken }, false);
   }
 
-  /** 第三方凭证换会话(v1.1 oauth.md):无匹配即创建 type=OAUTH 账号,命中即登录
-   *  同账号(每次签发新会话)。OAUTH_IDENTITY_INVALID → 引导重新授权,不自动重试;
-   *  OAUTH_PROVIDER_UNKNOWN → 该登录方式不可用(可能未配置),不展示对应入口。 */
+  /** Exchanges a third-party credential for a session (v1.1 oauth.md): no match creates a type=OAUTH account, a hit
+   *  logs into that same account (a new session is issued each time). OAUTH_IDENTITY_INVALID → guide re-authorization,
+   *  never auto retry; OAUTH_PROVIDER_UNKNOWN → this login method is unavailable (possibly unconfigured), hide its entry. */
   async oauthExchange(request: OAuthExchangeRequest): Promise<SessionDto> {
     return await this.send<SessionDto>("POST", "oauth/exchange", request, false);
   }
 
-  /** 绑定第三方身份到当前账号(v1.1 oauth.md;Bearer):供下次一键登录。
-   *  OAUTH_IDENTITY_TAKEN → 该身份已绑定其他账号,可引导改用该账号登录。 */
+  /** Binds a third-party identity to the current account (v1.1 oauth.md; Bearer): for one-tap login next time.
+   *  OAUTH_IDENTITY_TAKEN → this identity is already bound to another account; guide the user to sign in with that account. */
   async oauthBind(provider: string, token: string): Promise<OAuthBindingDto> {
     return await this.send<OAuthBindingDto>("POST", "oauth/bind", { provider, token }, true);
   }
 
-  /** 解绑指定提供方(v1.1 oauth.md;Bearer,幂等;解绑不影响账号本身)。 */
+  /** Unbinds a given provider (v1.1 oauth.md; Bearer, idempotent; unbinding does not affect the account itself). */
   async oauthUnbind(provider: string): Promise<void> {
     await this.api.request<unknown>(
       "DELETE", prefix + "oauth/bindings/" + encodeURIComponent(provider), undefined, true);
   }
 
-  /** 当前账号已绑定列表(v1.1 oauth.md;Bearer;按 createdAt 升序,不返回 subject)。 */
+  /** List of bindings on the current account (v1.1 oauth.md; Bearer; ascending by createdAt, subject is not returned). */
   async oauthBindings(): Promise<OAuthBindingListDto> {
     return await this.api.request<OAuthBindingListDto>(
       "GET", prefix + "oauth/bindings", undefined, true);

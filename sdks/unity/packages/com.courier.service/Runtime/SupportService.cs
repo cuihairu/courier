@@ -1,5 +1,5 @@
-// M2 客服域客户端(契约 support.md:玩家侧工单/消息/FAQ)。
-// 坐席回复的实时感知走 messages 通道(见 SseParser);通道关闭 → 拉取详情兜底。
+// M2 customer-support domain client (contract support.md: player-side tickets/messages/FAQ).
+// Real-time awareness of agent replies rides the messages channel (see SseParser); when the channel closes, fetching the detail is the fallback.
 using System.Threading;
 using System.Threading.Tasks;
 using Courier.Core;
@@ -16,7 +16,7 @@ namespace Courier.Service
             _api = api;
         }
 
-        /// <summary>提单(category 可空 = OTHER);限流超限 typed RATE_LIMITED。</summary>
+        /// <summary>Create a ticket (category nullable = OTHER); throttled limits surface as typed RATE_LIMITED.</summary>
         public async Task<TicketDto> CreateTicketAsync(CreateTicketRequest request,
             CancellationToken ct)
         {
@@ -25,7 +25,7 @@ namespace Courier.Service
             return Json.Deserialize<TicketDto>(json);
         }
 
-        /// <summary>我的工单列表(updatedAt 倒序)。</summary>
+        /// <summary>My ticket list (updatedAt descending).</summary>
         public async Task<PageDto<TicketDto>> ListTicketsAsync(int limit, string cursor,
             CancellationToken ct)
         {
@@ -39,7 +39,7 @@ namespace Courier.Service
             return Json.Deserialize<PageDto<TicketDto>>(json);
         }
 
-        /// <summary>工单详情(ticket + messages 升序);非本人 → typed SUPPORT_TICKET_NOT_FOUND。</summary>
+        /// <summary>Ticket detail (ticket + messages ascending); not owned by the caller → typed SUPPORT_TICKET_NOT_FOUND.</summary>
         public async Task<TicketDetailDto> GetTicketAsync(string ticketId, CancellationToken ct)
         {
             var json = await _api.SendAsync("GET", Prefix + "tickets/" + ticketId, null, true, ct)
@@ -47,7 +47,7 @@ namespace Courier.Service
             return Json.Deserialize<TicketDetailDto>(json);
         }
 
-        /// <summary>追加玩家消息;工单 CLOSED → typed SUPPORT_TICKET_CLOSED(409,不重试)。</summary>
+        /// <summary>Append a player message; ticket CLOSED → typed SUPPORT_TICKET_CLOSED (409, not retried).</summary>
         public async Task<TicketMessageDto> AppendMessageAsync(string ticketId, string body,
             CancellationToken ct)
         {
@@ -56,9 +56,9 @@ namespace Courier.Service
             return Json.Deserialize<TicketMessageDto>(json);
         }
 
-        /// <summary>申请附件直传(v1.1):返回短时效预签名 URL,客户端 PUT 直传存储;
-        /// 超限 409 SUPPORT_ATTACHMENT_LIMIT、超限体积 413 SUPPORT_ATTACHMENT_TOO_LARGE、
-        /// 存储未配置 501 COMMON_CAPABILITY_DISABLED。</summary>
+        /// <summary>Request an attachment direct upload (v1.1): returns a short-lived presigned URL; the client PUTs straight to storage;
+        /// over limit 409 SUPPORT_ATTACHMENT_LIMIT, oversized 413 SUPPORT_ATTACHMENT_TOO_LARGE,
+        /// storage not configured 501 COMMON_CAPABILITY_DISABLED.</summary>
         public async Task<AttachmentUploadResult> RequestAttachmentUploadAsync(string ticketId,
             AttachmentUploadRequest request, CancellationToken ct)
         {
@@ -68,8 +68,8 @@ namespace Courier.Service
             return Json.Deserialize<AttachmentUploadResult>(json);
         }
 
-        /// <summary>提交举报(F45):受理即返回 id;进展不向举报人反馈(防骚扰设计),
-        /// 无查询端点。</summary>
+        /// <summary>Submit a report (F45): the id is returned as soon as it is accepted; progress is never fed back to the reporter (anti-harassment design),
+        /// and there is no query endpoint.</summary>
         public async Task<ReportResult> CreateReportAsync(ReportRequest request,
             CancellationToken ct)
         {
@@ -78,8 +78,8 @@ namespace Courier.Service
             return Json.Deserialize<ReportResult>(json);
         }
 
-        /// <summary>我的处罚列表(F45,issuedAt 倒序;处罚判定与执行全在管理面,
-        /// 此处只读投影)。</summary>
+        /// <summary>My penalty list (F45, issuedAt descending; penalty verdicts and enforcement all happen on the admin face,
+        /// this is a read-only projection).</summary>
         public async Task<PageDto<PenaltyDto>> ListPenaltiesAsync(int limit, string cursor,
             CancellationToken ct)
         {
@@ -92,8 +92,8 @@ namespace Courier.Service
             return Json.Deserialize<PageDto<PenaltyDto>>(json);
         }
 
-        /// <summary>处罚详情(F45,含申诉状态);非本人 / 不存在一律 typed
-        /// SUPPORT_PENALTY_NOT_FOUND(404,不泄露存在性)。</summary>
+        /// <summary>Penalty detail (F45, includes appeal status); not owned by the caller / not found both surface as typed
+        /// SUPPORT_PENALTY_NOT_FOUND (404, does not leak existence).</summary>
         public async Task<PenaltyDto> GetPenaltyAsync(string penaltyId, CancellationToken ct)
         {
             var json = await _api.SendAsync("GET", Prefix + "penalties/" + penaltyId, null, true, ct)
@@ -101,8 +101,8 @@ namespace Courier.Service
             return Json.Deserialize<PenaltyDto>(json);
         }
 
-        /// <summary>提交申诉(F45):每处罚至多一个进行中申诉,重复 → typed
-        /// SUPPORT_APPEAL_EXISTS(409,不重试);判定结果以拉取详情为准。</summary>
+        /// <summary>Submit an appeal (F45): at most one in-flight appeal per penalty, a repeat → typed
+        /// SUPPORT_APPEAL_EXISTS (409, not retried); the verdict is obtained by fetching the detail.</summary>
         public async Task<PenaltyDto> AppealPenaltyAsync(string penaltyId, CancellationToken ct)
         {
             var json = await _api.SendAsync("POST",
@@ -111,7 +111,7 @@ namespace Courier.Service
             return Json.Deserialize<PenaltyDto>(json);
         }
 
-        /// <summary>FAQ 检索(关键词命中为空是常态,不是错误)。</summary>
+        /// <summary>FAQ lookup (an empty keyword hit is the norm, not an error).</summary>
         public async Task<PageDto<FaqDto>> FaqAsync(string keyword, int limit,
             CancellationToken ct)
         {

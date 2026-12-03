@@ -1,6 +1,6 @@
-# 生命周期状态机全事件单测(cocos lifecycle.test.ts 同构):全合法迁移表 +
-# 非法迁移拒绝 + 契约事件面 + 挂起恢复回跳 + 切号检测。
-# 运行(装 Godot 4 后,从仓库根):
+# Full-event lifecycle state-machine unit tests (isomorphic to cocos lifecycle.test.ts): the complete legal
+# transition table + rejection of illegal transitions + the contract event surface + suspend/resume back-jumps + account-switch detection.
+# Run (with Godot 4 installed, from the repo root):
 #   godot --headless --path sdks/godot --script tests/test_lifecycle.gd
 extends SceneTree
 
@@ -33,7 +33,7 @@ func recorder(machine: CourierLifecycle) -> Recorder:
 	return r
 
 
-# 构造到指定状态(cocos machineAt 同构,合法快路径)。
+# Build up to a given state (isomorphic to cocos machineAt, taking the legal fast path).
 func machine_at(state_name: String) -> CourierLifecycle:
 	var m := CourierLifecycle.new()
 	if state_name == "Uninitialized":
@@ -54,7 +54,7 @@ func machine_at(state_name: String) -> CourierLifecycle:
 	if state_name == "PlayerReady":
 		return m
 	if state_name == "SignedOut":
-		m.fire(CourierLifecycle.SIGNED_OUT_TRIGGER)  # 直接从 PlayerReady 登出
+		m.fire(CourierLifecycle.SIGNED_OUT_TRIGGER)  # sign out straight from PlayerReady
 		return m
 	m.fire(CourierLifecycle.SUSPENDED_TRIGGER)
 	if state_name == "Suspended":
@@ -79,33 +79,33 @@ func _init() -> void:
 		["PlayerReady", CourierLifecycle.SIGNED_OUT_TRIGGER, "SignedOut"],
 		["PlayerReady", CourierLifecycle.SUSPENDED_TRIGGER, "Suspended"],
 		["Suspended", CourierLifecycle.RESUME_STARTED, "Resuming"],
-		["Resuming", CourierLifecycle.RESUME_COMPLETED, "PlayerReady"],  # 挂起于 PlayerReady
+		["Resuming", CourierLifecycle.RESUME_COMPLETED, "PlayerReady"],  # suspended from PlayerReady
 		["SignedOut", CourierLifecycle.AUTH_STARTED, "Authenticating"],
 	]
 
-	# ---- 全合法迁移表(architecture.md 状态图) ----
+	# ---- the complete legal transition table (the architecture.md state diagram) ----
 	for row in full_table:
 		var m := machine_at(row[0])
 		var new_state := m.fire(row[1])
 		check(new_state == row[2] and m.state == row[2],
 				"迁移:%s --%s--> %s(实际 %s)" % [row[0], row[1], row[2], m.state])
 
-	# 迁移表与状态图逐条对齐(表外无额外迁移)。
+	# The transition table lines up entry by entry with the state diagram (no extra transitions beyond the table).
 	check(CourierLifecycle.TRANSITIONS.size() + 1 == full_table.size(),
 			"迁移表条目数 = %d(状态图 %d,含 Resuming 特判)" % [
 				CourierLifecycle.TRANSITIONS.size(), full_table.size()])
 
-	# 状态集与契约一致。
+	# The state set matches the contract.
 	check(CourierLifecycle.STATES.size() == 9, "状态集应有 9 态(实际 %d)" % CourierLifecycle.STATES.size())
 
-	# ---- 恢复:回到挂起前状态 ----
+	# ---- resume: back to the pre-suspend state ----
 	var resume := machine_at("Authenticated")
 	resume.fire(CourierLifecycle.SUSPENDED_TRIGGER)
 	resume.fire(CourierLifecycle.RESUME_STARTED)
 	resume.fire(CourierLifecycle.RESUME_COMPLETED)
 	check(resume.state == "Authenticated", "恢复应回到挂起前状态(实际 %s)" % resume.state)
 
-	# ---- 非法迁移拒绝(状态不被非法触发破坏) ----
+	# ---- illegal transitions rejected (the state is not corrupted by an illegal trigger) ----
 	var invalid_table: Array = [
 		["Ready", CourierLifecycle.SUSPENDED_TRIGGER],
 		["Uninitialized", CourierLifecycle.AUTH_STARTED],
@@ -124,7 +124,7 @@ func _init() -> void:
 				"非法迁移:%s --%s--> 应拒绝且状态/事件不变(实际 %s, %s)" % [
 					row[0], row[1], m.state, str(r.events)])
 
-	# ---- 契约事件面 ----
+	# ---- the contract event surface ----
 	var ev := CourierLifecycle.new()
 	var rec := recorder(ev)
 	ev.fire(CourierLifecycle.INIT_STARTED)
@@ -141,14 +141,14 @@ func _init() -> void:
 	check(rec.events[1]["from"] == "PlayerReady" and rec.events[1]["to"] == "Suspended",
 			"suspended 事件 from/to 应正确")
 
-	# token_expired:事件发出但状态不变。
+	# token_expired: the event is emitted but the state is unchanged.
 	var te := machine_at("PlayerReady")
 	var tre := recorder(te)
 	te.raise_token_expired()
 	check(tre.types() == ["lifecycle.token_expired"] and te.state == "PlayerReady",
 			"token_expired 应发事件且状态不变")
 
-	# account_switched:首登不发、切号发、同号重登不发。
+	# account_switched: not emitted on first login, emitted on an account switch, not emitted on re-login with the same account.
 	var sw := CourierLifecycle.new()
 	var swr := recorder(sw)
 	check(not sw.report_account_id("acc_A"), "首次登录不应算切换")
@@ -157,7 +157,7 @@ func _init() -> void:
 	check(swr.types() == ["lifecycle.account_switched"], "切号应发 account_switched")
 	check(not sw.report_account_id("acc_B"), "同号重登不应算切换")
 
-	# onEvent 退订后不再接收。
+	# After an onEvent unsubscribe, nothing is received anymore.
 	var un := CourierLifecycle.new()
 	var seen: Array = []
 	var off := un.on_event(func(e): seen.append(e["type"]))
@@ -169,7 +169,7 @@ func _init() -> void:
 	check(seen.is_empty() and nested.types() == ["lifecycle.initialized"],
 			"退订后不应再接收(实际 %s)" % str(seen))
 
-	# tryFire:非法迁移返回 false、状态不变、不发事件。
+	# tryFire: an illegal transition returns false, leaves the state unchanged, and emits no event.
 	var tf := machine_at("PlayerReady")
 	var tfr := recorder(tf)
 	check(not tf.try_fire(CourierLifecycle.AUTH_STARTED), "tryFire 非法应返回 false")

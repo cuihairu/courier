@@ -11,7 +11,8 @@ import (
 	"testing"
 )
 
-// 测试运行目录 = 本包目录(tools/contractgen),仓库根在其上两级。
+// Test working directory = this package's directory (tools/contractgen); the
+// repo root sits two levels up.
 const repoRoot = "../.."
 
 func readRepoFile(t *testing.T, rel string) []byte {
@@ -33,10 +34,12 @@ func loadErrorsFixture(t *testing.T) errorsFixture {
 	return f
 }
 
-// TestErrorsMarkdownMatchesFixture 冻结文档 ↔ fixture 不漂移:错误码表与域前缀
-// 注册表逐行对齐(顺序、HTTP、retryable)。
+// TestErrorsMarkdownMatchesFixture frozen doc <-> fixture must not drift: the
+// error-code table and the domain prefix registry align row by row (order,
+// HTTP status, retryable).
 func TestErrorsMarkdownMatchesFixture(t *testing.T) {
-	// 事实源是中文契约(i18n 迁移后位于 docs/zh/contract/,root 为英文镜像)。
+	// The fact source is the Chinese contract (after the i18n migration it lives
+	// under docs/zh/contract/; the root paths are the English mirror).
 	md := string(readRepoFile(t, "docs/zh/contract/errors.md"))
 	f := loadErrorsFixture(t)
 
@@ -53,7 +56,7 @@ func TestErrorsMarkdownMatchesFixture(t *testing.T) {
 		}
 	}
 
-	// 域前缀注册表:反引号内大写词序列。
+	// Domain prefix registry: upper-case word sequences inside backticks.
 	prefixRe := regexp.MustCompile("`([A-Z]+)`")
 	var mdPrefixes []string
 	for _, line := range regexp.MustCompile(`(?m)^.*$`).FindAllString(md, -1) {
@@ -69,22 +72,26 @@ func TestErrorsMarkdownMatchesFixture(t *testing.T) {
 	}
 }
 
-// TestErrorCodesWiredOrReserved 错误码接线闭环:errors.json 的每个 code 要么在网关
-// 非测试代码里被引用(已接线),要么在 errors.md「注册保留码」注记里被点名(显式保留)。
-// 两边集合必须相等——新增码忘接线、或接线后忘从注记里摘掉,都在这里失败。
-// 判据说明:只认标识符在聚合层常量表(envelope.go)之外的引用,故 codeTable 里的
-// HTTP 映射不算接线;测试代码不算接线(断言不是运行时行为)。
+// TestErrorCodesWiredOrReserved closes the error-code wiring loop: every code in
+// errors.json is either referenced in non-test gateway code (wired) or named in
+// the "registered reserved codes" annotation of errors.md (explicitly reserved).
+// The two sets must be equal -- adding a code and forgetting to wire it, or
+// wiring one and forgetting to drop it from the annotation, fails here.
+// Criterion note: only identifier references outside the aggregation-layer
+// constant table (envelope.go) count, so the HTTP mapping in codeTable does not
+// count as wiring; test code does not count either (assertions are not runtime
+// behavior).
 func TestErrorCodesWiredOrReserved(t *testing.T) {
 	f := loadErrorsFixture(t)
 
-	// wire code → 聚合层常量名(Code<Name> = "WIRE")。
+	// wire code -> aggregation-layer constant name (Code<Name> = "WIRE").
 	constRe := regexp.MustCompile(`(?m)^\s*(Code[A-Za-z0-9]+)\s*=\s*"([A-Z][A-Z0-9_]*)"`)
 	constOf := map[string]string{}
 	for _, m := range constRe.FindAllStringSubmatch(string(readRepoFile(t, "gateway/aggregation/envelope.go")), -1) {
 		constOf[m[2]] = m[1]
 	}
 
-	// 网关非测试代码里出现过的常量标识符集合。
+	// Set of constant identifiers that appear in non-test gateway code.
 	identRe := regexp.MustCompile(`\bCode[A-Za-z0-9]+\b`)
 	referenced := map[string]bool{}
 	root := filepath.Join(repoRoot, "gateway")
@@ -96,7 +103,7 @@ func TestErrorCodesWiredOrReserved(t *testing.T) {
 			return nil
 		}
 		if filepath.Base(path) == "envelope.go" {
-			return nil // 常量定义与 HTTP 映射表本身,不算引用
+			return nil // constant definitions and the HTTP mapping table itself are not references
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -110,7 +117,7 @@ func TestErrorCodesWiredOrReserved(t *testing.T) {
 		t.Fatalf("遍历 gateway: %v", err)
 	}
 
-	// errors.md「注册保留码」注记点名的码。
+	// Codes named in the "registered reserved codes" annotation of errors.md.
 	reservedRe := regexp.MustCompile("`([A-Z][A-Z0-9_]*)`")
 	reserved := map[string]bool{}
 	for _, line := range strings.Split(string(readRepoFile(t, "docs/zh/contract/errors.md")), "\n") {
@@ -141,7 +148,7 @@ func TestErrorCodesWiredOrReserved(t *testing.T) {
 	}
 }
 
-// TestScopeAndDtoFixtures 完整性。
+// TestScopeAndDtoFixtures integrity checks.
 func TestScopeAndDtoFixtures(t *testing.T) {
 	var sf scopeFixture
 	if err := json.Unmarshal(readRepoFile(t, "docs/contract/fixtures/scope.json"), &sf); err != nil {
@@ -165,8 +172,9 @@ func TestScopeAndDtoFixtures(t *testing.T) {
 	}
 }
 
-// TestGeneratedGdNoSlashComments GDScript 无 // 注释——Go/C 风格会被引擎判为语法错误
-// (SCRIPT ERROR: Unexpected "/" in class body),生成物行首注释必须是 #。
+// TestGeneratedGdNoSlashComments GDScript has no // comments -- Go/C style is a
+// syntax error for the engine (SCRIPT ERROR: Unexpected "/" in class body), so
+// generated line-leading comments must be #.
 func TestGeneratedGdNoSlashComments(t *testing.T) {
 	for rel, want := range generate(repoRoot) {
 		if !strings.HasSuffix(rel, ".gd") {
@@ -180,7 +188,8 @@ func TestGeneratedGdNoSlashComments(t *testing.T) {
 	}
 }
 
-// TestGeneratedFilesInSync 生成物与仓内文件逐字节一致(改 fixture 后需 -write 重新生成)。
+// TestGeneratedFilesInSync generated content must match the in-repo files byte
+// for byte (run -write to regenerate after a fixture change).
 func TestGeneratedFilesInSync(t *testing.T) {
 	files := generate(repoRoot)
 	if len(files) == 0 {
@@ -198,7 +207,8 @@ func TestGeneratedFilesInSync(t *testing.T) {
 	}
 }
 
-// TestGenerateDeterministic 两次生成逐字节一致(防 map 遍历序泄漏进产物)。
+// TestGenerateDeterministic two generations must be byte-identical (guards
+// against map iteration order leaking into the output).
 func TestGenerateDeterministic(t *testing.T) {
 	a := generate(repoRoot)
 	b := generate(repoRoot)
@@ -243,17 +253,20 @@ func strings_contains(s, sub string) bool {
 	return false
 }
 
-// TestCheckOrWriteRoundTrip 生成→落盘→复核全链:临时根上装 fixtures 后
-// -write 生成,再复查应一致(覆盖 checkOrWrite 写与验两分支;漂移分支经
-// 记录型 exit 断言,见 TestCheckOrWriteDriftFatal)。
+// TestCheckOrWriteRoundTrip exercises the full generate -> write to disk ->
+// re-check chain: stage fixtures on a temporary root, generate with -write, then
+// re-check and expect agreement (covers both the write and verify branches of
+// checkOrWrite; the drift branch is asserted through the recording exit, see
+// TestCheckOrWriteDriftFatal).
 func TestCheckOrWriteRoundTrip(t *testing.T) {
 	tmp := t.TempDir()
 	stageFixtures(t, tmp)
-	checkOrWrite(tmp, true)  // 生成落盘(写分支)
-	checkOrWrite(tmp, false) // 复核一致(验分支)
+	checkOrWrite(tmp, true)  // generate to disk (write branch)
+	checkOrWrite(tmp, false) // re-check agreement (verify branch)
 }
 
-// stageFixtures 把仓内契约 fixtures 复制到目标根(临时根驱动生成链的前置)。
+// stageFixtures copies the in-repo contract fixtures into the destination root
+// (precondition for driving the generation chain on a temporary root).
 func stageFixtures(t *testing.T, root string) {
 	t.Helper()
 	for _, f := range []string{"errors.json", "scope.json", "dto.json"} {
@@ -268,8 +281,11 @@ func stageFixtures(t *testing.T, root string) {
 	}
 }
 
-// TestMainWriteMode 覆盖 main():flag 解析 + 写分支(临时根装 fixtures 后 -write)。
-// 不跑仓根校验模式,避免把仓内漂移变成测试进程 os.Exit(漂移由 TestGeneratedFilesInSync 暴露)。
+// TestMainWriteMode covers main(): flag parsing + the write branch (fixtures
+// staged on a temporary root, then -write).
+// It does not run check mode on the repo root, to avoid turning in-repo drift
+// into an os.Exit of the test process (drift is exposed by
+// TestGeneratedFilesInSync instead).
 func TestMainWriteMode(t *testing.T) {
 	tmp := t.TempDir()
 	stageFixtures(t, tmp)
@@ -277,7 +293,7 @@ func TestMainWriteMode(t *testing.T) {
 	os.Args = []string{"contractgen", "-root", tmp, "-write"}
 	defer func() { os.Args = oldArgs }()
 
-	main() // 入口全链:flag.Parse → checkOrWrite(write)
+	main() // entry chain: flag.Parse -> checkOrWrite(write)
 
 	files := generate(tmp)
 	if len(files) == 0 {
@@ -290,13 +306,15 @@ func TestMainWriteMode(t *testing.T) {
 	}
 }
 
-// captureIO 把 exit 换成记录型、stdout/stderr 换成内存管道,执行 action 后
-// 返回记录的退出码与两路输出(fatal 不真退进程;生产 exit = os.Exit 行为不变)。
+// captureIO swaps exit for a recording stub and stdout/stderr for in-memory
+// pipes, runs action, then returns the recorded exit code and both streams
+// (fatal does not really end the process; production exit = os.Exit keeps its
+// behavior).
 func captureIO(t *testing.T, action func()) (code int, stdout, stderr string) {
 	t.Helper()
 	oldExit, oldOut, oldErr := exit, os.Stdout, os.Stderr
 	code = 0
-	exit = func(c int) { code = c } // fatal 尾部调用后返回,不真退
+	exit = func(c int) { code = c } // fatal returns after the tail call, no real exit
 	or, ow, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -325,8 +343,9 @@ func captureIO(t *testing.T, action func()) (code int, stdout, stderr string) {
 	return code, string(o), string(e)
 }
 
-// TestGenerateIncompleteFixtureFatal fixtures 不完整(版本<1/码表空前缀空、dto 缺
-// key):致命退出 1 且信息点名缺哪项——fixture 契约的强制分支。
+// TestGenerateIncompleteFixtureFatal incomplete fixtures (version<1 / empty
+// code table or prefixes / dto missing a key): fatal exit 1 with a message
+// naming the missing item -- the enforced branch of the fixture contract.
 func TestGenerateIncompleteFixtureFatal(t *testing.T) {
 	t.Run("errors 不完整", func(t *testing.T) {
 		tmp := t.TempDir()
@@ -360,7 +379,8 @@ func TestGenerateIncompleteFixtureFatal(t *testing.T) {
 	})
 }
 
-// TestFatalExitsNonZero fatal:stderr 带 contractgen: 前缀写致命信息,退出码 1。
+// TestFatalExitsNonZero fatal: writes the message to stderr with the
+// contractgen: prefix and exits with code 1.
 func TestFatalExitsNonZero(t *testing.T) {
 	code, _, stderr := captureIO(t, func() { fatal("测试触发的致命错误 %d", 42) })
 	if code != 1 {
@@ -371,7 +391,8 @@ func TestFatalExitsNonZero(t *testing.T) {
 	}
 }
 
-// TestReadJSONFatalBranches fixture 缺失与 JSON 损坏:各自致命退出码 1,信息可辨。
+// TestReadJSONFatalBranches missing fixture and corrupt JSON: each one a fatal
+// exit with code 1 and a distinguishable message.
 func TestReadJSONFatalBranches(t *testing.T) {
 	var sink any
 	t.Run("文件缺失", func(t *testing.T) {
@@ -400,8 +421,10 @@ func TestReadJSONFatalBranches(t *testing.T) {
 	})
 }
 
-// TestCamelName 各端枚举成员命名:下划线分段首字母大写、其余小写;空段(首/尾/
-// 连续下划线产生)跳过不产空段;全小写输入同样归一。
+// TestCamelName per-end enum member naming: each underscore-delimited segment
+// gets a capitalized first letter and lower-case rest; empty segments (from
+// leading/trailing/consecutive underscores) are skipped and never emit an empty
+// segment; all-lower-case input is normalized the same way.
 func TestCamelName(t *testing.T) {
 	cases := []struct {
 		wire, want string
@@ -421,8 +444,9 @@ func TestCamelName(t *testing.T) {
 	}
 }
 
-// TestCheckOrWriteReadFatal 读错误(非缺失):生成物落点被目录占据时 ReadFile
-// 报「is a directory」,既非 IsNotExist 也非可写回——校验模式直接致命退出 1。
+// TestCheckOrWriteReadFatal read error (not a missing file): when the generated
+// destination is occupied by a directory, ReadFile reports "is a directory",
+// which is neither IsNotExist nor writable -- check mode fails with exit 1.
 func TestCheckOrWriteReadFatal(t *testing.T) {
 	tmp := t.TempDir()
 	stageFixtures(t, tmp)
@@ -450,8 +474,9 @@ func TestCheckOrWriteReadFatal(t *testing.T) {
 	}
 }
 
-// TestCheckOrWriteUpdate 写模式下内容漂移 = 更新:逐文件报「更新:」后落盘纠正,
-// 结尾报「生成完成。」;复查落盘内容与重新生成逐字节一致。
+// TestCheckOrWriteUpdate in write mode, content drift means update: report each
+// file with an "更新:" line, correct it on disk, then report "生成完成。" at the
+// end; the on-disk content must match a fresh generation byte for byte.
 func TestCheckOrWriteUpdate(t *testing.T) {
 	tmp := t.TempDir()
 	stageFixtures(t, tmp)
@@ -487,8 +512,9 @@ func TestCheckOrWriteUpdate(t *testing.T) {
 	}
 }
 
-// TestCheckOrWriteWriteFatal 写错误:生成物为只读文件时 -write 打不开写句柄,
-// 致命退出 1 且信息点名该文件(root 下权限不拦写,跳过)。
+// TestCheckOrWriteWriteFatal write error: when the generated file is read-only,
+// -write cannot open a write handle; fatal exit 1 naming the file (file
+// permissions do not block writes as root, so skip there).
 func TestCheckOrWriteWriteFatal(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root 不受文件权限约束,无法触发写错误")
@@ -518,12 +544,13 @@ func TestCheckOrWriteWriteFatal(t *testing.T) {
 	}
 }
 
-// TestCheckOrWriteDriftFatal 缺文件与内容漂移:同一轮各命中一支,汇总致命信息
-// 指回 -write(校验模式下重生成;stdout 逐文件行缺失/漂移)。
+// TestCheckOrWriteDriftFatal a missing file and content drift: both branches
+// hit in the same round, with the summary fatal message pointing back to -write
+// (regenerate in check mode; stdout carries per-file missing/drift lines).
 func TestCheckOrWriteDriftFatal(t *testing.T) {
 	tmp := t.TempDir()
 	stageFixtures(t, tmp)
-	checkOrWrite(tmp, true) // 落盘生成物
+	checkOrWrite(tmp, true) // write the generated files to disk
 
 	files := generate(tmp)
 	rels := make([]string, 0, 2)

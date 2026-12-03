@@ -1,5 +1,5 @@
-// herald 单元测试:分页参数校验(limit/cursor)与 fail-closed。
-// 公告可见期/定向过滤契约行为由 e2e/announcements_conformance_test.go 对两个实现跑同一场景。
+// herald unit tests: pagination parameter validation (limit/cursor) and fail-closed.
+// Announcement visibility-window/targeting contract behavior is covered by e2e/announcements_conformance_test.go, running the same scenarios against both implementations.
 package herald
 
 import (
@@ -15,7 +15,7 @@ import (
 
 var baseTime = time.Date(2026, 10, 15, 9, 0, 0, 0, time.UTC)
 
-// passThrough 认证中间件放行(list 本身不查身份,由上游链裁决)。
+// passThrough auth middleware that lets requests through (list itself does not check identity; the upstream chain decides).
 func passThrough(next http.Handler) http.Handler { return next }
 
 func newP(auth func(http.Handler) http.Handler) *AnnouncementProvider {
@@ -51,7 +51,7 @@ func errCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 }
 
 func TestFailClosedWithoutAuth(t *testing.T) {
-	p := newP(nil) // 未注入 RequireAuth:fail-closed
+	p := newP(nil) // RequireAuth not injected: fail-closed
 	if rec := call(t, p, http.MethodGet, "/v1/announcements/", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401(fail-closed)", rec.Code)
 	}

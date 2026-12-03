@@ -1,18 +1,18 @@
-// Package heraldalt 公告第二实现(批次 69,契约 docs/contract/announcement.md)。
+// Package heraldalt second announcements implementation (batch 69, contract docs/contract/announcement.md).
 //
-// 与默认 herald 同一冻结契约,但存储模型刻意不同——证明契约约束的是行为
-// 而非实现:
-//   - herald(读时计算):单切片 append,列表读时线性扫描过滤 + 读时排序
-//   - 本实现(写时索引):map 按 ID 索引(详情 O(1))+ 发布时插入维护
-//     publishedAt 升序切片(列表倒序遍历即契约倒序输出,无读时排序)
+// Same frozen contract as the default herald, but a deliberately different storage model — proof that the contract constrains behavior
+// rather than implementation:
+//   - herald (read-time computation): single slice append; list reads scan and filter linearly + sort at read time
+//   - this implementation (write-time indexing): map indexed by ID (O(1) detail) + insert-time maintenance on publish
+//     of a publishedAt-ascending slice (list traversal in reverse is the contract's descending output; no read-time sort)
 //
-// 可见期/filters 定向匹配/分页/发布校验逐字同源(契约行为);一致性证明:
-// e2e/announcements_conformance_test.go——两实现同一 wire 场景同断言
-// (批次 18/64/67/68 先例)。接入方切换 =
-// {"announcements":{"primary":"herald-alt"}} 一行配置。
+// Visibility window / filters targeting / pagination / publish validation are verbatim identical to the source (contract behavior); consistency proof:
+// e2e/announcements_conformance_test.go — both implementations, same wire scenarios, same assertions
+// (precedent: batches 18/64/67/68). Integrator switch =
+// the one-line config {"announcements":{"primary":"herald-alt"}}.
 //
-// UUIDv7 生成器与 herald/account 包同构实现(跨包不引私有件,仓内先例;
-// 一致性由契约测试守护)。
+// The UUIDv7 generator is isomorphic to the herald/account packages (no private cross-package imports, in-repo precedent;
+// consistency guarded by contract tests).
 package heraldalt
 
 import (
@@ -29,27 +29,27 @@ import (
 	"github.com/cuihairu/courier/gateway/providers"
 )
 
-// DefaultName 注册名;路由表 {"announcements":{"primary":"herald-alt"}} 即换。
+// DefaultName registration name; the routing table entry {"announcements":{"primary":"herald-alt"}} switches to it.
 const DefaultName = "herald-alt"
 
-// EventPublished 推送事件 type(契约 messages.md 事件登记,与 herald 同值)。
+// EventPublished push event type (contract messages.md event registry, same value as herald).
 const EventPublished = "announcement.published"
 
 const prefixAnnouncements = "/v1/announcements/"
 
-// Options 构造参数(与 herald.Options 同形状)。
+// Options constructor parameters (same shape as herald.Options).
 type Options struct {
-	// Name 供应商标识(默认 DefaultName)。
+	// Name provider identifier (default DefaultName).
 	Name string
-	// Clock 当前时间(可见期判定与发布时间;默认 time.Now)。
+	// Clock current time (visibility-window checks and publish time; default time.Now).
 	Clock func() time.Time
-	// RequireAuth 认证中间件;nil = fail-closed(一律 401)。
+	// RequireAuth auth middleware; nil = fail-closed (always 401).
 	RequireAuth func(http.Handler) http.Handler
-	// Notify 推送钩子(announcement.published,参数为 announcementDTO);nil = 不推送。
+	// Notify push hook (announcement.published, argument is announcementDTO); nil = no push.
 	Notify func(eventType string, data any)
 }
 
-// Announcement 管理面实体(与 herald 同形)。
+// Announcement admin-face entity (same shape as herald).
 type Announcement struct {
 	ID          string
 	Title       string
@@ -63,7 +63,7 @@ type Announcement struct {
 	GroupKey    string
 }
 
-// announcementDTO wire 形状(契约数据模型,camelCase;缺省边界输出 null)。
+// announcementDTO wire shape (contract data model, camelCase; default boundary outputs null).
 type announcementDTO struct {
 	ID          string              `json:"id"`
 	Title       string              `json:"title"`
@@ -73,8 +73,8 @@ type announcementDTO struct {
 	EndAt       *string             `json:"endAt"`
 	PublishedAt string              `json:"publishedAt"`
 	Filters     map[string][]string `json:"filters,omitempty"`
-	Language    string              `json:"language,omitempty"` // F76,语种声明元数据
-	GroupKey    string              `json:"groupKey,omitempty"` // F76,多语条目关联(客户端不解释)
+	Language    string              `json:"language,omitempty"` // F76, language declaration metadata
+	GroupKey    string              `json:"groupKey,omitempty"` // F76, multi-language entry link (clients do not interpret)
 }
 
 type pageDTO struct {
@@ -82,7 +82,7 @@ type pageDTO struct {
 	NextCursor string            `json:"nextCursor"`
 }
 
-// Provider 公告只读投影第二实现(写时索引模型)。
+// Provider second read-only announcements projection (write-time indexing model).
 type Provider struct {
 	name   string
 	clock  func() time.Time
@@ -90,12 +90,12 @@ type Provider struct {
 	notify func(eventType string, data any)
 
 	mu      sync.RWMutex
-	byID    map[string]Announcement // 详情 O(1) 索引
-	ordered []Announcement          // publishedAt 升序(同刻 ID 升序);倒序遍历 = 契约输出序
+	byID    map[string]Announcement // O(1) detail index
+	ordered []Announcement          // publishedAt ascending (ties by ID ascending); reverse traversal = contract output order
 	nextID  int
 }
 
-// New 构造公告 Provider 第二实现。
+// New builds the second announcements provider implementation.
 func New(opts Options) *Provider {
 	if opts.Name == "" {
 		opts.Name = DefaultName
@@ -104,7 +104,7 @@ func New(opts Options) *Provider {
 		opts.Clock = time.Now
 	}
 	authMW := func(next http.Handler) http.Handler {
-		// fail-closed:未注入认证中间件时拒绝一切(契约:本域全部要求 Bearer)。
+		// fail-closed: reject everything when the auth middleware is not injected (contract: this whole domain requires Bearer).
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			aggregation.WriteError(w, middleware.TraceID(r.Context()),
 				aggregation.CodeUnauthenticated, "not authenticated")
@@ -123,16 +123,16 @@ func New(opts Options) *Provider {
 	}
 }
 
-// Name 供应商标识。
+// Name provider identifier.
 func (p *Provider) Name() string { return p.name }
 
-// Capability 能力域:announcements。
+// Capability capability domain: announcements.
 func (p *Provider) Capability() providers.Capability { return providers.CapAnnouncements }
 
-// HealthCheck 内存存储常驻可用。
+// HealthCheck in-memory storage is always available.
 func (p *Provider) HealthCheck(_ context.Context) error { return nil }
 
-// Publish 管理面发布(运营侧):校验逐字同源 herald、分配 ann_ ID、写时入索引、广播。
+// Publish admin-face publish (ops side): validation verbatim identical to herald, assign ann_ ID, write-time index insert, broadcast.
 func (p *Provider) Publish(title, body, severity string, startAt, endAt *time.Time,
 	filters map[string][]string, language, groupKey string) (Announcement, error) {
 	if title == "" || len([]rune(title)) > 120 {
@@ -164,8 +164,8 @@ func (p *Provider) Publish(title, body, severity string, startAt, endAt *time.Ti
 		GroupKey:    groupKey,
 	}
 	p.byID[a.ID] = a
-	// 写时索引:插入维护 publishedAt 升序(同刻 ID 升序)——倒序遍历即
-	// herald 读时排序的输出序(publishedAt 倒序、同刻 ID 倒序)。
+	// Write-time index: insert maintains publishedAt ascending (ties by ID ascending) — reverse traversal is
+	// exactly herald's read-time sort output order (publishedAt descending, ties by ID descending).
 	i := sort.Search(len(p.ordered), func(i int) bool {
 		o := p.ordered[i]
 		if o.PublishedAt.Equal(a.PublishedAt) {
@@ -185,7 +185,7 @@ func (p *Provider) Publish(title, body, severity string, startAt, endAt *time.Ti
 	return a, nil
 }
 
-// ServeHTTP 分发 /v1/announcements/*(只读,全部要求 Bearer)。
+// ServeHTTP dispatches /v1/announcements/* (read-only, all require Bearer).
 func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.auth(http.HandlerFunc(p.route)).ServeHTTP(w, r)
 }
@@ -212,8 +212,8 @@ func (p *Provider) route(w http.ResponseWriter, r *http.Request) {
 		aggregation.CodeNotFound, "no route for "+r.URL.Path)
 }
 
-// handleList 倒序遍历写时有序切片:跳过 cursor 个可见项、取 limit 个;
-// 取满后仍有可见项 → next cursor(与 herald 先收集再切片的输出逐条一致)。
+// handleList traverses the write-time ordered slice in reverse: skips cursor visible items and takes limit of them;
+// if visible items remain after a full page → next cursor (item-for-item identical to herald's collect-then-slice output).
 func (p *Provider) handleList(w http.ResponseWriter, r *http.Request) {
 	limit, cursor, err := pageParams(r)
 	if err != nil {
@@ -239,15 +239,15 @@ func (p *Provider) handleList(w http.ResponseWriter, r *http.Request) {
 			items = append(items, p.dto(a))
 			continue
 		}
-		next = strconv.Itoa(cursor + limit) // 取满仍有可见项:还有下一页
+		next = strconv.Itoa(cursor + limit) // page full and visible items remain: there is a next page
 		break
 	}
 	p.mu.RUnlock()
 	aggregation.WriteData(w, pageDTO{Items: items, NextCursor: next})
 }
 
-// handleDetail map 索引 O(1);不存在/过期/未到 startAt/被定向过滤排除
-// 一律同码:不泄露存在性(契约)。
+// handleDetail map index O(1); missing/expired/startAt not yet reached/excluded by targeting
+// all return the same code: no existence leak (contract).
 func (p *Provider) handleDetail(w http.ResponseWriter, r *http.Request, id string) {
 	dims := filterDims(r)
 	now := p.clock()
@@ -280,8 +280,8 @@ func (a Announcement) visible(now time.Time) bool {
 	return true
 }
 
-// filterDims 请求携带的定向维度(契约 v1.1:platform/appVersion/region/language;
-// 未知查询参数容忍忽略,未知维度 key 是管理面开集,匹配走同一规则)。
+// filterDims targeted dimensions carried by the request (contract v1.1: platform/appVersion/region/language;
+// unknown query parameters are tolerated and ignored; unknown dimension keys are an admin-face open set, matching follows the same rule).
 func filterDims(r *http.Request) map[string]string {
 	q := r.URL.Query()
 	dims := make(map[string]string, 4)
@@ -293,12 +293,12 @@ func filterDims(r *http.Request) map[string]string {
 	return dims
 }
 
-// visibleTo 定向匹配(契约 v1.1):filters 中出现的每个维度,若请求携带对应
-// 参数且值不在集合内 → 不可见;请求缺该维度参数 → 该维度不排除(缺省跳过)。
+// visibleTo targeted matching (contract v1.1): for every dimension present in filters, if the request carries the
+// corresponding parameter and its value is not in the set → invisible; if the request lacks that dimension → the dimension does not exclude (default skip).
 func (a Announcement) visibleTo(dims map[string]string) bool {
 	for dim, allowed := range a.Filters {
 		if len(allowed) == 0 {
-			continue // 空集合 = 维度未生效(缺省跳过语义)
+			continue // empty set = dimension not active (default-skip semantics)
 		}
 		if v, ok := dims[dim]; ok && !containsStr(allowed, v) {
 			return false
@@ -331,7 +331,7 @@ func (p *Provider) dto(a Announcement) announcementDTO {
 	}
 }
 
-// pageParams 解析 limit(默认 20,最大 100)与 cursor(offset 序号;空 = 0)。
+// pageParams parses limit (default 20, max 100) and cursor (offset index; empty = 0).
 func pageParams(r *http.Request) (limit, cursor int, err error) {
 	limit = 20
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -349,7 +349,7 @@ func pageParams(r *http.Request) (limit, cursor int, err error) {
 	return limit, cursor, nil
 }
 
-// errInvalid 参数类错误(信封 COMMON_INVALID_ARGUMENT)。
+// errInvalid parameter-class error (envelope COMMON_INVALID_ARGUMENT).
 type invalidError string
 
 func (e invalidError) Error() string { return string(e) }

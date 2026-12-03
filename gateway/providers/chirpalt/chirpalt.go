@@ -1,20 +1,20 @@
-// Package chirpalt 推送通道第二实现(批次 68,契约 docs/contract/messages.md)。
+// Package chirpalt the push-channel second implementation (batch 68, contract docs/contract/messages.md).
 //
-// 与默认 chirp 同一冻结契约,但枢纽模型刻意不同——证明契约约束的是行为
-// 而非实现:
-//   - chirp(扇出推送):每订阅者独立缓冲 channel,Publish 逐个投递,满即丢
-//   - 本实现(共享环形日志 + 游标拉取):发布只追加一次到有界环形日志,
-//     每连接各自持游标轮询追进度;落后超出环窗 = 跳过缺失段(at-most-once
-//     同语义,与 chirp「满即丢」异构同归——两者都不为慢消费者保底,客户端
-//     拉取兜底)。与 archivist-alt「事件日志 vs 状态表」同构的第二实现先例。
+// The same frozen contract as the default chirp, but the hub model is deliberately different — proving the contract
+// constrains behavior, not implementation:
+//   - chirp (fan-out push): an independent buffered channel per subscriber; Publish delivers to each, full = drop
+//   - this implementation (shared ring log + cursor pull): a publish appends once to a bounded ring log, and each
+//     connection holds its own cursor polling to catch up; falling behind past the ring window = skipping the missing
+//     segment (same at-most-once semantics, converging with chirp's "full = drop" — neither backs slow consumers,
+//     the client pulls as a fallback). Isomorphic to the archivist-alt "event log vs state table" second-implementation precedent.
 //
-// 一致性证明:e2e/messages_conformance_test.go——两实现同一 wire 场景同断言
-// (批次 18/64/67 先例)。接入方切换 = {"messages":{"primary":"chirp-alt"}}
-// 一行配置(域 Provider 的 Notify 钩子在 main 随 primary 同步重指)。
+// Conformance proof: e2e/messages_conformance_test.go — the two implementations, same wire scenarios, same assertions
+// (batch 18/64/67 precedents). An integrator switch = {"messages":{"primary":"chirp-alt"}},
+// a one-line config change (the domain Providers' Notify hooks are re-pointed together with primary in main).
 //
-// wire 面逐字同 chirp:帧格式 id/event/data、`: connected` 起手、25s `: ping`
-// 心跳注释帧、id 连接内单调序号(M2 不做断线补发)。认证经注入的 RequireAuth;
-// 未注入 = fail-closed 一律 401(与 wardenalt/archivistalt 同纪律)。
+// The wire face is verbatim-identical to chirp: frame format id/event/data, the `: connected` opening line, the 25s `: ping`
+// heartbeat comment frame, id as a per-connection monotonic sequence number (M2 performs no catch-up after a disconnect).
+// Auth goes through the injected RequireAuth; not injected = fail-closed, always 401 (same discipline as wardenalt/archivistalt).
 package chirpalt
 
 import (
@@ -31,39 +31,39 @@ import (
 	"github.com/cuihairu/courier/gateway/providers"
 )
 
-// DefaultName 注册名;路由表 {"messages":{"primary":"chirp-alt"}} 即换。
+// DefaultName registration name; the route table {"messages":{"primary":"chirp-alt"}} swaps it in.
 const DefaultName = "chirp-alt"
 
 const prefixMessages = "/v1/messages/"
 
 const (
 	defaultHeartbeat = 25 * time.Second
-	defaultPoll      = 25 * time.Millisecond // 游标拉取间隔(送达延迟上界)
+	defaultPoll      = 25 * time.Millisecond // cursor pull interval (upper bound on delivery latency)
 	defaultRingSize  = 256
 )
 
-// Options 构造参数(与 chirp.Options 同形状,另加环形日志与拉取参数)。
+// Options construction parameters (same shape as chirp.Options, plus ring-log and pull parameters).
 type Options struct {
-	// Name 供应商标识(默认 DefaultName)。
+	// Name provider identifier (default DefaultName).
 	Name string
-	// RequireAuth 认证中间件(契约:通道为已认证玩家服务);nil = fail-closed。
+	// RequireAuth auth middleware (contract: the channel serves authenticated players); nil = fail-closed.
 	RequireAuth func(http.Handler) http.Handler
-	// Heartbeat 心跳间隔(契约 25s;测试可调短)。
+	// Heartbeat heartbeat interval (contract 25s; tests may shorten it).
 	Heartbeat time.Duration
-	// Poll 游标拉取间隔(测试可调短;默认 25ms)。
+	// Poll cursor pull interval (tests may shorten it; default 25ms).
 	Poll time.Duration
-	// RingSize 环形日志容量(超出淘汰最旧;慢消费者落后超出窗口即跳过)。
+	// RingSize ring-log capacity (the oldest is evicted when exceeded; a slow consumer left behind past the window skips ahead).
 	RingSize int
 }
 
-// entry 已序列化的单条事件(append-only,发布即定稿)。
+// entry a serialized single event (append-only, final the moment it is published).
 type entry struct {
-	seq  uint64 // 全局单调序号,1 起
+	seq  uint64 // globally monotonic sequence number, starting at 1
 	typ  string
 	data []byte
 }
 
-// Provider 推送通道第二实现(共享环形日志 + 游标拉取)。
+// Provider the push-channel second implementation (shared ring log + cursor pull).
 type Provider struct {
 	name      string
 	auth      func(http.Handler) http.Handler
@@ -72,13 +72,13 @@ type Provider struct {
 	ringSize  int
 
 	mu    sync.Mutex
-	ring  []entry // 定长循环缓冲(最旧在 head)
+	ring  []entry // fixed-size circular buffer (oldest at head)
 	head  int
 	count int
-	next  uint64 // 下一次发布的全局序号(已发布最大 = next-1)
+	next  uint64 // the global sequence of the next publish (largest published = next-1)
 }
 
-// New 构造推送通道第二实现。
+// New builds the push-channel second implementation.
 func New(opts Options) *Provider {
 	if opts.Heartbeat <= 0 {
 		opts.Heartbeat = defaultHeartbeat
@@ -93,7 +93,7 @@ func New(opts Options) *Provider {
 		opts.Name = DefaultName
 	}
 	authMW := func(next http.Handler) http.Handler {
-		// fail-closed:未注入认证中间件时拒绝一切(契约:本域全部要求 Bearer)。
+		// fail-closed: refuse everything when no auth middleware is injected (contract: this domain requires Bearer everywhere).
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			aggregation.WriteError(w, middleware.TraceID(r.Context()),
 				aggregation.CodeUnauthenticated, "not authenticated")
@@ -112,18 +112,18 @@ func New(opts Options) *Provider {
 	}
 }
 
-// Name 供应商标识。
+// Name provider identifier.
 func (p *Provider) Name() string { return p.name }
 
-// Capability 能力域:messages。
+// Capability capability domain: messages.
 func (p *Provider) Capability() providers.Capability { return providers.CapMessages }
 
-// HealthCheck 内存环形日志常驻可用。
+// HealthCheck the in-memory ring log is always available.
 func (p *Provider) HealthCheck(_ context.Context) error { return nil }
 
-// Publish 追加一条事件到环形日志(main 接线域 Provider 的 Notify 钩子;
-// 与 chirp.Hub.Publish 同形状可互换)。序列化失败不发布(域 DTO 均为可
-// 序列化结构,此为防御)。
+// Publish appends one event to the ring log (main wires the domain Providers' Notify hooks here;
+// same shape as chirp.Hub.Publish, interchangeable). A serialization failure is not published (all domain
+// DTOs are serializable structs; this is defensive).
 func (p *Provider) Publish(eventType string, data any) {
 	payload, err := json.Marshal(data)
 	if err != nil {
@@ -136,11 +136,11 @@ func (p *Provider) Publish(eventType string, data any) {
 	if p.count < p.ringSize {
 		p.count++
 	} else {
-		p.head = (p.head + 1) % p.ringSize // 满:淘汰最旧
+		p.head = (p.head + 1) % p.ringSize // full: evict the oldest
 	}
 }
 
-// ServeHTTP 分发 /v1/messages/*(契约仅 stream 一个端点)。
+// ServeHTTP dispatches /v1/messages/* (the contract has the single stream endpoint).
 func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.auth(http.HandlerFunc(p.route)).ServeHTTP(w, r)
 }
@@ -159,9 +159,9 @@ func (p *Provider) route(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// nextBatch 游标推进:取 (cursor, 已发布] 中的可用段;游标落后窗口起点 =
-// 跳到窗口起点(at-most-once:缺失段不补发)。cursor 由连接协程独占推进,
-// 调用方串行。返回 nil = 暂无新事件。
+// nextBatch cursor advancement: takes the available segment in (cursor, published]; a cursor left behind the window start
+// jumps to the window start (at-most-once: missing segments are not re-sent). cursor is advanced exclusively by the
+// connection goroutine; the caller serializes. Returns nil = no new events yet.
 func (p *Provider) nextBatch(cursor *uint64) []entry {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -169,7 +169,7 @@ func (p *Provider) nextBatch(cursor *uint64) []entry {
 		return nil
 	}
 	oldest := p.ring[p.head].seq
-	if *cursor+1 < oldest { // 落后出窗:跳过缺失段
+	if *cursor+1 < oldest { // behind the window: skip the missing segment
 		*cursor = oldest - 1
 	}
 	var batch []entry
@@ -183,7 +183,7 @@ func (p *Provider) nextBatch(cursor *uint64) []entry {
 	return batch
 }
 
-// handleStream SSE 长连接(游标拉取循环;帧格式与 chirp 逐字一致)。
+// handleStream the SSE long-lived connection (cursor pull loop; frame format verbatim-identical to chirp).
 func (p *Provider) handleStream(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -191,17 +191,17 @@ func (p *Provider) handleStream(w http.ResponseWriter, r *http.Request) {
 			aggregation.CodeInternal, "streaming unsupported")
 		return
 	}
-	// 订阅点 = 当前已发布末尾:只送订阅后发生的事件(与 chirp 同语义)。
-	// 序号 1 起,next = 已发布条数,游标取 next(空日志 = 0,首条序号 1 可投递)。
+	// the subscription point = the current published tail: only events that happen after the subscription are delivered (same semantics as chirp).
+	// sequence numbers start at 1, next = the number published, cursor takes next (empty log = 0, the first event's sequence 1 is deliverable).
 	p.mu.Lock()
 	cursor := p.next
 	p.mu.Unlock()
-	idSeq := uint64(0) // 连接内单调序号(契约口径;chirp 用全局原子计数,可观察面相同)
+	idSeq := uint64(0) // per-connection monotonic sequence number (contract's gauge; chirp uses a global atomic counter — the observable face is the same)
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no") // nginx 透传不缓冲
+	w.Header().Set("X-Accel-Buffering", "no") // pass-through for nginx, no buffering
 	w.WriteHeader(http.StatusOK)
 	_, _ = fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()

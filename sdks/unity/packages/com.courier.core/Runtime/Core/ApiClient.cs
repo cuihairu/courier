@@ -1,5 +1,5 @@
-// L2 Core:API 客户端——拼 scope 头、发请求、解析信封、按 RetryPolicy 重试、
-// AUTH_TOKEN_EXPIRED 时经 RefreshHook 换发后重放一次(自动 refresh,契约 auth.md)。
+// L2 Core: API client -- builds the scope headers, sends requests, parses the envelope, retries per RetryPolicy,
+// and on AUTH_TOKEN_EXPIRED replays once after rotating the token via RefreshHook (automatic refresh, contract auth.md).
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -15,10 +15,10 @@ namespace Courier.Core
         readonly ITransport _transport;
         readonly RetryPolicy _retry;
 
-        /// <summary>每次请求现取 access token(轮换后自动为新值);null = 匿名请求。</summary>
+        /// <summary>Fetches the access token per request (automatically the new value after rotation); null = anonymous request.</summary>
         public Func<string> AccessTokenProvider { get; set; }
 
-        /// <summary>access 过期(AUTH_TOKEN_EXPIRED)时尝试 refresh;返回 true 则重放一次。</summary>
+        /// <summary>Tries to refresh when the access token expired (AUTH_TOKEN_EXPIRED); returning true replays the request once.</summary>
         public Func<Task<bool>> RefreshHook { get; set; }
 
         public ApiClient(CourierConfig config, ITransport transport, RetryPolicy retry)
@@ -28,7 +28,7 @@ namespace Courier.Core
             _retry = retry ?? RetryPolicy.Default;
         }
 
-        /// <summary>发送请求并解信封;返回 data 原始 JSON;失败抛 CourierException。</summary>
+        /// <summary>Sends the request and unwraps the envelope; returns the raw JSON of data; throws CourierException on failure.</summary>
         public async Task<string> SendAsync(string method, string path, object body,
             bool withAuth, CancellationToken cancellationToken)
         {
@@ -40,7 +40,7 @@ namespace Courier.Core
             var token = withAuth && AccessTokenProvider != null ? AccessTokenProvider() : null;
             if (withAuth && string.IsNullOrEmpty(token))
             {
-                // 本地预检:未认证不发包(契约 COMMON_UNAUTHENTICATED)。
+                // Local pre-check: don't send the packet when unauthenticated (contract COMMON_UNAUTHENTICATED).
                 throw new CourierException(CourierError.Unauthenticated("not authenticated"));
             }
             if (!string.IsNullOrEmpty(token))
@@ -80,7 +80,7 @@ namespace Courier.Core
                     error = CourierError.Unavailable("transport failed: " + e.Message);
                 }
 
-                // access 过期:refresh 一次后重放(不计入退避重试次数)。
+                // Access token expired: refresh once and replay (does not count against the backoff retry budget).
                 if (error.WireCode == "AUTH_TOKEN_EXPIRED" && RefreshHook != null && !refreshed)
                 {
                     refreshed = true;

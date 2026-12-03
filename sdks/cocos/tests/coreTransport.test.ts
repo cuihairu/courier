@@ -1,7 +1,7 @@
-// Core 传输层补口(零依赖,node:test):FetchTransport(默认传输实现——仓内此前
-// 只有脚本化 FakeTransport,真 fetch 适配从无单测覆盖)+ FetchSseConnection
-// 行读边界(CRLF / 流尾残余半行 / 流读失败归一 / 无 body 拒)+ SessionService
-// 边界(未接线守卫 / clear / 无会话 refresh / 非安全事件上抛 / 设备面)。
+// Core transport-layer coverage (zero dependencies, node:test): FetchTransport (the default transport implementation -- until now
+// only scripted FakeTransports existed in this repo and the real fetch adapter had no unit test coverage) + FetchSseConnection
+// line-read boundaries (CRLF / residual half-line at end of stream / read failure normalization / no body rejected) + SessionService
+// boundaries (unwired guard / clear / refresh with no session / non-safe events rethrown / device surface).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CourierClient } from "../src/core/courierClient.ts";
@@ -41,7 +41,7 @@ class FakeTransport implements Transport {
   }
 }
 
-/** 记录一次 fetch 调用入参(断言 method/headers/body/signal 透传)。 */
+/** Record one fetch call's arguments (assert method/headers/body/signal pass-through). */
 type FetchCall = { url: string; init: RequestInit };
 
 function fakeFetch(
@@ -55,7 +55,7 @@ function fakeFetch(
   return { impl, calls };
 }
 
-// ---- FetchTransport(默认传输实现) ----
+// ---- FetchTransport (the default transport implementation) ----
 
 test("FetchTransport:透传 method/headers/jsonBody;响应头键小写归一", async () => {
   const { impl, calls } = fakeFetch(() =>
@@ -72,7 +72,7 @@ test("FetchTransport:透传 method/headers/jsonBody;响应头键小写归一", a
 
   assert.equal(resp.statusCode, 200);
   assert.equal(resp.body, "{\"data\":null}");
-  assert.equal(resp.headers["x-trace-id"], "trace-1"); // 键小写归一(契约 transport)
+  assert.equal(resp.headers["x-trace-id"], "trace-1"); // header keys lowercased (contract transport)
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "https://api.example.com/v1/identity/refresh");
   assert.equal(calls[0].init.method, "POST");
@@ -104,7 +104,7 @@ test("FetchTransport:网络失败归一 TransportError(Error 与非 Error 两形
   assert.equal(err.message, "network down");
 
   const throwingRaw = new FetchTransport(fakeFetch(() => {
-    throw "offline"; // 非 Error:String(e) 归一
+    throw "offline"; // non-Error: normalized via String(e)
   }).impl);
   const raw = await throwingRaw.send({
     method: "GET", url: "https://api.example.com/x", headers: {}, timeoutMs: 1000,
@@ -118,7 +118,7 @@ test("FetchTransport:省略 fetchImpl 时绑定 globalThis.fetch", async () => {
   const { impl, calls } = fakeFetch(() => new Response("bound", { status: 200 }));
   (globalThis as { fetch: typeof fetch }).fetch = impl;
   try {
-    const transport = new FetchTransport(); // 不传实现 → globalThis.fetch
+    const transport = new FetchTransport(); // no implementation passed -> globalThis.fetch
     const resp = await transport.send({
       method: "GET", url: "https://api.example.com/ping", headers: {}, timeoutMs: 1000,
     });
@@ -129,9 +129,9 @@ test("FetchTransport:省略 fetchImpl 时绑定 globalThis.fetch", async () => {
   }
 });
 
-// ---- FetchSseSource / FetchSseConnection 行读边界 ----
+// ---- FetchSseSource / FetchSseConnection line-read boundaries ----
 
-/** 由分片数组构造 chunked 响应(逐片投递,不整块给出)。 */
+/** Build a chunked response from an array of chunks (delivered chunk by chunk, never as one block). */
 function streamResponse(chunks: (Uint8Array | Error)[]): Response {
   let i = 0;
   const stream = new ReadableStream<Uint8Array>({
@@ -160,7 +160,7 @@ test("FetchSseSource:connect 失败归一 TransportError(Error 与非 Error 两�
   assert.equal(err.message, "sse connect failed: refused");
 
   const sourceRaw = new FetchSseSource(fakeFetch(() => {
-    throw "dns"; // 非 Error:String(e) 归一
+    throw "dns"; // non-Error: normalized via String(e)
   }).impl);
   const raw = await sourceRaw.connect({ url: "https://api.example.com/v1/messages/stream" })
     .catch((e: unknown) => e);
@@ -195,19 +195,19 @@ test("FetchSseConnection:CRLF 容忍;流尾残余半行吐出;再读 null 断流
     streamResponse([enc("a\r\nb"), enc("\nc")])).impl)
     .connect({ url: "https://api.example.com/v1/messages/stream" });
 
-  assert.equal(await conn.readLine(), "a"); // CRLF:剥尾 \r
+  assert.equal(await conn.readLine(), "a"); // CRLF: the trailing \r is stripped
   assert.equal(await conn.readLine(), "b");
   assert.equal(await conn.readLine(), "c");
-  assert.equal(await conn.readLine(), null); // 流尾 = 断流
+  assert.equal(await conn.readLine(), null); // end of stream = closed
 
   const tail = await new FetchSseSource(fakeFetch(() =>
     streamResponse([enc("x\n残行")])).impl)
     .connect({ url: "https://api.example.com/v1/messages/stream" });
   assert.equal(await tail.readLine(), "x");
-  assert.equal(await tail.readLine(), "残行"); // 流尾残余半行按行吐出(SSE 规范容忍)
+  assert.equal(await tail.readLine(), "残行"); // a residual half-line at end of stream is emitted as a line (allowed by the SSE spec)
   assert.equal(await tail.readLine(), null);
   tail.close();
-  tail.close(); // 已 done:幂等 no-op
+  tail.close(); // already done: idempotent no-op
 });
 
 test("FetchSseConnection:流读失败归一 TransportError 且被记忆(重读同错)", async () => {
@@ -215,18 +215,18 @@ test("FetchSseConnection:流读失败归一 TransportError 且被记忆(重读�
     streamResponse([enc("a\n"), new Error("socket hang up")])).impl)
     .connect({ url: "https://api.example.com/v1/messages/stream" });
 
-  assert.equal(await conn.readLine(), "a"); // 先吐已解出的行
+  assert.equal(await conn.readLine(), "a"); // emit the lines already decoded first
   const err = await conn.readLine().catch((e: unknown) => e);
   assert.ok(err instanceof TransportError);
   assert.equal(err.message, "sse stream broken: socket hang up");
   const again = await conn.readLine().catch((e: unknown) => e);
-  assert.equal(again, err); // 失败被记忆,后续读同抛
+  assert.equal(again, err); // the failure is remembered; later reads throw the same error
 
   const rawConn = await new FetchSseSource(fakeFetch(() => {
     let i = 0;
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {
-        if (i++ === 0) controller.error("boom"); // 非 Error
+        if (i++ === 0) controller.error("boom"); // non-Error
         else controller.close();
       },
     });
@@ -234,13 +234,13 @@ test("FetchSseConnection:流读失败归一 TransportError 且被记忆(重读�
   }).impl).connect({ url: "https://api.example.com/v1/messages/stream" });
   const rawErr = await rawConn.readLine().catch((e: unknown) => e);
   assert.ok(rawErr instanceof TransportError);
-  assert.equal(rawErr.message, "sse stream broken: boom"); // 非 Error:String(e) 归一
+  assert.equal(rawErr.message, "sse stream broken: boom"); // non-Error: normalized via String(e)
 });
 
-// ---- SessionService 边界 ----
+// ---- SessionService boundaries ----
 
 test("session:未接线的 SessionService 拒绝发包(守卫抛错)", async () => {
-  // CourierClient 构造即回填 api;裸构造 SessionService 才是未接线面。
+  // Constructing CourierClient back-fills api; only a bare SessionService is the unwired surface.
   const bare = new SessionService(new MemoryTokenStore(), new LifecycleMachine());
   const err = await bare.info().catch((e: unknown) => e);
   assert.ok(err instanceof Error);
@@ -257,8 +257,8 @@ test("session:clear 本地清场;无会话时 refresh 直接 false(不发包)", 
 
   client.session.clear();
   assert.equal(store.load(), null);
-  assert.equal(await client.session.refresh(), false); // 无会话:不发包直接 false
-  assert.equal(transport.requests.length, 1); // 只有登录那一次
+  assert.equal(await client.session.refresh(), false); // no session: no request is sent, straight to false
+  assert.equal(transport.requests.length, 1); // only the login request
 });
 
 test("session:refresh 非安全事件错误上抛(不误清场)", async () => {
@@ -268,13 +268,13 @@ test("session:refresh 非安全事件错误上抛(不误清场)", async () => {
   transport.enqueue(200, successRaw(sessionJson));
   await client.identity.guest({ deviceId: "device-1" });
 
-  for (let i = 0; i < 3; i++) { // 退避三次后放弃
+  for (let i = 0; i < 3; i++) { // give up after three backoff attempts
     transport.enqueue(503, JSON.stringify({
       error: { code: "COMMON_UNAVAILABLE", message: "busy", retryable: true },
     }));
   }
   await assert.rejects(() => client.session.refresh());
-  assert.ok(store.load() !== null); // 非重放/吊销事件:会话保留,不清场
+  assert.ok(store.load() !== null); // not a replay/revocation event: the session is kept, nothing is cleared
 });
 
 test("session:listDevices 与 unbindDevice 走 Bearer;deviceId URL 编码", async () => {
@@ -307,6 +307,6 @@ test("session:adopt 落库并报账号(切号事件面)", () => {
   const dto = JSON.parse(sessionJson) as SessionDto;
   client.session.adopt(dto);
   assert.equal(store.load()?.account?.id, "acc_1");
-  client.session.adopt({ ...dto, account: undefined }); // 无账号:报 null
+  client.session.adopt({ ...dto, account: undefined }); // no account: report null
   assert.equal(store.load()?.account, undefined);
 });

@@ -1,11 +1,11 @@
-// L3 messages 流式传输编排(纯逻辑,无平台引用):契约 messages.md 的
-// GET /v1/messages/stream 长连客户端。平台网络细节在 ISseSource 实现
-// (Unity 接线见 core Adapter/UnityWebRequestSseSource.cs);本件管重连编排:
-// 501 → capability_disabled(降级转纯拉取,不重试)、401 → unauthenticated,
-// 两者终态经 onClosed 收尾;断线指数退避重连(SseBackoff,1s 起、上限 60s、
-// Retry-After 秒头优先);收过事件的连接断开即重置退避(健康连≠失败连);
-// CancellationToken 净停;Authorization 每次尝试按 token provider 现取
-// (契约:新连接按当前 token 校验);逐行喂 SseParser,未知 event 容忍。
+// L3 messages streaming transport orchestration (pure logic, no platform references): the contract messages.md
+// GET /v1/messages/stream long-connection client. Platform network details live in the ISseSource implementation
+// (Unity wiring in core Adapter/UnityWebRequestSseSource.cs); this file handles reconnect orchestration:
+// 501 → capability_disabled (degrade to pull-only polling, no retry), 401 → unauthenticated,
+// both terminal states are finalized via onClosed; disconnects reconnect with exponential backoff (SseBackoff, starting at 1s, cap 60s,
+// Retry-After seconds header takes precedence); a connection that delivered events resets backoff on disconnect (healthy connection != failed connection);
+// CancellationToken for a clean stop; Authorization is fetched fresh from the token provider on each attempt
+// (contract: new connections are validated against the current token); lines are fed to SseParser one by one, unknown events tolerated.
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -21,7 +21,7 @@ namespace Courier.Service
         public int BackoffBaseMs { get; set; } = 1000;
         public int BackoffMaxMs { get; set; } = 60000;
 
-        /// <summary>上一次重连前算得的退避毫秒(诊断/测试观察面;含 Retry-After 优先值)。</summary>
+        /// <summary>Backoff milliseconds computed before the last reconnect (diagnostics/test observation surface; includes the Retry-After precedence value).</summary>
         public int LastDelayMs { get; private set; }
 
         public SseStreamClient(ISseSource source)
@@ -29,7 +29,7 @@ namespace Courier.Service
             _source = source ?? throw new ArgumentNullException(nameof(source));
         }
 
-        /// <summary>长连循环:直到 ct 取消或终态(501/401)。onEvent 收解析帧,onClosed 收收尾原因。</summary>
+        /// <summary>Long-connection loop: runs until ct is cancelled or a terminal state (501/401) is reached. onEvent receives parsed frames, onClosed receives the closing reason.</summary>
         public async Task RunAsync(SseStreamRequest request, Action<SseEvent> onEvent,
             Action<string> onClosed, CancellationToken cancellationToken)
         {
@@ -100,7 +100,7 @@ namespace Courier.Service
                         var line = await conn.ReadLineAsync(ct).ConfigureAwait(false);
                         if (line == null)
                         {
-                            break; // 流尾 = 断流,走重连
+                            break; // end of stream = disconnect, take the reconnect path
                         }
                         var evt = parser.FeedLine(line);
                         if (evt != null)
@@ -117,7 +117,7 @@ namespace Courier.Service
                 }
                 catch (TransportException)
                 {
-                    // 中途断流:走重连
+                    // disconnect mid-stream: take the reconnect path
                 }
             }
             conn.Dispose();
@@ -144,7 +144,7 @@ namespace Courier.Service
                 var token = request.TokenProvider() ?? "";
                 if (token.Length > 0)
                 {
-                    headers["Authorization"] = "Bearer " + token; // 每连现取(契约:新连接按当前 token 校验)
+                    headers["Authorization"] = "Bearer " + token; // fetched fresh per connection (contract: new connections are validated against the current token)
                 }
             }
             var attemptRequest = new SseStreamRequest
@@ -163,7 +163,7 @@ namespace Courier.Service
             }
             catch (TransportException)
             {
-                return null; // 网络失败 = 断流语义,走退避重连
+                return null; // network failure = disconnect semantics, take the backoff reconnect path
             }
         }
 

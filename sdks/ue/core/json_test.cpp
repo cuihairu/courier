@@ -1,5 +1,5 @@
-// json.hpp 单测:解析(wire 形状/转义/代理对/数字/边界拒绝)+ 序列化往返 + DTO 取值辅助。
-// 运行:
+// json.hpp unit tests: parsing (wire shapes/escapes/surrogate pairs/numbers/boundary rejections) + serialization round-trips + DTO value helpers.
+// Run:
 //   cd sdks/ue/core
 //   g++ -std=c++17 -Wall -Wextra -o /tmp/courier_ue_json_test json_test.cpp && /tmp/courier_ue_json_test
 #include "json.hpp"
@@ -33,7 +33,7 @@ static bool bad_parse(const char* text) {
 }
 
 int main() {
-    // ---- wire 形状(信封) ----
+    // ---- wire shapes (envelope) ----
     Value v;
     CHECK(ok_parse("{\"data\":{\"accessToken\":\"a\",\"amountCents\":600}}", v), "parse success envelope");
     CHECK(v.is_object() && v.has("data"), "envelope object with data");
@@ -54,13 +54,13 @@ int main() {
     CHECK(courier::json::get_bool(*errObj, "retryable", true) == false, "error retryable");
     CHECK(courier::json::get_str(v, "traceId") == "tr-1", "traceId top-level");
 
-    // ---- 分页形状 ----
+    // ---- page shapes ----
     CHECK(ok_parse("{\"items\":[{\"id\":\"a\"},{\"id\":\"b\"}],\"nextCursor\":\"c1\"}", v), "parse page");
     const Value* items = v.find("items");
     CHECK(items && items->is_array() && items->items().size() == 2, "page items array");
     CHECK(courier::json::get_str(items->items()[1], "id") == "b", "page item field");
 
-    // ---- 字符串转义与 UTF-8 ----
+    // ---- string escapes and UTF-8 ----
     CHECK(ok_parse("\"a\\\"b\\\\c\\nd\\te\\u0041\"", v) &&
               v.as_string() == "a\"b\\c\nd\teA", "escape forms");
     CHECK(ok_parse("\"\\ud83d\\ude00\"", v) && v.as_string() == "\xF0\x9F\x98\x80",
@@ -72,7 +72,7 @@ int main() {
     CHECK(bad_parse("\"unterminated"), "unterminated string rejected");
     CHECK(bad_parse("\"a\x01\""), "raw control char rejected");
 
-    // ---- 数字 ----
+    // ---- numbers ----
     CHECK(ok_parse("[0,-5,600,3.14,1e3,-2.5E-2]", v), "number forms");
     const std::vector<Value>& nums = v.items();
     CHECK(nums[0].as_int() == 0 && nums[1].as_int() == -5 && nums[2].as_int() == 600,
@@ -86,7 +86,7 @@ int main() {
     CHECK(bad_parse("-"), "bare minus rejected");
     CHECK(bad_parse("+1"), "leading plus rejected");
 
-    // ---- 结构边界(拒绝) ----
+    // ---- structural boundaries (rejected) ----
     CHECK(bad_parse(""), "empty rejected");
     CHECK(bad_parse("   "), "ws-only rejected");
     CHECK(bad_parse("{"), "unclosed object rejected");
@@ -99,7 +99,7 @@ int main() {
     CHECK(ok_parse("{}", v) && v.is_object() && !v.has("x"), "empty object");
     CHECK(ok_parse("[]", v) && v.is_array() && v.items().empty(), "empty array");
 
-    // 深度上限(65 层拒,64 层收)。
+    // Depth limit (65 levels rejected, 64 accepted).
     {
         std::string deep65, deep64;
         for (int i = 0; i < 65; i++) deep65 += "[";
@@ -110,7 +110,7 @@ int main() {
         CHECK(ok_parse(deep64.c_str(), v), "depth 64 accepted");
     }
 
-    // ---- 序列化(dump) ----
+    // ---- serialization (dump) ----
     {
         Value obj = Value::object();
         obj.set("s", Value::str("a\"b\nc\xd"));
@@ -133,20 +133,20 @@ int main() {
         CHECK(courier::json::get_bool(back, "b", false), "dump bool round-trip");
         CHECK(back.find("n") && back.find("n")->is_null(), "dump null round-trip");
         CHECK(back.find("arr") && back.find("arr")->items().size() == 2, "dump array round-trip");
-        // 数字转义形态:控制字符必须已成 \u00xx。
+        // Number escape form: control characters must already be \u00xx.
         CHECK(dumped.find("\\u0001") != std::string::npos, "ctl dumped as \\u escape");
-        // 中文透传(不被转义)。
+        // CJK passthrough (not escaped).
         Value cjk = Value::object();
         cjk.set("q", Value::str("维护公告"));
         const std::string cjkDump = cjk.dump();
         CHECK(cjkDump.find("维护公告") != std::string::npos, "CJK passthrough in dump");
     }
 
-    // ---- 覆盖键:后值胜 ----
+    // ---- overwriting keys: the later value wins ----
     CHECK(ok_parse("{\"k\":1,\"k\":2}", v) && courier::json::get_i64(v, "k", 0) == 2,
           "duplicate key last wins");
 
-    // ---- 取值辅助:类型不符安全 ----
+    // ---- value helpers: safe on type mismatches ----
     CHECK(ok_parse("{\"s\":\"x\",\"i\":3,\"b\":true}", v), "helper fixture");
     CHECK(courier::json::get_str(v, "i").empty(), "get_str type mismatch → empty");
     CHECK(courier::json::get_i64(v, "s", 9) == 9, "get_i64 type mismatch → default");
@@ -159,7 +159,7 @@ int main() {
     Value scalar = Value::integer(5);
     CHECK(scalar.find("k") == nullptr, "find on non-object → nullptr");
 
-    // ---- 序列化:布尔 / 控制字符转义 / 2 字节 UTF-8 往返 / 非对象 set 无副作用 ----
+    // ---- serialization: booleans / control-char escapes / 2-byte UTF-8 round-trip / set on a non-object has no side effects ----
     CHECK(Value::boolean(true).dump() == "true", "dump bool true");
     CHECK(Value::boolean(false).dump() == "false", "dump bool false");
     CHECK(Value::str("a\\b").dump() == "\"a\\\\b\"", "dump backslash escaped");
@@ -176,12 +176,12 @@ int main() {
     }
     {
         Value text = Value::str("x");
-        text.set("k", Value::integer(1));  // 非对象:编程错误,无副作用
+        text.set("k", Value::integer(1));  // non-object: a programming error, no side effects
         CHECK(text.dump() == "\"x\"", "set on non-object keeps value");
         CHECK(text.find("k") == nullptr, "set on non-object stores nothing");
     }
 
-    // ---- 解析拒绝:字面量 / 对象数组分隔 / 转义 / 代理对 / 数字指数 ----
+    // ---- parse rejections: literals / object-array separators / escapes / surrogate pairs / number exponents ----
     CHECK(bad_parse("tru"), "bad literal true");
     CHECK(bad_parse("falsy"), "bad literal false");
     CHECK(bad_parse("nul"), "bad literal null");

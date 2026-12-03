@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- 批次 6 service 包纯逻辑单测:dotnet test,不依赖 Unity 运行时。
-       被测源码 = Core(Runtime 去 Adapter)+ Service 全量;助手复用 CoreTests~/Fakes.cs。
-       UI 包(UnityEngine)不参与 dotnet 编译,由 packcheck 结构断言覆盖。 -->
+  <!-- Batch 6 service-package pure-logic unit tests: dotnet test, no Unity runtime dependency.
+       Sources under test = Core (Runtime minus Adapter) + the full Service package; helpers reuse CoreTests~/Fakes.cs.
+       The UI package (UnityEngine) does not take part in dotnet compilation and is covered by packcheck structural asserts. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>
@@ -19,8 +19,8 @@
     <Compile Include="../packages/com.courier.core/Runtime/Identity/*.cs" />
     <Compile Include="../packages/com.courier.core/Runtime/Session/*.cs" />
     <Compile Include="../packages/com.courier.service/Runtime/*.cs" />
-    <!-- UI 包 dotnet 可测件:纯 C#(无 UnityEngine)——BrandingCatalog 品牌兜底链、
-         AnnouncementText 跑马灯文本(F36);其余 UI 件(MonoBehaviour)由 packcheck 结构断言覆盖。 -->
+    <!-- UI-package pieces testable under dotnet: pure C# (no UnityEngine) - the BrandingCatalog branding fallback chain,
+         and the AnnouncementText marquee text (F36); the remaining UI pieces (MonoBehaviour) are covered by packcheck structural asserts. -->
     <Compile Include="../packages/com.courier.ui/Runtime/BrandingCatalog.cs" />
     <Compile Include="../packages/com.courier.ui/Runtime/AnnouncementText.cs" />
     <Compile Include="../CoreTests~/Fakes.cs" />

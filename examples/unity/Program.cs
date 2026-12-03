@@ -1,15 +1,15 @@
-// Courier Unity SDK 最小可跑示例:接入 → 登录 → 收公告 → 发工单。
+// Courier Unity SDK minimal runnable example: wire up -> login -> receive announcements -> file a ticket.
 //
-// SDK 纯逻辑层(Core/Service)零引擎依赖,故本示例在 dotnet 下即可实测全链路
-// (CI 口径一致);进引擎时只换两件:传输与存储(见文末「进引擎替换」)。
+// The SDK's pure logic layer (Core/Service) has zero engine dependencies, so this example exercises the whole chain straight under dotnet
+// (same footing as CI); when going into the engine only two things change: transport and storage (see "swapping into the engine" at the end of the file).
 //
-// 运行:
-//   1) 起本地网关:cd gateway && go build -o /tmp/courier-gateway ./cmd/gateway
-//      && /tmp/courier-gateway(默认 :8080,COURIER_GATEWAY_ADDR 可覆盖)
+// Running:
+//   1) Start the local gateway: cd gateway && go build -o /tmp/courier-gateway ./cmd/gateway
+//      && /tmp/courier-gateway (default :8080, overridable via COURIER_GATEWAY_ADDR)
 //   2) dotnet run --project examples/unity -- <endpoint>
-//      例:dotnet run --project examples/unity -- http://127.0.0.1:18099
+//      e.g. dotnet run --project examples/unity -- http://127.0.0.1:18099
 //
-// 接入点只有两个:CourierConfig(gameId/env = scope 头)+ ITransport/ITokenStore 适配。
+// There are only two integration points: CourierConfig (gameId/env = scope headers) + ITransport/ITokenStore adapters.
 using System;
 using System.Collections.Generic;
 using System.Net.Http;
@@ -20,11 +20,11 @@ using Courier.Core;
 using Courier.Identity;
 using Courier.Service;
 
-// CourierClient 在根命名空间 Courier,其余(Core 传输/存储、Identity DTO、Service 域件)
-// 在各自子命名空间。
+// CourierClient lives in the root Courier namespace; everything else (Core transport/storage, Identity DTOs,
+// Service domain pieces) sits in its own sub-namespace.
 using Courier;
 
-// 接入方实现 ITransport:引擎内换 UnityWebRequest,形态不变(网络异常归一 TransportException)。
+// The integrator implements ITransport: inside an engine swap in UnityWebRequest, same shape (network exceptions normalize to TransportException).
 public sealed class HttpClientTransport : ITransport
 {
     private readonly HttpClient _http = new HttpClient();
@@ -53,7 +53,7 @@ public sealed class HttpClientTransport : ITransport
     }
 }
 
-// 演示用内存存储;正式接入换成平台安全存储(架构红线:禁明文 PlayerPrefs)。
+// In-memory store for demo purposes; for a real integration switch to platform secure storage (architecture red line: plaintext PlayerPrefs forbidden).
 public sealed class MemoryTokenStore : ITokenStore
 {
     private StoredTokens _tokens;
@@ -69,22 +69,22 @@ public static class Program
     {
         var endpoint = args.Length > 0 ? args[0] : "http://127.0.0.1:8080";
 
-        // 1) 接入:config 是 scope(gameId/env),传输与存储为接入方适配件。
+        // 1) Wire up: config is the scope (gameId/env); transport and storage are integrator adapter pieces.
         var client = new CourierClient(
             new CourierConfig("game_demo", "prod", endpoint),
             new HttpClientTransport(),
             new MemoryTokenStore());
         var services = new CourierServices(client);
 
-        // 初始化:空存储不发请求,只是把生命周期机置 Ready(后续登录编排需要)。
+        // Init: an empty store sends no request, it only sets the lifecycle machine to Ready (needed by later login orchestration).
         await client.InitAsync(CancellationToken.None);
 
-        // 2) 登录:游客静默登录(不阻断进游戏)。
+        // 2) Login: silent guest login (does not block entering the game).
         var session = await client.GuestAsync(
             new GuestRequest { DeviceId = "example-device-1" }, CancellationToken.None);
         Console.WriteLine("login: type=" + session.Account.Type + " id=" + session.Account.Id);
 
-        // 3) 收公告:匿名可见;本地网关无发布数据时空列表属正常。
+        // 3) Receive announcements: visible anonymously; an empty list is normal when the local gateway has no published data.
         var page = await services.Announcements.ListAsync(20, null, CancellationToken.None);
         Console.WriteLine("announcements: " + page.Items.Count);
         foreach (var item in page.Items)
@@ -92,7 +92,7 @@ public static class Program
             Console.WriteLine("  [" + item.Severity + "] " + item.Title);
         }
 
-        // 4) 发工单:提交后拉详情,消息含玩家首条正文。
+        // 4) File a ticket: after submitting, the detail is fetched and the message carries the player's first post.
         var ticket = await services.Support.CreateTicketAsync(new CreateTicketRequest
         {
             Title = "示例:闪退反馈",

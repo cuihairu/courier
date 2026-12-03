@@ -1,13 +1,13 @@
-# 契约错误(错误体 code/message/retryable + traceId,errors.md Frozen v1)。
-# 分支判断只认 wire code(errors.md:message 人读可变,不得用于分支);
-# 未登记的 code 容忍落兜底(契约 versioning.md:未知容忍)。
-# GDScript 无异常:错误对象为 Dictionary,getter 只取字段(缺省安全)。
+# Contract error (error body code/message/retryable + traceId, errors.md Frozen v1).
+# Branching recognizes only the wire code (errors.md: message is human-readable and mutable, must not be used for branching);
+# unregistered codes are tolerated and fall through to the fallback branch (contract versioning.md: tolerate unknowns).
+# GDScript has no exceptions: the error object is a Dictionary and getters only read fields (safe on absence).
 
 class_name CourierApiError
 
 
-# 构造错误对象:{wire, code, message, http, retryable, traceId, retryAfterMs}。
-# code 为登记枚举名(未登记 = "" → 调用方落兜底);traceId/retryAfterMs 缺省占位。
+# Build an error object: {wire, code, message, http, retryable, traceId, retryAfterMs}.
+# code is the registered enum name (unregistered = "" -> caller falls through to the fallback); traceId/retryAfterMs default to placeholders.
 static func make(wire: String, message: String, http_code: int, retryable: bool) -> Dictionary:
 	return {
 		"wire": wire,
@@ -48,7 +48,7 @@ static func retry_after_ms(e: Dictionary) -> int:
 	return int(e.get("retryAfterMs", -1))
 
 
-# 降级信号判断:501 COMMON_CAPABILITY_DISABLED(能力未接,调用方隐藏入口)。
+# Degradation signal check: 501 COMMON_CAPABILITY_DISABLED (capability not wired up; caller hides the entry point).
 static func is_capability_disabled(e: Variant) -> bool:
 	if typeof(e) != TYPE_DICTIONARY:
 		return false

@@ -1,6 +1,6 @@
-// scribealt 单元测试:wire 面与 scribe 同形状(条件投影、灰度稳定性、
-// 发布校验、版本门槛、维护/环境/品牌端点)+ 条件求值异构面(写时维度索引:
-// 读时按请求维度分阶段过滤,与 scribe 逐条目 AND 短路逐条等价)。
+// scribealt unit tests: wire face shares scribe's shape (condition projection, canary stability,
+// publish validation, version gate, maintenance/environment/branding endpoints) plus the condition-evaluation heterogeneity face (write-time dimension index:
+// read time filters in stages by request dimension, entry-for-entry equivalent to scribe's per-entry AND short-circuit).
 package scribealt
 
 import (
@@ -80,8 +80,8 @@ func TestConfigEmptyBeforePublish(t *testing.T) {
 	}
 }
 
-// TestConfigProjectionConditions 条件投影(与 scribe 同源断言):缺省维度
-// 不参与过滤;只带部分维度;全维度提供。
+// TestConfigProjectionConditions condition projection (assertions shared with scribe): default dimensions
+// do not participate in filtering; only some dimensions provided; all dimensions provided.
 func TestConfigProjectionConditions(t *testing.T) {
 	p := New(Options{RequireAuth: withAccount("acc_1")})
 	if _, err := p.Publish([]Entry{
@@ -104,21 +104,21 @@ func TestConfigProjectionConditions(t *testing.T) {
 		return got.Items
 	}
 
-	// 缺省维度不参与过滤:不带任何参数 → 全量。
+	// Default dimensions do not participate in filtering: no parameters → full set.
 	if n := len(get("")); n != 3 {
 		t.Fatalf("no-dim items = %d, want 3(缺省维度不参与过滤)", n)
 	}
-	// 只带 platform=ios:ios_only 命中;cn_new 的 region/appVersion 缺省被跳过。
+	// Only platform=ios: ios_only matches; cn_new's region/appVersion are omitted and skipped.
 	items := get("?platform=ios")
 	if len(items) != 3 || items["ios_only"] != "v1" {
 		t.Fatalf("ios items = %v", items)
 	}
-	// platform=android:ios_only 被滤掉,cn_new 条件跳过。
+	// platform=android: ios_only is filtered out, cn_new conditions skipped.
 	items = get("?platform=android")
 	if len(items) != 2 || items["shop_switch"] != true {
 		t.Fatalf("android items = %v", items)
 	}
-	// 全维度提供:cn+2.0.0 命中 cn_new(us 不命中);ios_only 条件跳过仍命中。
+	// All dimensions provided: cn+2.0.0 matches cn_new (us does not match); ios_only conditions are skipped so it still matches.
 	items = get("?region=cn&appVersion=2.0.0")
 	if len(items) != 3 || items["cn_new"] != float64(3) {
 		t.Fatalf("cn items = %v", items)
@@ -132,19 +132,19 @@ func TestConfigProjectionConditions(t *testing.T) {
 	}
 }
 
-// TestConfigProjectionCrossDimSubset 跨维度子集语义:条目条件维度与请求
-// 提供维度的交集决定过滤——条目声明了请求未提供的维度时该条件跳过;
-// 请求提供了条目未声明的维度时该维度不过滤。
+// TestConfigProjectionCrossDimSubset cross-dimension subset semantics: the intersection of entry condition dimensions and
+// request-provided dimensions decides filtering — a dimension the entry declares but the request omits is skipped for that condition;
+// a dimension the request provides but the entry does not declare does not filter.
 func TestConfigProjectionCrossDimSubset(t *testing.T) {
 	p := New(Options{RequireAuth: withAccount("acc_1")})
 	if _, err := p.Publish([]Entry{
-		// 三维度条件:缺任一维度不参与过滤,三维度全提供才全检。
+		// Three-dimension condition: an omitted dimension does not participate in filtering; only when all three are provided does the full check run.
 		{Key: "full", Value: "x", Conditions: []Condition{
 			{Dimension: DimPlatform, Values: []string{"ios"}},
 			{Dimension: DimRegion, Values: []string{"cn"}},
 			{Dimension: DimAppVersion, Values: []string{"3.0.0"}},
 		}},
-		// 单维度条件:该维度缺省时跳过,请求提供不匹配维度时过滤。
+		// Single-dimension condition: skipped when that dimension is omitted; filters when the request provides a non-matching dimension.
 		{Key: "plat", Value: "y", Conditions: []Condition{
 			{Dimension: DimPlatform, Values: []string{"android"}},
 		}},
@@ -160,19 +160,19 @@ func TestConfigProjectionCrossDimSubset(t *testing.T) {
 		return got.Items
 	}
 	has := func(m map[string]any, k string) bool { _, ok := m[k]; return ok }
-	// 无维度:两个条目的条件全跳过 → 都在。
+	// No dimensions: all conditions of both entries are skipped → both remain.
 	if !has(get(""), "full") || !has(get(""), "plat") {
 		t.Fatalf("no-dim = %v", get(""))
 	}
-	// platform=ios:full 的 platform 条件满足(其余跳过);plat 的 platform 不匹配 → 滤。
+	// platform=ios: full's platform condition is satisfied (the rest skipped); plat's platform does not match → filtered.
 	if !has(get("?platform=ios"), "full") || has(get("?platform=ios"), "plat") {
 		t.Fatalf("ios = %v", get("?platform=ios"))
 	}
-	// platform=android:full 的 platform 不匹配 → 滤;plat 满足。
+	// platform=android: full's platform does not match → filtered; plat is satisfied.
 	if has(get("?platform=android"), "full") || !has(get("?platform=android"), "plat") {
 		t.Fatalf("android = %v", get("?platform=android"))
 	}
-	// 三维度全提供匹配 → 都在;region=us → full 滤、plat 仍满足(platform 未提供跳过)。
+	// All three provided and matching → both remain; region=us → full filtered, plat still satisfied (platform not provided, skipped).
 	if !has(get("?platform=ios&region=cn&appVersion=3.0.0"), "full") {
 		t.Fatalf("full-match = %v", get("?platform=ios&region=cn&appVersion=3.0.0"))
 	}
@@ -243,7 +243,7 @@ func TestGrayBucketStableAndMonotonic(t *testing.T) {
 		t.Fatalf("50%% 分桶应两侧皆非空:in=%d out=%d", in, out)
 	}
 
-	// 稳定性:同账号同键再发布(内容不变),命中集不抖动。
+	// Stability: republishing the same key for the same account (content unchanged) does not make the hit set flap.
 	if _, err := p.Publish([]Entry{{Key: "gray", Value: true, Percent: 50}}); err != nil {
 		t.Fatalf("republish: %v", err)
 	}
@@ -253,7 +253,7 @@ func TestGrayBucketStableAndMonotonic(t *testing.T) {
 		}
 	}
 
-	// 放量单调:100% 全量;缺省 0 = 全量;「不下发」= 不发布该键。
+	// Monotonic rollout: 100% full; default 0 = full; "not delivered" = do not publish this key.
 	if _, err := p.Publish([]Entry{{Key: "gray", Value: true, Percent: 100}}); err != nil {
 		t.Fatalf("publish 100: %v", err)
 	}
@@ -303,8 +303,8 @@ func TestPublishValidation(t *testing.T) {
 	bad("超 32KiB 值", []Entry{{Key: "big", Value: strings.Repeat("x", maxValueBytes+1)}})
 }
 
-// TestWriteTimeDimIndex 异构面:Publish 时把条件切片转为维度→允许值集合
-// 索引;读时迭代请求维度查表,而非迭代条目条件切片。
+// TestWriteTimeDimIndex heterogeneity face: at Publish time the condition slice is turned into a dimension → allowed-value-set
+// index; read time iterates request dimensions and looks up the table, rather than iterating entry condition slices.
 func TestWriteTimeDimIndex(t *testing.T) {
 	p := New(Options{RequireAuth: withAccount("acc_1")})
 	if _, err := p.Publish([]Entry{
@@ -312,14 +312,14 @@ func TestWriteTimeDimIndex(t *testing.T) {
 			{Dimension: DimPlatform, Values: []string{"ios", "mac"}},
 			{Dimension: DimRegion, Values: []string{"cn"}},
 		}},
-		{Key: "b", Value: 2}, // 无条件
+		{Key: "b", Value: 2}, // unconditional
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	p.mu.RLock()
 	e0, e1 := p.items[0], p.items[1]
 	p.mu.RUnlock()
-	// 写时索引:条件切片已转为 map,维度与允许值集合一一对应。
+	// Write-time index: the condition slice has been turned into a map, dimension to allowed-value-set one-to-one.
 	if len(e0.byDim) != 2 || len(e0.byDim[DimPlatform]) != 2 ||
 		len(e0.byDim[DimRegion]) != 1 {
 		t.Fatalf("byDim = %v", e0.byDim)
@@ -330,7 +330,7 @@ func TestWriteTimeDimIndex(t *testing.T) {
 	if e1.byDim != nil {
 		t.Fatalf("无条件条目 byDim 应为 nil: %v", e1.byDim)
 	}
-	// 读时分阶段过滤:请求维度缺省时跳过,提供时查表。
+	// Read-time staged filtering: request dimensions are skipped when omitted and looked up when provided.
 	get := func(query string) map[string]any {
 		rec := call(t, p, http.MethodGet, "/v1/app/config", query)
 		var got struct {
@@ -347,15 +347,15 @@ func TestWriteTimeDimIndex(t *testing.T) {
 	}
 }
 
-// TestDimMatchEquivalence 等价性:按维度分阶段过滤与 scribe 逐条目 AND
-// 短路对同一(条目条件,请求维度)对给出同一保留/丢弃结果。
+// TestDimMatchEquivalence equivalence: staged filtering by dimension and scribe's per-entry AND
+// short-circuit give the same keep/drop result for the same (entry conditions, request dimensions) pair.
 func TestDimMatchEquivalence(t *testing.T) {
-	// 条目条件:platform=ios AND region=cn。
+	// Entry condition: platform=ios AND region=cn.
 	byDim := map[Dimension][]string{
 		DimPlatform: {"ios"},
 		DimRegion:   {"cn"},
 	}
-	// scribe.matchEntry 语义(逐条目条件,跳过未提供维度)。
+	// scribe.matchEntry semantics (per-entry conditions, skipping omitted dimensions).
 	scribeMatch := func(dims map[Dimension]string) bool {
 		conditions := []Condition{
 			{Dimension: DimPlatform, Values: []string{"ios"}},
@@ -375,14 +375,14 @@ func TestDimMatchEquivalence(t *testing.T) {
 	cases := []struct {
 		dims map[Dimension]string
 	}{
-		{nil}, // 无维度:全跳过
-		{map[Dimension]string{DimPlatform: "ios"}},     // 只 platform 匹配
-		{map[Dimension]string{DimPlatform: "android"}}, // platform 不匹配
-		{map[Dimension]string{DimRegion: "cn"}},        // 只 region 匹配
-		{map[Dimension]string{DimRegion: "us"}},        // region 不匹配
+		{nil}, // no dimensions: all skipped
+		{map[Dimension]string{DimPlatform: "ios"}},     // only platform matches
+		{map[Dimension]string{DimPlatform: "android"}}, // platform does not match
+		{map[Dimension]string{DimRegion: "cn"}},        // only region matches
+		{map[Dimension]string{DimRegion: "us"}},        // region does not match
 		{map[Dimension]string{DimPlatform: "ios", DimRegion: "cn"}},
 		{map[Dimension]string{DimPlatform: "ios", DimRegion: "us"}},
-		{map[Dimension]string{DimAppVersion: "1.0.0"}}, // 条目未声明的维度
+		{map[Dimension]string{DimAppVersion: "1.0.0"}}, // dimension not declared by the entry
 	}
 	for _, c := range cases {
 		if got, want := dimsMatch(byDim, c.dims), scribeMatch(c.dims); got != want {

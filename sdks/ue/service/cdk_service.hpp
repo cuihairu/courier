@@ -1,4 +1,4 @@
-// L2 Service:兑换码客户端(契约 cdk.md Frozen v1)。POST /v1/cdk/redeem 全 Bearer。
+// L2 Service: redemption-code client (contract cdk.md Frozen v1). POST /v1/cdk/redeem, all Bearer.
 #ifndef COURIER_SERVICE_CDK_SERVICE_HPP
 #define COURIER_SERVICE_CDK_SERVICE_HPP
 
@@ -13,7 +13,7 @@
 
 namespace courier {
 
-/// 兑换结果(同账号+码重复 → repeated=true,不二次发放)。
+/// Redemption result (the same account + code repeated → repeated=true, no second grant).
 struct RedeemResultDto {
     std::string code;
     std::string grant;
@@ -32,7 +32,7 @@ class CdkService {
 public:
     explicit CdkService(ApiClient* api) : api_(api) {}
 
-    /// 兑换一个码(501 → nullopt;未知码 → CDK_NOT_FOUND;限次 → CDK_EXHAUSTED)。
+    /// Redeem one code (501 → nullopt; unknown code → CDK_NOT_FOUND; usage limit reached → CDK_EXHAUSTED).
     ServiceOutcome<std::optional<RedeemResultDto>> redeem(const std::string& code) {
         json::Value body = json::Value::object();
         body.set("code", json::Value::str(code));

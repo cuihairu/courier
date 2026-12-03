@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Courier.ContractTests;
 
-/// <summary>错误枚举与契约 fixture 对齐断言(docs/contract/fixtures/errors.json)。</summary>
+/// <summary>Asserts that the error registry aligns with the contract fixture (docs/contract/fixtures/errors.json).</summary>
 public class ErrorCodeTests
 {
     static readonly string FixturePath = FindRepoFile(Path.Combine("docs", "contract", "fixtures", "errors.json"));
@@ -18,7 +18,7 @@ public class ErrorCodeTests
         return doc.RootElement.Clone();
     }
 
-    // 从测试输出目录向上找仓库根(含 docs/contract/fixtures 的层级)。
+    // Walk up from the test output directory to the repo root (the level holding docs/contract/fixtures).
     static string FindRepoFile(string rel)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -57,7 +57,7 @@ public class ErrorCodeTests
     [Fact]
     public void UnknownWireCodeIsTolerated()
     {
-        // 契约 versioning.md:未知 code 必须容忍,落兜底分支。
+        // Contract versioning.md: unknown codes must be tolerated and land in the fallback branch.
         Assert.False(ErrorSpecs.TryParse("NOT_A_CODE", out _));
     }
 

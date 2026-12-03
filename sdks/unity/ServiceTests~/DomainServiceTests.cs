@@ -1,6 +1,6 @@
-// 批次 6 验收:service 包域服务与 announcement/support 契约 wire 对齐。
-// 走真 CourierClient(会话态)→ CourierServices 门面 → FakeTransport 断言
-// 方法/路径/头/请求体/响应解析/typed 错误,与网关 herald/croupier 路由逐一对齐。
+// Batch 6 acceptance: the service package's domain services aligned with the announcement/support contract wire.
+// Through a real CourierClient (session state) -> CourierServices facade -> FakeTransport asserts
+// method/path/header/body/response parsing/typed errors, one-to-one with the gateway herald/croupier routes.
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -32,7 +32,7 @@ namespace Courier.ServiceTests
             "\"severity\":\"WARNING\",\"startAt\":\"2026-10-08T00:00:00.000Z\"," +
             "\"endAt\":\"2026-10-09T00:00:00.000Z\",\"publishedAt\":\"2026-10-08T00:00:00.000Z\"}";
 
-        // --- 公告域(herald 路由:GET /v1/announcements、GET /v1/announcements/{id})---
+        // --- Announcement domain (herald routes: GET /v1/announcements, GET /v1/announcements/{id}) ---
 
         [Fact]
         public async Task Announcement_List_WireAndParse()
@@ -48,13 +48,13 @@ namespace Courier.ServiceTests
             Assert.Equal("https://api.example.com/v1/announcements?limit=2", req.Url);
             Assert.Equal("Bearer access-1", req.Headers["Authorization"]);
             Assert.Equal("game_demo", req.Headers[ScopeHeaders.GameId]);
-            // 解析逐字段对齐 announcement.md。
+            // Parsing aligns field by field with announcement.md.
             var item = Assert.Single(page.Items);
             Assert.Equal("ann_01J", item.Id);
             Assert.Equal("维护公告", item.Title);
             Assert.Equal("WARNING", item.Severity);
             Assert.Equal("2026-10-08T00:00:00.000Z", item.PublishedAt);
-            Assert.True(page.IsLastPage); // nextCursor 空 = 末页
+            Assert.True(page.IsLastPage); // empty nextCursor = last page
         }
 
         [Fact]
@@ -83,7 +83,7 @@ namespace Courier.ServiceTests
             var req = transport.Requests.Last();
             Assert.Equal("https://api.example.com/v1/announcements/ann_09", req.Url);
             Assert.Equal("ann_09", dto.Id);
-            Assert.Equal("2026-10-09T00:00:00.000Z", dto.EndAt); // 字段原样透传,不本地加工
+            Assert.Equal("2026-10-09T00:00:00.000Z", dto.EndAt); // the field passes through verbatim, no local processing
         }
 
         [Fact]
@@ -97,14 +97,14 @@ namespace Courier.ServiceTests
 
             Assert.Equal("ANNOUNCEMENT_NOT_FOUND", ex.Error.WireCode);
             Assert.False(ex.Error.Retryable);
-            Assert.Equal(2, transport.Requests.Count); // 404 不重试(1 次 = 建会话 + 1 次 = 详情)
+            Assert.Equal(2, transport.Requests.Count); // 404 does not retry (1 = session creation + 1 = detail)
         }
 
         [Fact]
         public async Task Announcement_List_ConfigLanguageAutoAttachAndOverride()
         {
-            // F76:配置 locale 自动附带 language(仅列表);显式 query.Language 覆写;
-            // 配置缺省不附带(与 v1 行为一致,见上方 WireAndParse 的 URL 断言)。
+            // F76: a configured locale auto-appends language (list only); an explicit query.Language overrides it;
+            // when the config is absent nothing is appended (consistent with v1 behavior, see the URL assert in WireAndParse above).
             var cfg = new CourierConfig("game_demo", "prod", "https://api.example.com", "zh-CN");
             var (svc, transport) = NewServices(cfg);
             transport.EnqueueJson(200, Fixtures.Success(
@@ -125,7 +125,7 @@ namespace Courier.ServiceTests
         [Fact]
         public async Task Announcement_Detail_LanguageGroupKeyMetadata()
         {
-            // F76:行内 language/groupKey 是语种声明元数据,只读回显、不参与匹配。
+            // F76: the inline language/groupKey are language-declaration metadata, echoed read-only and not used for matching.
             var (svc, transport) = NewServices();
             transport.EnqueueJson(200, Fixtures.Success(
                 "{\"id\":\"ann_f76\",\"title\":\"维护公告\",\"body\":\"停机\"," +
@@ -138,7 +138,7 @@ namespace Courier.ServiceTests
             Assert.Equal("maint", dto.GroupKey);
         }
 
-        // --- 客服域(croupier 路由:POST/GET tickets、detail、messages、faq)---
+        // --- Support domain (croupier routes: POST/GET tickets, detail, messages, faq) ---
 
         [Fact]
         public async Task Support_CreateTicket_WireAndParse()
@@ -181,7 +181,7 @@ namespace Courier.ServiceTests
             Assert.Equal("REPLIED", detail.Ticket.Status);
             Assert.Equal(2, detail.Messages.Count);
             Assert.Equal("PLAYER", detail.Messages[0].SenderType);
-            Assert.Equal("AGENT", detail.Messages[1].SenderType); // 升序:玩家在前坐席在后
+            Assert.Equal("AGENT", detail.Messages[1].SenderType); // ascending: player first, agent after
         }
 
         [Fact]
@@ -232,7 +232,7 @@ namespace Courier.ServiceTests
                     }, CancellationToken.None));
             Assert.Equal("SUPPORT_ATTACHMENT_TOO_LARGE", ex.Error.WireCode);
             Assert.False(ex.Error.Retryable);
-            Assert.Equal(4, transport.Requests.Count); // 首包为初始化;413 不重试
+            Assert.Equal(4, transport.Requests.Count); // the first request is initialization; 413 does not retry
         }
 
         [Fact]
@@ -246,10 +246,10 @@ namespace Courier.ServiceTests
 
             Assert.Equal("SUPPORT_TICKET_CLOSED", ex.Error.WireCode);
             Assert.False(ex.Error.Retryable);
-            Assert.Equal(2, transport.Requests.Count); // 409 不重试
+            Assert.Equal(2, transport.Requests.Count); // 409 does not retry
         }
 
-        // --- v1.1 F45:举报与处罚申诉(croupier 路由:reports、penalties)---
+        // --- v1.1 F45: reports and penalty appeals (croupier routes: reports, penalties) ---
 
         [Fact]
         public async Task Support_Report_AcceptsAndReturnsIdOnly()
@@ -269,7 +269,7 @@ namespace Courier.ServiceTests
                 "\"reason\":\"CHEATING\",\"detail\":\"自瞄\"}", req.JsonBody);
             Assert.Equal("rpt_01J", rep.Id);
 
-            // detail 缺省:键不下发(NullValueHandling.Ignore)。
+            // absent detail: the key is not sent (NullValueHandling.Ignore).
             transport.EnqueueJson(200, Fixtures.Success("{\"id\":\"rpt_02\"}"));
             await svc.Support.CreateReportAsync(new ReportRequest
             {
@@ -295,7 +295,7 @@ namespace Courier.ServiceTests
             Assert.Equal("https://api.example.com/v1/support/penalties?limit=10&cursor=2", req.Url);
             Assert.Equal("pen_02", page.Items[0].Id);
             Assert.Equal("SUSPENSION", page.Items[0].Type);
-            Assert.Null(page.Items[0].Appeal); // 无申诉 = 字段缺省
+            Assert.Null(page.Items[0].Appeal); // no appeal = field absent
             Assert.Equal("2", page.NextCursor);
 
             transport.EnqueueJson(200, Fixtures.Success(
@@ -306,7 +306,7 @@ namespace Courier.ServiceTests
             Assert.Equal("https://api.example.com/v1/support/penalties/pen_02",
                 transport.Requests.Last().Url);
             Assert.Equal("PENDING", pen.Appeal.State);
-            Assert.Null(pen.Appeal.DecidedAt); // 未判定 = 字段缺省
+            Assert.Null(pen.Appeal.DecidedAt); // undecided = field absent
 
             transport.EnqueueJson(200, Fixtures.Success(
                 "{\"id\":\"pen_02\",\"type\":\"SUSPENSION\",\"reason\":\"停权 30 天\"," +
@@ -316,7 +316,7 @@ namespace Courier.ServiceTests
             var ap = transport.Requests.Last();
             Assert.Equal("POST", ap.Method);
             Assert.Equal("https://api.example.com/v1/support/penalties/pen_02/appeal", ap.Url);
-            Assert.Null(ap.JsonBody); // 申诉无请求体
+            Assert.Null(ap.JsonBody); // an appeal has no request body
             Assert.Equal("PENDING", appealed.Appeal.State);
 
             transport.EnqueueJson(409, Fixtures.Failure("SUPPORT_APPEAL_EXISTS", "已有申诉", false));
@@ -331,7 +331,7 @@ namespace Courier.ServiceTests
                 () => svc.Support.GetPenaltyAsync("pen_nope", CancellationToken.None));
             Assert.Equal("SUPPORT_PENALTY_NOT_FOUND", miss.Error.WireCode);
             Assert.False(miss.Error.Retryable);
-            Assert.Equal(6, transport.Requests.Count); // 409/404 不重试
+            Assert.Equal(6, transport.Requests.Count); // 409/404 do not retry
         }
 
         [Fact]
@@ -366,7 +366,7 @@ namespace Courier.ServiceTests
             Assert.Equal(30, ex.Error.RetryAfterSeconds);
         }
 
-        // --- v1.1:公告定向过滤 + 工单上下文 ---
+        // --- v1.1: announcement targeting filters + ticket context ---
 
         [Fact]
         public async Task Announcement_List_V11Query()

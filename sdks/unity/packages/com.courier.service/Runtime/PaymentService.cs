@@ -1,7 +1,7 @@
-// M5 支付客户端(契约 payment.md Frozen v1.1)。玩家侧四端点全 Bearer;
-// POST /v1/payments/callback 为 S2S 渠道回调(HMAC 签名即认证),不经客户端 SDK 封装。
-// 下单只收 skuId(服务端定价红线:客户端不下发/不计算金额)。
-// v1.1 发货感知:推送为提示(payment.paid/delivered 载荷只含 orderId)+ 轮询为准。
+// M5 payment client (contract payment.md Frozen v1.1). All four player-side endpoints use Bearer;
+// POST /v1/payments/callback is the S2S channel callback (the HMAC signature is the auth), not wrapped by the client SDK.
+// Order creation accepts only skuId (server-side pricing red line: the client never sends or computes amounts).
+// v1.1 delivery awareness: the push is a hint (the payment.paid/delivered payload carries only orderId) + polling is authoritative.
 using System.Threading;
 using System.Threading.Tasks;
 using Courier.Core;
@@ -20,37 +20,37 @@ namespace Courier.Service
             _api = api;
         }
 
-        /// <summary>可购 SKU 列表(价格表投影;金额原样展示)。</summary>
+        /// <summary>Purchasable SKU list (projection of the price table; amounts shown as-is).</summary>
         public async Task<PaymentSkusPageDto> GetSkusAsync(CancellationToken ct)
         {
             return await SendOrDisabled<PaymentSkusPageDto>("GET", Prefix + "/skus", null, ct)
                 .ConfigureAwait(false);
         }
 
-        /// <summary>下单:服务端按 skuId 定价 → CREATED + PayToken(仅本次响应出现;
-        /// 沙箱渠道直接回传模拟支付完成,真实渠道按渠道 SDK 语义消费)。</summary>
+        /// <summary>Create order: the server prices by skuId → CREATED + PayToken (appears only in this response;
+        /// sandbox channels return the simulated payment completion directly, real channels consume it per the channel SDK semantics).</summary>
         public async Task<PaymentOrderDto> CreateOrderAsync(string skuId, CancellationToken ct)
         {
             return await SendOrDisabled<PaymentOrderDto>("POST", Prefix + "/orders",
                 new CreateOrderRequest { SkuId = skuId }, ct).ConfigureAwait(false);
         }
 
-        /// <summary>我的订单(updatedAt 倒序;不含 PayToken)。</summary>
+        /// <summary>My orders (updatedAt descending; no PayToken).</summary>
         public async Task<PaymentOrdersPageDto> ListOrdersAsync(CancellationToken ct)
         {
             return await SendOrDisabled<PaymentOrdersPageDto>("GET", Prefix + "/orders", null, ct)
                 .ConfigureAwait(false);
         }
 
-        /// <summary>订单详情(发货感知 = 轮询本端点看 Status;推送事件只是「该去拉了」的提示;
-        /// 不属当前玩家 → 404 不泄露存在性)。</summary>
+        /// <summary>Order detail (delivery awareness = poll this endpoint and watch Status; push events are only a "time to refetch" hint;
+        /// not owned by the current player → 404, no existence leak).</summary>
         public async Task<PaymentOrderDto> GetOrderAsync(string orderId, CancellationToken ct)
         {
             return await SendOrDisabled<PaymentOrderDto>("GET", Prefix + "/orders/" + orderId, null, ct)
                 .ConfigureAwait(false);
         }
 
-        // 降级语义:501 能力关闭 → null(隐藏商城/充值 UI,不进报错路径);其余错误照常抛。
+        // Degradation semantics: 501 capability off → null (hide store/top-up UI, do not enter the error path); other errors throw as usual.
         async Task<T> SendOrDisabled<T>(string method, string path, object body,
             CancellationToken ct) where T : class
         {

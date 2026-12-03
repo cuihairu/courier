@@ -1,6 +1,6 @@
-// heraldalt 单元测试:wire 面与 herald 同形状(发布校验、可见期、定向过滤、
-// 分页、详情同码不泄露、多语回显、认证、路由形状)+ 存储模型异构面(写时
-// 有序索引:同刻发布按 ID 升序插入,倒序输出 ID 降序)。
+// heraldalt unit tests: wire face shares herald's shape (publish validation, visibility window, targeting,
+// pagination, detail same-code non-disclosure, multi-language echo, auth, routing shape) plus the storage-model heterogeneity face (write-time
+// ordered index: same-instant publishes insert by ID ascending; reversed output is ID descending).
 package heraldalt
 
 import (
@@ -19,7 +19,7 @@ import (
 
 var baseTime = time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
 
-// withAccountScope 测试用认证中间件(与 archivistalt 同构)。
+// withAccountScope test auth middleware (isomorphic to archivistalt).
 func withAccountScope(accountID, gameID, env string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,11 +71,11 @@ func TestPublishValidation(t *testing.T) {
 	bad("空正文", "t", "", "INFO")
 	bad("超长正文", "t", strings.Repeat("正", 4001), "INFO")
 	bad("非法 severity", "t", "b", "DEBUG")
-	// 边界内合法:120 字符标题 + 4000 字符正文。
+	// legal at the boundary: 120-char title + 4000-char body.
 	if _, err := p.Publish(strings.Repeat("标", 120), strings.Repeat("正", 4000), "INFO", nil, nil, nil, "", ""); err != nil {
 		t.Fatalf("边界内应合法: %v", err)
 	}
-	// endAt 早于 startAt。
+	// endAt earlier than startAt.
 	start := baseTime.Add(time.Hour)
 	end := baseTime.Add(-time.Hour)
 	if _, err := p.Publish("t", "b", "INFO", &start, &end, nil, "", ""); err == nil {
@@ -83,8 +83,8 @@ func TestPublishValidation(t *testing.T) {
 	}
 }
 
-// TestListOrderingAndVisibility 发布序与输出序:publishedAt 倒序;可见期
-// (startAt 未来 / endAt 过去)排除。
+// TestListOrderingAndVisibility publish order vs output order: publishedAt descending; visibility
+// (startAt in the future / endAt in the past) excluded.
 func TestListOrderingAndVisibility(t *testing.T) {
 	p := newP("acc_1")
 	step := 0
@@ -110,7 +110,7 @@ func TestListOrderingAndVisibility(t *testing.T) {
 		t.Fatalf("list: %d body=%s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	// 倒序:乙在甲前;未开始/已结束不出现。
+	// reversed: the second published title precedes the first; not-yet-started and already-ended ones do not appear.
 	if !strings.Contains(body, `"title":"乙"`) || !strings.Contains(body, `"title":"甲"`) {
 		t.Fatalf("列表缺可见公告: %s", body)
 	}
@@ -122,8 +122,8 @@ func TestListOrderingAndVisibility(t *testing.T) {
 	}
 }
 
-// TestListFiltersMatching 定向过滤(v1.1):维度全命中才可见;请求缺维度 =
-// 不排除;空集合维度不启用;未命中详情同码 404 不泄露存在性。
+// TestListFiltersMatching targeting (v1.1): visible only when every dimension matches; a missing request dimension =
+// no exclusion; an empty-set dimension is inactive; a non-matching detail returns the same 404 code without leaking existence.
 func TestListFiltersMatching(t *testing.T) {
 	p := newP("acc_1")
 	targeted, err := p.Publish("iOS 专属", "b", "INFO", nil, nil,
@@ -157,10 +157,10 @@ func TestListFiltersMatching(t *testing.T) {
 	}
 	has(list(""), "iOS 专属", "全量", "空维度")
 	has(list("?platform=ios&region=CN"), "iOS 专属", "全量", "空维度")
-	has(list("?platform=android"), "全量", "空维度")    // 定向公告被排除
-	has(list("?region=CN"), "iOS 专属", "全量", "空维度") // 缺 platform 不排除
+	has(list("?platform=android"), "全量", "空维度")    // targeted announcement excluded
+	has(list("?region=CN"), "iOS 专属", "全量", "空维度") // missing platform does not exclude
 
-	// 详情:未命中维度 → 404 同码;命中 → 200。
+	// detail: dimension miss → same 404 code; hit → 200.
 	detail := func(id, query string) int {
 		t.Helper()
 		return call(t, p, http.MethodGet, "/v1/announcements/"+id+query, "").Code
@@ -176,7 +176,7 @@ func TestListFiltersMatching(t *testing.T) {
 	}
 }
 
-// TestListPagination limit/cursor/next cursor 语义(与 herald 逐条一致)。
+// TestListPagination limit/cursor/next cursor semantics (item-for-item identical to herald).
 func TestListPagination(t *testing.T) {
 	p := newP("acc_1")
 	step := 0
@@ -215,12 +215,12 @@ func TestListPagination(t *testing.T) {
 	if !strings.Contains(last, `"nextCursor":""`) {
 		t.Fatalf("末页 nextCursor 应为空串: %s", last)
 	}
-	// cursor 越界 → 空列表。
+	// cursor out of range → empty list.
 	_, over := page("?limit=2&cursor=99")
 	if !strings.Contains(over, `"items":[]`) {
 		t.Fatalf("越界 cursor 应空列表: %s", over)
 	}
-	// 非法 limit/cursor → 400。
+	// invalid limit/cursor → 400.
 	if code := call(t, p, http.MethodGet, "/v1/announcements/?limit=0", "").Code; code != http.StatusBadRequest {
 		t.Fatalf("limit=0 应 400: %d", code)
 	}
@@ -229,8 +229,8 @@ func TestListPagination(t *testing.T) {
 	}
 }
 
-// TestDetailLanguageEcho 多语声明回显(F76):命中详情回显 language/groupKey;
-// 无声明字段不出现(omitempty)。
+// TestDetailLanguageEcho multi-language declaration echo (F76): a matching detail echoes language/groupKey;
+// undeclared fields do not appear (omitempty).
 func TestDetailLanguageEcho(t *testing.T) {
 	p := newP("acc_1")
 	zh, err := p.Publish("维护公告", "b", "WARNING", nil, nil,
@@ -253,12 +253,12 @@ func TestDetailLanguageEcho(t *testing.T) {
 	}
 }
 
-// TestWriteTimeIndex 异构面:同刻发布多条,写时按 ID 升序插入有序切片,
-// 倒序输出 = ID 降序(与 herald 读时排序同输出)。
+// TestWriteTimeIndex heterogeneity face: multiple same-instant publishes insert into the ordered slice by ID ascending at write time;
+// reversed output = ID descending (same output as herald's read-time sort).
 func TestWriteTimeIndex(t *testing.T) {
 	p := newP("acc_1")
-	// 同刻(同一 clock)发布三条:ID 由 UUIDv7 时间序 + 随机位决定,插入序
-	// 按 ID 升序维护;倒序遍历输出 ID 降序。
+	// three publishes at the same instant (same clock): IDs are decided by the UUIDv7 time part + random bits; insertion order
+	// is maintained by ID ascending; reverse traversal outputs ID descending.
 	var ids [3]string
 	for i := range ids {
 		a, err := p.Publish(fmt.Sprintf("同刻%d", i), "b", "INFO", nil, nil, nil, "", "")
@@ -278,7 +278,7 @@ func TestWriteTimeIndex(t *testing.T) {
 	}
 	rec := call(t, p, http.MethodGet, "/v1/announcements/?limit=3", "")
 	body := rec.Body.String()
-	// 倒序输出:ID 降序 = 与升序相反。
+	// reversed output: ID descending = the inverse of ascending.
 	if strings.Index(body, asc[2]) > strings.Index(body, asc[1]) ||
 		strings.Index(body, asc[1]) > strings.Index(body, asc[0]) {
 		t.Fatalf("输出应 ID 降序: %s", body)
@@ -286,7 +286,7 @@ func TestWriteTimeIndex(t *testing.T) {
 }
 
 func TestFailClosedWithoutAuth(t *testing.T) {
-	p := New(Options{Clock: func() time.Time { return baseTime }}) // 未注入 RequireAuth
+	p := New(Options{Clock: func() time.Time { return baseTime }}) // RequireAuth not injected
 	if rec := call(t, p, http.MethodGet, "/v1/announcements/", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401(fail-closed)", rec.Code)
 	}

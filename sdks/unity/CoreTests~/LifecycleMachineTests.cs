@@ -1,4 +1,4 @@
-// 批次 4 验收:生命周期状态机全事件单测(全合法迁移表 + 非法迁移 + 契约事件面)。
+// Batch 4 acceptance: lifecycle state machine all-event unit tests (full valid transition table + invalid transitions + contract event surface).
 using System;
 using System.Collections.Generic;
 using Courier.Core;
@@ -37,7 +37,7 @@ namespace Courier.CoreTests
             if (state == "PlayerReady") return m;
             if (state == "SignedOut")
             {
-                m.Fire(LifecycleTrigger.SignedOut);  // 直接从 PlayerReady 登出
+                m.Fire(LifecycleTrigger.SignedOut);  // sign out directly from PlayerReady
                 return m;
             }
             m.Fire(LifecycleTrigger.Suspended);
@@ -49,7 +49,7 @@ namespace Courier.CoreTests
 
         public static IEnumerable<object[]> FullTransitionTable()
         {
-            // (起始态, 触发, 期望态)——architecture.md 状态图全表。
+            // (start state, trigger, expected state) - the full table from the architecture.md state diagram.
             yield return new object[] { "Uninitialized", LifecycleTrigger.InitStarted, "Initializing" };
             yield return new object[] { "Initializing", LifecycleTrigger.InitCompleted, "Ready" };
             yield return new object[] { "Ready", LifecycleTrigger.AuthStarted, "Authenticating" };
@@ -77,7 +77,7 @@ namespace Courier.CoreTests
         [Fact]
         public void Resume_ReturnsToPreSuspendState()
         {
-            // 从 Authenticated 挂起 → 恢复回 Authenticated(不是 PlayerReady)。
+            // Suspend from Authenticated -> resume returns to Authenticated (not PlayerReady).
             var m = MachineAt("Authenticated");
             m.Fire(LifecycleTrigger.Suspended);
             m.Fire(LifecycleTrigger.ResumeStarted);
@@ -86,10 +86,10 @@ namespace Courier.CoreTests
         }
 
         [Theory]
-        [InlineData("Ready", LifecycleTrigger.Suspended)]        // 未认证无挂起语义
+        [InlineData("Ready", LifecycleTrigger.Suspended)]        // unauthenticated has no suspend semantics
         [InlineData("Uninitialized", LifecycleTrigger.AuthStarted)]
         [InlineData("Uninitialized", LifecycleTrigger.InitCompleted)]
-        [InlineData("Ready", LifecycleTrigger.EnterPlayerReady)] // 必须先认证
+        [InlineData("Ready", LifecycleTrigger.EnterPlayerReady)] // must authenticate first
         [InlineData("PlayerReady", LifecycleTrigger.AuthStarted)]
         [InlineData("PlayerReady", LifecycleTrigger.InitCompleted)]
         [InlineData("SignedOut", LifecycleTrigger.Suspended)]
@@ -98,7 +98,7 @@ namespace Courier.CoreTests
         {
             var m = MachineAt(from);
             Assert.Throws<InvalidOperationException>(() => m.Fire(trigger));
-            Assert.Equal(from, m.State.ToString());  // 状态不被非法触发破坏
+            Assert.Equal(from, m.State.ToString());  // an invalid trigger must not corrupt the state
         }
 
         [Fact]
@@ -115,7 +115,7 @@ namespace Courier.CoreTests
             m.Fire(LifecycleTrigger.ResumeStarted);
             m.Fire(LifecycleTrigger.ResumeCompleted);
             m.Fire(LifecycleTrigger.SignedOut);
-            // 契约 events.md:AuthStarted/Succeeded/EnterPlayerReady 不是契约生命周期事件。
+            // Contract events.md: AuthStarted/Succeeded/EnterPlayerReady are not contract lifecycle events.
             Assert.Equal(new[]
             {
                 "lifecycle.initialized", "lifecycle.suspended", "lifecycle.resumed", "lifecycle.signed_out"
@@ -137,14 +137,14 @@ namespace Courier.CoreTests
         {
             var m = MachineAt("Uninitialized");
             var rec = new Recorder(m);
-            Assert.False(m.ReportAccountId("acc_A"));   // 首次登录不算切换
+            Assert.False(m.ReportAccountId("acc_A"));   // the first login is not a switch
             Assert.Empty(rec.Types);
-            Assert.True(m.ReportAccountId("acc_B"));    // 切号
+            Assert.True(m.ReportAccountId("acc_B"));    // account switch
             Assert.Equal(new[] { "lifecycle.account_switched" }, rec.Types);
-            Assert.False(m.ReportAccountId("acc_B"));   // 同号重登不算切换
+            Assert.False(m.ReportAccountId("acc_B"));   // re-login on the same account is not a switch
         }
 
-        // --- TryFire(批次 5:Adapter 平台信号幂等,非法转移不抛) ---
+        // --- TryFire (batch 5: idempotent Adapter platform signals; invalid transitions do not throw) ---
 
         [Fact]
         public void TryFire_ValidTransition_MatchesFire()
@@ -154,7 +154,7 @@ namespace Courier.CoreTests
             Assert.Equal(LifecycleState.Suspended, m.State);
             Assert.True(m.TryFire(LifecycleTrigger.ResumeStarted));
             Assert.True(m.TryFire(LifecycleTrigger.ResumeCompleted));
-            Assert.Equal(LifecycleState.PlayerReady, m.State);   // 回挂起前状态
+            Assert.Equal(LifecycleState.PlayerReady, m.State);   // back to the pre-suspend state
         }
 
         [Fact]
@@ -162,8 +162,8 @@ namespace Courier.CoreTests
         {
             var m = MachineAt("PlayerReady");
             var rec = new Recorder(m);
-            Assert.False(m.TryFire(LifecycleTrigger.AuthStarted));   // PlayerReady 不可再登录
-            Assert.False(m.TryFire(LifecycleTrigger.ResumeStarted)); // 未挂起不可恢复
+            Assert.False(m.TryFire(LifecycleTrigger.AuthStarted));   // PlayerReady cannot log in again
+            Assert.False(m.TryFire(LifecycleTrigger.ResumeStarted)); // cannot resume when not suspended
             Assert.Equal(LifecycleState.PlayerReady, m.State);
             Assert.Empty(rec.Types);
         }

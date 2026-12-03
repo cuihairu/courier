@@ -6,11 +6,11 @@ import (
 	"time"
 )
 
-// newUUIDv7 生成 RFC 9562 UUIDv7(时间有序,契约 primitives.md「ID」)。
+// newUUIDv7 generates an RFC 9562 UUIDv7 (time ordered, contract primitives.md "ID").
 func newUUIDv7(t time.Time) string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		// crypto/rand 不可用属致命环境问题;退化为零基仍保形状。
+		// crypto/rand being unavailable is a fatal environment condition; degrading to a zero base still keeps the shape.
 		for i := range b {
 			b[i] = 0
 		}

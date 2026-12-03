@@ -1,5 +1,5 @@
-// 批次 6 验收:SSE 帧解析器对齐 messages.md 契约——
-// 帧结构 event/data/id、心跳注释忽略、未知字段容忍、data 多行连接、Reset 复用。
+// Batch 6 acceptance: the SSE frame parser aligned with the messages.md contract -
+// frame structure event/data/id, heartbeat comments ignored, unknown fields tolerated, multi-line data joined, Reset reuse.
 using Courier.Service;
 using Xunit;
 
@@ -32,7 +32,7 @@ namespace Courier.ServiceTests
                 "");
 
             Assert.NotNull(evt);
-            Assert.Equal("announcement.published", evt.Type); // 两段小写契约
+            Assert.Equal("announcement.published", evt.Type); // two-segment lowercase contract
             Assert.Equal("{\"announcement\":{\"id\":\"ann_01J\"}}", evt.Data);
             Assert.Equal("7", evt.Id);
         }
@@ -41,7 +41,7 @@ namespace Courier.ServiceTests
         public void HeartbeatAndConnected_CommentsIgnored()
         {
             var parser = new SseParser();
-            // : connected 初始帧 + : ping 心跳——均无业务事件。
+            // The ": connected" initial frame + ": ping" heartbeats - none produces a business event.
             Assert.Null(parser.FeedLine(": connected"));
             Assert.Null(parser.FeedLine(""));
             Assert.Null(parser.FeedLine(": ping"));
@@ -68,7 +68,7 @@ namespace Courier.ServiceTests
 
         static string SseDataTicketId(string data)
         {
-            // 最小解包:不引 Newtonsoft,直接抽 ticketId 断言 data JSON 形状。
+            // Minimal unwrapping: no Newtonsoft dependency; extract ticketId directly to assert the data JSON shape.
             var idx = data.IndexOf("\"ticketId\":\"");
             var rest = data.Substring(idx + "\"ticketId\":\"".Length);
             return rest.Substring(0, rest.IndexOf('"'));
@@ -84,7 +84,7 @@ namespace Courier.ServiceTests
                 "data: line2",
                 "");
 
-            Assert.Equal("line1\nline2", evt.Data); // SSE 规范拼接
+            Assert.Equal("line1\nline2", evt.Data); // joined per the SSE spec
         }
 
         [Fact]
@@ -107,8 +107,8 @@ namespace Courier.ServiceTests
         {
             var parser = new SseParser();
             var evt = Feed(parser,
-                "retry: 3000",          // SSE 标准字段,本契约未用
-                "x-custom: whatever",   // 未来扩展字段
+                "retry: 3000",          // an SSE standard field, unused by this contract
+                "x-custom: whatever",   // a future extension field
                 "event: c.d",
                 "data: {}",
                 "");
@@ -125,7 +125,7 @@ namespace Courier.ServiceTests
             var second = Feed(parser, "event: c.d", "id: 2", "data: 2", "");
 
             Assert.Equal("1", first.Data);
-            Assert.Equal("2", second.Data); // 帧间无串扰
+            Assert.Equal("2", second.Data); // no cross-talk between frames
             Assert.Equal("2", second.Id);
         }
 
@@ -134,11 +134,11 @@ namespace Courier.ServiceTests
         {
             var parser = new SseParser();
             parser.FeedLine("event: a.b");
-            parser.FeedLine("data: half"); // 断线:帧未结算
+            parser.FeedLine("data: half"); // disconnected: the frame was never finalized
             parser.Reset();
 
             var evt = Feed(parser, "event: c.d", "data: fresh", "");
-            Assert.Equal("fresh", evt.Data); // 残留不带入新帧
+            Assert.Equal("fresh", evt.Data); // residue is not carried into the new frame
             Assert.Equal("c.d", evt.Type);
         }
     }

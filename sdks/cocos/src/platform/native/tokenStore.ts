@@ -1,5 +1,5 @@
-// L3 平台适配(Cocos Creator 原生/Web):TokenStore 的 localStorage 实现。
-// 会话落盘引擎 localStorage(key 前缀隔离);损坏数据按「未认证」清场,不抛。
+// L3 platform adaptation (Cocos Creator native/Web): TokenStore backed by localStorage.
+// The session is persisted to the engine's localStorage (isolated by key prefix); corrupt data is swept away as "unauthenticated" and never throws.
 import { isSessionDto } from "../../core/tokenStore.ts";
 import type { TokenStore } from "../../core/tokenStore.ts";
 import type { SessionDto } from "../../core/types.ts";
@@ -22,20 +22,20 @@ export function createCocosTokenStore(storage: CocosStorage, key: string = defau
       try {
         const parsed: unknown = JSON.parse(raw);
         if (!isSessionDto(parsed)) {
-          // 合法 JSON 但非会话对象(字符串/数字/数组/`{}`/缺字段/空 token):按未认证清场。
+          // Valid JSON but not a session object (string/number/array/`{}`/missing field/empty token): swept away as unauthenticated.
           try {
             storage.removeItem(key);
           } catch {
-            // 删除失败(磁盘满/权限/存储异常):仍按未认证降级,不抛。
+            // Removal failed (disk full / permission / storage error): still degrades to unauthenticated, no throw.
           }
           return null;
         }
         return parsed;
       } catch {
         try {
-          storage.removeItem(key); // 损坏数据:本地清场(下次请求自然 401)
+          storage.removeItem(key); // corrupt data: swept away locally (the next request 401s naturally)
         } catch {
-          // 删除失败:仍按未认证降级,不抛。
+          // Removal failed: still degrades to unauthenticated, no throw.
         }
         return null;
       }

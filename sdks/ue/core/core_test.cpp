@@ -1,7 +1,7 @@
-// L2 Core 单测(cocos core.test.ts 同构):传输 wire 形状、匿名预检、信封解析与
-// 状态码兜底、退避重试(Retry-After 优先)、TOKEN_EXPIRED 刷新重放、安全事件清场、
-// 登出尽力而为、bind 不换会话、未知 wire code 容忍。
-// 运行:
+// L2 Core unit tests (isomorphic to cocos core.test.ts): transport wire shapes, anonymous pre-check, envelope parsing and
+// status-code fallbacks, backoff retry (Retry-After priority), TOKEN_EXPIRED refresh replay, security-event wipe,
+// best-effort logout, bind keeps the session, unknown wire codes tolerated.
+// Run:
 //   cd sdks/ue/core
 //   g++ -std=c++17 -Wall -Wextra -I. -I../contract -o /tmp/courier_ue_core_test core_test.cpp && /tmp/courier_ue_core_test
 #include <deque>
@@ -34,7 +34,7 @@ class FakeTransport : public Transport {
 public:
     std::vector<TransportRequest> requests;
     std::deque<TransportResult> script;
-    std::function<void(const TransportRequest&)> on_send;  // 测试钩子:send 时回调(重入防护用)
+    std::function<void(const TransportRequest&)> on_send;  // test hook: invoked on send (for re-entry guarding)
 
     void enqueue(int status, const std::string& body,
                  std::map<std::string, std::string> headers = {}) {
@@ -97,7 +97,7 @@ struct Harness {
         client = std::make_unique<CourierClient>(std::move(options));
     }
 
-    /// 登录(游客)到已认证态。
+    /// Sign in (guest) into the authenticated state.
     void sign_in() {
         transport.enqueue(200, data_envelope(kSessionJson));
         client->init();
@@ -106,7 +106,7 @@ struct Harness {
 };
 
 int main() {
-    // ---- 游客登录 wire 形状:scope 头、无 Bearer、JSON body、会话落库 ----
+    // ---- guest login wire shape: scope headers, no Bearer, JSON body, session persisted ----
     {
         Harness h;
         h.transport.enqueue(200, data_envelope(kSessionJson));
@@ -126,12 +126,12 @@ int main() {
         CHECK(h.client->session().current()->refresh_token == "refresh-1", "session persisted");
     }
 
-    // ---- Bearer 附着 vs 匿名请求 ----
+    // ---- Bearer attachment vs anonymous requests ----
     {
         Harness h;
         h.sign_in();
         h.transport.enqueue(200, data_envelope("{}"));
-        h.client->api().request("GET", "/v1/app/environment", nullptr, false);  // 匿名
+        h.client->api().request("GET", "/v1/app/environment", nullptr, false);  // anonymous
         CHECK(h.transport.requests[1].headers.find("Authorization") == h.transport.requests[1].headers.end(),
               "anonymous request has no Bearer");
 
@@ -141,7 +141,7 @@ int main() {
               "authenticated request has Bearer");
     }
 
-    // ---- 未认证本地预检:不发包 ----
+    // ---- unauthenticated local pre-check: no packet sent ----
     {
         Harness h;
         h.client->init();
@@ -151,7 +151,7 @@ int main() {
         CHECK(h.transport.requests.empty(), "precheck sends no packet");
     }
 
-    // ---- typed 错误信封:wire/枚举/http/retryable/traceId ----
+    // ---- typed error envelope: wire/enum/http/retryable/traceId ----
     {
         Harness h;
         h.sign_in();
@@ -167,7 +167,7 @@ int main() {
         CHECK(h.transport.requests.size() == 2, "non-retryable single call");
     }
 
-    // ---- 空体/非 JSON 体:状态码兜底 ----
+    // ---- empty body / non-JSON body: status-code fallback ----
     {
         Harness h;
         h.sign_in();
@@ -185,7 +185,7 @@ int main() {
         CHECK(!nf.ok && nf.error.wire == "COMMON_NOT_FOUND" && !nf.error.retryable, "404 fallback");
     }
 
-    // ---- 重试:Retry-After(秒)优先于 baseDelay ----
+    // ---- retry: Retry-After (seconds) takes priority over baseDelay ----
     {
         Harness h;
         h.sign_in();
@@ -197,7 +197,7 @@ int main() {
         CHECK(h.sleeps.size() == 1 && h.sleeps[0] == 2000, "Retry-After 2s → sleep 2000ms");
     }
 
-    // ---- 重试耗尽:3 次尝试 2 次睡眠 ----
+    // ---- retry exhaustion: 3 attempts, 2 sleeps ----
     {
         Harness h;
         h.sign_in();
@@ -210,7 +210,7 @@ int main() {
         CHECK(h.sleeps.size() == 2 && h.sleeps[0] == 300 && h.sleeps[1] == 300, "base delay sleeps");
     }
 
-    // ---- 网络失败归一 UNAVAILABLE 可重试 ----
+    // ---- network failure normalized to retryable UNAVAILABLE ----
     {
         Harness h;
         h.sign_in();
@@ -221,7 +221,7 @@ int main() {
         CHECK(h.sleeps.size() == 1, "one backoff sleep");
     }
 
-    // ---- TOKEN_EXPIRED:刷新重放一次(新 Bearer + 轮换落库) ----
+    // ---- TOKEN_EXPIRED: refresh and replay once (new Bearer + rotation persisted) ----
     {
         Harness h;
         h.sign_in();
@@ -234,7 +234,7 @@ int main() {
         const RequestOutcome out = h.client->api().request("GET", "/v1/x", nullptr, true);
 
         CHECK(out.ok, "replay after refresh ok");
-        // [0]=guest login, [1]=原请求(401), [2]=refresh(匿名), [3]=重放。
+        // [0]=guest login, [1]=original request (401), [2]=refresh (anonymous), [3]=replay.
         CHECK(h.transport.requests[1].url == "https://api.example.com/v1/x", "original request first");
         CHECK(h.transport.requests[2].url == "https://api.example.com/v1/identity/refresh", "refresh url");
         CHECK(h.transport.requests[2].headers.find("Authorization") == h.transport.requests[2].headers.end(),
@@ -245,7 +245,7 @@ int main() {
         CHECK(h.client->session().access_token() == "access-2", "rotation persisted");
     }
 
-    // ---- 刷新失败:原 401 照返(无重放) ----
+    // ---- refresh failure: the original 401 is returned as-is (no replay) ----
     {
         Harness h;
         h.sign_in();
@@ -256,9 +256,9 @@ int main() {
         CHECK(h.client->session().access_token() == "access-1", "session kept on transient refresh failure");
     }
 
-    // ---- refresh 重入防护(阶段 B 跨引擎一致性:同步核心的「单飞」对应物)----
-    // 异步端(TS/Unity/Godot)并发共享一次轮换;同步核心无并发,对应语义 =
-    // 轮换进行中重入即拒绝,一次轮换只发一次请求。
+    // ---- refresh re-entry guard (phase B cross-engine parity: the synchronous core's counterpart of "single-flight") ----
+    // The async ends (TS/Unity/Godot) share one rotation concurrently; the synchronous core has no concurrency, so the corresponding
+    // semantics = re-entry during a rotation is refused, and one rotation sends exactly one request.
     {
         Harness h;
         h.sign_in();
@@ -280,7 +280,7 @@ int main() {
         CHECK(h.client->session().access_token() == "access-2", "rotated token adopted");
     }
 
-    // ---- 安全事件 REUSED:清场 + signed_out ----
+    // ---- security event REUSED: wipe + signed_out ----
     {
         Harness h;
         h.sign_in();
@@ -297,7 +297,7 @@ int main() {
         CHECK(h.client->lifecycle().current() == LifecycleState::kSignedOut, "signed out");
     }
 
-    // ---- 登出尽力而为:服务端失败仍清本地 ----
+    // ---- best-effort logout: a server failure still wipes the local store ----
     {
         Harness h;
         h.sign_in();
@@ -307,7 +307,7 @@ int main() {
         CHECK(h.client->lifecycle().current() == LifecycleState::kSignedOut, "logout → SignedOut");
     }
 
-    // ---- bind:Bearer,返回账号不换会话 ----
+    // ---- bind: Bearer, returns the account without changing the session ----
     {
         Harness h;
         h.sign_in();
@@ -324,7 +324,7 @@ int main() {
         CHECK(h.client->session().access_token() == "access-1", "bind does not overwrite session");
     }
 
-    // ---- 未知 wire code 容忍(registered=false,wire 原样) ----
+    // ---- unknown wire code tolerated (registered=false, the wire kept as-is) ----
     {
         Harness h;
         h.sign_in();
@@ -334,7 +334,7 @@ int main() {
         CHECK(out.error.code == ErrorCode::kCount, "unknown code sentinel");
     }
 
-    // ---- endpoint 尾斜杠归一 + 配置校验 ----
+    // ---- trailing-slash normalization of the endpoint + config validation ----
     {
         FakeTransport transport;
         CourierClientOptions options;
@@ -358,7 +358,7 @@ int main() {
         CHECK(client.lifecycle().current() == LifecycleState::kUninitialized, "invalid init no transition");
     }
 
-    // ---- 会话 DTO 全 wire 键 ----
+    // ---- session DTO: all wire keys ----
     {
         json::Value v;
         std::string err;
@@ -372,7 +372,7 @@ int main() {
               "session DTO full wire keys");
     }
 
-    // ---- v1.1 注销与撤销(POST account/delete + /account/delete/cancel) ----
+    // ---- v1.1 account deletion and cancellation (POST account/delete + /account/delete/cancel) ----
     {
         Harness h;
         h.sign_in();
@@ -420,7 +420,7 @@ int main() {
         CHECK(req.json_body == "{\"cancelToken\":\"deltok_a\"}", "cancel body");
     }
 
-    // ---- v1.1 oauth.md(POST oauth/exchange + oauth/bind,GET bindings +
+    // ---- v1.1 oauth.md (POST oauth/exchange + oauth/bind, GET bindings +
     // DELETE bindings/{provider}) ----
     {
         Harness h;
@@ -466,7 +466,7 @@ int main() {
         Harness h;
         h.sign_in();
         h.transport.enqueue(200, data_envelope("{}"));
-        h.transport.enqueue(200, data_envelope("{}"));  // 幂等:重复解绑仍 200
+        h.transport.enqueue(200, data_envelope("{}"));  // idempotent: a repeated unbind still returns 200
 
         CHECK(h.client->identity().oauth_unbind("google").ok, "unbind 1 ok");
         CHECK(h.client->identity().oauth_unbind("google").ok, "unbind 2 ok");
@@ -489,14 +489,14 @@ int main() {
         const RequestOutcome out = h.client->identity().oauth_bindings();
         CHECK(out.ok, "oauth_bindings ok");
         const OAuthBindingListDto list = decode_oauth_bindings(out.data);
-        CHECK(list.items.size() == 2, "bindings count");  // 升序;契约不返回 subject
+        CHECK(list.items.size() == 2, "bindings count");  // ascending; the contract does not return subject
         CHECK(list.items[0].provider == "apple" && list.items[0].created_at ==
                   "2026-10-12T00:00:00.000Z", "bindings[0]");
         CHECK(list.items[1].provider == "google", "bindings[1]");
         CHECK(list.next_cursor.empty(), "no nextCursor = 末页");
     }
 
-    // ---- 状态码兜底映射表(无 JSON body 时的保守选择;重试性随码) ----
+    // ---- status-code fallback mapping table (the conservative choice without a JSON body; retryability follows the code) ----
     {
         CHECK(std::string(fallback_wire(401).wire) == "COMMON_UNAUTHENTICATED" &&
                   !fallback_wire(401).retryable, "401 → unauthenticated, no retry");
@@ -514,7 +514,7 @@ int main() {
                   !fallback_wire(418).retryable, "other status → internal, no retry");
     }
 
-    // ---- Retry-After 解析:缺省/空/负值 = 无;秒 → 毫秒 ----
+    // ---- Retry-After parsing: absent/empty/negative = none; seconds → milliseconds ----
     {
         CHECK(retry_after_ms({}) == -1, "retry-after absent → -1");
         CHECK(retry_after_ms({{"retry-after", ""}}) == -1, "retry-after empty → -1");
@@ -522,7 +522,7 @@ int main() {
         CHECK(retry_after_ms({{"retry-after", "2"}}) == 2000, "retry-after seconds → ms");
     }
 
-    // ---- 空 body / 非 JSON body:按状态兜底而非误判成功 ----
+    // ---- empty body / non-JSON body: fall back by status rather than being misjudged as success ----
     {
         Harness h;
         h.sign_in();
@@ -538,7 +538,7 @@ int main() {
         CHECK(html.error.message.find("non-JSON response body") != std::string::npos, "non-JSON body reason");
     }
 
-    // ---- 空 body 5xx 走退避重试(尽力到底后仍返错误) ----
+    // ---- an empty-body 5xx goes through backoff retry (the error is still returned once attempts are exhausted) ----
     {
         Harness h;
         h.sign_in();
@@ -552,34 +552,34 @@ int main() {
         CHECK(h.sleeps.size() == 2, "backoff sleeps between attempts only");
     }
 
-    // ---- 未注入 sleep:构造落真实退避默认(仅验证可用,不打真实 sleep) ----
+    // ---- sleep not injected: construction falls back to the real backoff default (only verifies usability, no real sleep happens) ----
     {
         FakeTransport t;
         t.enqueue(200, data_envelope("{}"));
         ApiClientOptions options;
         options.config = {"https://api.example.com", "game_demo", "prod"};
-        options.transport = &t;  // 不设 sleep → 构造期装默认退避
+        options.transport = &t;  // sleep unset → the default backoff is installed at construction
         ApiClient api(std::move(options));
         CHECK(api.request("GET", "/v1/app/environment", nullptr, false).ok,
               "default-sleep client serves a successful request");
     }
 
-    // ---- 未注入 sleep 且真要退避:走默认真实 sleep(1ms 策略,不打测试时长) ----
+    // ---- sleep not injected and a backoff is actually needed: the default real sleep is used (1ms policy, does not stretch the test duration) ----
     {
         FakeTransport t;
-        t.enqueue(503, "");  // 空 body 5xx → 可重试
+        t.enqueue(503, "");  // empty-body 5xx → retryable
         t.enqueue(200, data_envelope("{}"));
         ApiClientOptions options;
         options.config = {"https://api.example.com", "game_demo", "prod"};
-        options.transport = &t;             // 不设 sleep → 默认真实退避
+        options.transport = &t;             // sleep unset → the default real backoff
         options.retry.max_attempts = 2;
-        options.retry.base_delay_ms = 1;    // 真实 sleep 只睡 1ms
+        options.retry.base_delay_ms = 1;    // the real sleep sleeps only 1ms
         ApiClient api(std::move(options));
         const RequestOutcome out = api.request("GET", "/v1/app/environment", nullptr, false);
         CHECK(out.ok && t.requests.size() == 2, "default backoff retries once then succeeds");
     }
 
-    // ---- AUTH_TOKEN_EXPIRED + refresh 成功但无 token 来源:重放一次,不挂 Bearer ----
+    // ---- AUTH_TOKEN_EXPIRED + refresh succeeds but there is no token source: replay once, no Bearer attached ----
     {
         FakeTransport t;
         t.enqueue(401, error_envelope("AUTH_TOKEN_EXPIRED", "expired"));
@@ -587,9 +587,9 @@ int main() {
         ApiClientOptions options;
         options.config = {"https://api.example.com", "game_demo", "prod"};
         options.transport = &t;
-        options.retry.max_attempts = 1;  // 只放行 refresh 重放,不进退避循环
+        options.retry.max_attempts = 1;  // only allow the refresh replay, do not enter the backoff loop
         options.refresh_hook = []() { return true; };
-        ApiClient api(std::move(options));  // 无 access_token_provider
+        ApiClient api(std::move(options));  // no access_token_provider
         const RequestOutcome out = api.request("GET", "/v1/app/environment", nullptr, false);
         CHECK(out.ok, "replay succeeds after refresh");
         CHECK(t.requests.size() == 2, "exactly one replay");
@@ -597,7 +597,7 @@ int main() {
               "replay carries no Bearer when no token provider");
     }
 
-    // ---- refresh 失败:原错误直接返回,不重放 ----
+    // ---- refresh failure: the original error is returned directly, no replay ----
     {
         FakeTransport t;
         t.enqueue(401, error_envelope("AUTH_TOKEN_EXPIRED", "expired"));
@@ -611,7 +611,7 @@ int main() {
         CHECK(t.requests.size() == 1, "no replay when refresh declines");
     }
 
-    // ---- 无本地会话时 refresh 直接拒绝(不补发 refresh 包) ----
+    // ---- refresh is refused outright when there is no local session (no refresh packet is sent) ----
     {
         Harness h;
         h.client->init();

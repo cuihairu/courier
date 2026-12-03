@@ -21,9 +21,9 @@ import (
 	"github.com/cuihairu/courier/gateway/providers/scribealt"
 )
 
-// --- F78 一期(批次 99):SIGHUP 配置热重载 ---
+// --- F78 phase 1 (batch 99): SIGHUP config hot reload ---
 
-// fakeVerifier 回显自己名字的测试验证器(观察 Switchable 当前指向)。
+// fakeVerifier is a test verifier that echoes its own name (to observe where Switchable currently points).
 type fakeVerifier struct{ name string }
 
 func (f *fakeVerifier) Verify(context.Context, string) (auth.Identity, error) {
@@ -147,8 +147,8 @@ func TestFollowTargetsApply(t *testing.T) {
 	})
 }
 
-// TestGatewaySIGHUPReload F78 一期端到端:改配置文件 → SIGHUP → 不重启即换表;
-// 损坏文件 → 保留旧表(fail-safe,只记日志)。
+// TestGatewaySIGHUPReload is F78 phase 1 end to end: edit the config file → SIGHUP → table swaps without a restart;
+// a corrupt file → keep the old table (fail-safe, log only).
 func TestGatewaySIGHUPReload(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "routes.json")
@@ -209,7 +209,7 @@ func TestGatewaySIGHUPReload(t *testing.T) {
 			t.Fatalf("写配置失败: %v", err)
 		}
 		hup()
-		time.Sleep(300 * time.Millisecond) // 给重载 goroutine 处理信号的时间
+		time.Sleep(300 * time.Millisecond) // give the reload goroutine time to process the signal
 		if got := post("/v1/realname/verify"); got != http.StatusUnauthorized {
 			t.Fatalf("损坏配置不应换表: got %d, 期望 401(旧表保留)", got)
 		}

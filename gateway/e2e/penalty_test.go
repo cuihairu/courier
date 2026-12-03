@@ -1,6 +1,6 @@
-// support.md v1.1「举报与处罚申诉」(F45)验收:举报受理、处罚只读投影(分页/倒序)、
-// 申诉单例语义与归属不泄露、投影源 fail-closed。投影源是确定性 fake(生产
-// main.go 不内置假风控数据;处罚判定与执行全在管理面)。
+// support.md v1.1 "reports and penalty appeals" (F45) acceptance: report acceptance, the read-only penalty projection (pagination/reverse order),
+// the appeal singleton semantics and no ownership leak, and the projection source failing closed. The projection source is a deterministic fake (production
+// main.go ships no fake risk-control data; penalty adjudication and enforcement live entirely on the admin plane).
 package e2e
 
 import (
@@ -21,13 +21,13 @@ import (
 	"github.com/cuihairu/courier/gateway/routing"
 )
 
-// fakePenaltyStore 确定性投影源:预置处罚 + 申诉单例记账。
+// fakePenaltyStore is a deterministic projection source: preset penalties + appeal singleton bookkeeping.
 type fakePenaltyStore struct {
 	issued   map[string][]croupier.PenaltyItem
 	appealed map[string]bool
 }
 
-// seed 预置某 owner 的处罚(测试账号 id 由登录生成,登录后按 device 反查)。
+// seed presets a penalty for an owner (test account ids come from login; look them back up by device after login).
 func (s *fakePenaltyStore) seed(owner string, items ...croupier.PenaltyItem) {
 	s.issued[owner] = items
 }
@@ -92,7 +92,7 @@ func newPenaltyHarness(t *testing.T, store croupier.PenaltyStore) *penaltyHarnes
 	return &penaltyHarness{srv: srv, acc: acc}
 }
 
-// accountID 由 access token 反查账号 id(便于按 owner 预置处罚数据)。
+// accountID looks the account id back up from an access token (to preset penalty data by owner).
 func (h *penaltyHarness) accountID(t *testing.T, token string) string {
 	t.Helper()
 	sess, ok := h.acc.Store().SessionByAccessToken(context.Background(), token)
@@ -102,7 +102,7 @@ func (h *penaltyHarness) accountID(t *testing.T, token string) string {
 	return sess.AccountID
 }
 
-// guestToken 游客登录取 token(deviceID 不同 = 不同账号)。
+// guestToken logs in as a guest to get a token (a different deviceID = a different account).
 func (h *penaltyHarness) guestToken(t *testing.T, deviceID string) string {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/v1/identity/guest",
@@ -132,7 +132,7 @@ func (h *penaltyHarness) scope(r *http.Request) {
 	r.Header.Set("X-Courier-Env", "prod")
 }
 
-// call 带 scope 与可选 Bearer 的请求,返回状态码与响应体。
+// call sends a request with scope and an optional Bearer, returning status code and response body.
 func (h *penaltyHarness) call(t *testing.T, method, path, body, bearer string) (int, string) {
 	t.Helper()
 	rd := strings.NewReader(body)
@@ -156,7 +156,7 @@ func (h *penaltyHarness) call(t *testing.T, method, path, body, bearer string) (
 	return resp.StatusCode, string(raw)
 }
 
-// TestReportAndAppeal_V11 举报受理 + 处罚投影 + 申诉单例 + 归属不泄露。
+// TestReportAndAppeal_V11: report acceptance + penalty projection + appeal singleton + no ownership leak.
 func TestReportAndAppeal_V11(t *testing.T) {
 	store := &fakePenaltyStore{issued: map[string][]croupier.PenaltyItem{}, appealed: map[string]bool{}}
 	h := newPenaltyHarness(t, store)
@@ -168,7 +168,7 @@ func TestReportAndAppeal_V11(t *testing.T) {
 			IssuedAt: time.Now().Add(-1 * time.Hour)},
 	)
 
-	// 1) 举报受理:返回 rpt_ id,仅 id(进展不反馈)。
+	// 1) report accepted: returns an rpt_ id, the id only (no progress feedback).
 	st, body := h.call(t, http.MethodPost, "/v1/support/reports",
 		`{"targetType":"PLAYER","targetId":"acc_evil","reason":"CHEATING","detail":"自瞄"}`, tok)
 	if st != http.StatusOK {
@@ -184,7 +184,7 @@ func TestReportAndAppeal_V11(t *testing.T) {
 		t.Fatalf("report id = %s", rep.ID)
 	}
 
-	// 2) 我的处罚列表:issuedAt 倒序(pen_2 在前)。
+	// 2) my penalties list: issuedAt descending (pen_2 first).
 	st, body = h.call(t, http.MethodGet, "/v1/support/penalties?limit=10", "", tok)
 	if st != http.StatusOK {
 		t.Fatalf("list status=%d body=%s", st, body)
@@ -204,7 +204,7 @@ func TestReportAndAppeal_V11(t *testing.T) {
 		t.Fatalf("list order = %+v", page.Items)
 	}
 
-	// 3) 分页:limit=1 → 首条 + nextCursor。
+	// 3) pagination: limit=1 -> first item + nextCursor.
 	st, body = h.call(t, http.MethodGet, "/v1/support/penalties?limit=1", "", tok)
 	if st != http.StatusOK {
 		t.Fatalf("page1 status=%d", st)
@@ -222,7 +222,7 @@ func TestReportAndAppeal_V11(t *testing.T) {
 		t.Fatalf("page1 = %+v", p1)
 	}
 
-	// 4) 详情含申诉状态:先无申诉 → 提交 → PENDING;重复 → 409 SUPPORT_APPEAL_EXISTS。
+	// 4) detail includes appeal status: no appeal first -> submit -> PENDING; a repeat -> 409 SUPPORT_APPEAL_EXISTS.
 	st, body = h.call(t, http.MethodGet, "/v1/support/penalties/pen_1", "", tok)
 	if st != http.StatusOK {
 		t.Fatalf("detail status=%d body=%s", st, body)
@@ -261,7 +261,7 @@ func TestReportAndAppeal_V11(t *testing.T) {
 		t.Fatalf("重复申诉: status=%d body=%s", st, body)
 	}
 
-	// 5) 不存在 / 他人处罚:404 SUPPORT_PENALTY_NOT_FOUND(不泄露存在性)。
+	// 5) missing / someone else's penalty: 404 SUPPORT_PENALTY_NOT_FOUND (no existence leak).
 	st, body = h.call(t, http.MethodGet, "/v1/support/penalties/pen_nope", "", tok)
 	if st != http.StatusNotFound || !strings.Contains(body, "SUPPORT_PENALTY_NOT_FOUND") {
 		t.Fatalf("不存在: status=%d body=%s", st, body)
@@ -272,7 +272,7 @@ func TestReportAndAppeal_V11(t *testing.T) {
 		t.Fatalf("他人处罚: status=%d body=%s", st, body)
 	}
 
-	// 6) 参数校验:targetType / reason / targetId / detail 越界 → 400。
+	// 6) argument validation: targetType / reason / targetId / detail out of range -> 400.
 	for _, tc := range []struct{ name, body string }{
 		{"targetType", `{"targetType":"GUILD","targetId":"x","reason":"SPAM"}`},
 		{"reason", `{"targetType":"PLAYER","targetId":"x","reason":"HACK"}`},
@@ -287,12 +287,12 @@ func TestReportAndAppeal_V11(t *testing.T) {
 	}
 }
 
-// TestPenaltyStoreMissing_V11 未配置投影源:处罚/申诉 fail-closed 501,举报不受影响。
+// TestPenaltyStoreMissing_V11: projection source unconfigured -> penalties/appeals fail closed with 501, reporting unaffected.
 func TestPenaltyStoreMissing_V11(t *testing.T) {
 	h := newPenaltyHarness(t, nil)
 	tok := h.guestToken(t, "pen-dev-3")
 
-	// 举报不依赖投影源:正常受理。
+	// reporting does not depend on the projection source: accepted normally.
 	st, body := h.call(t, http.MethodPost, "/v1/support/reports",
 		`{"targetType":"TICKET","targetId":"tkt_x","reason":"ABUSE"}`, tok)
 	if st != http.StatusOK {

@@ -1,5 +1,5 @@
-// 批次 18:第二实现内部面单测(签名令牌编解码、代际重放检测)。
-// wire 行为契约一致性由 e2e/identity_conformance_test.go 对两个实现跑同一场景。
+// Batch 18: unit tests for the second implementation's internal face (signed-token codec, generation replay detection).
+// Wire-level contract conformance is covered by e2e/identity_conformance_test.go running the same scenarios against both implementations.
 package accountalt
 
 import (
@@ -37,7 +37,7 @@ func TestCodecRoundtripAndTamper(t *testing.T) {
 		t.Fatalf("refresh 解析: %+v err=%v", rc, err)
 	}
 
-	// 篡改 payload(保原签名)/拼错形状/换签名/换前缀 → 全部拒
+	// tampered payload (original signature kept) / wrong shape / swapped signature / swapped prefix → all refused
 	parts := strings.Split(access, ".")
 	tampered := []byte(parts[1])
 	tampered[0] ^= 0xFF
@@ -52,7 +52,7 @@ func TestCodecRoundtripAndTamper(t *testing.T) {
 			t.Fatalf("bad[%d] 应拒: %s", i, tok)
 		}
 	}
-	// 前缀混用:refresh 当 access 用必须拒
+	// prefix mixing: using a refresh token as an access token must be refused
 	if _, err := p.store.codec.parseAccess(refresh); err == nil {
 		t.Fatal("refresh 当 access 应拒")
 	}
@@ -82,7 +82,7 @@ func TestRefreshGenerationReplay(t *testing.T) {
 		t.Fatalf("解析: %v", err)
 	}
 
-	// 轮换:gen 1→2,新令牌全新
+	// rotate: gen 1→2, both new tokens brand-new
 	access2, refresh2, err := p.store.Rotate(r1.sessionID)
 	if err != nil {
 		t.Fatalf("轮换: %v", err)
@@ -95,13 +95,13 @@ func TestRefreshGenerationReplay(t *testing.T) {
 		t.Fatalf("会话代际 = %d, 期望 2", sess.gen)
 	}
 
-	// 旧 refresh 再现(gen 1 < 2)→ 吊销整个会话
+	// the old refresh reappearing (gen 1 < 2) → revoke the whole session
 	if _, err := p.store.codec.parseRefresh(refresh1); err != nil {
 		t.Fatalf("旧 refresh 应仍可解析: %v", err)
 	}
-	p.store.RevokeSession(r1.sessionID) // 旧 handler 在 gen<current 时吊销;现由 ConsumeRefresh 原子完成(行为契约不变)
+	p.store.RevokeSession(r1.sessionID) // the old handler revoked at gen<current; ConsumeRefresh now does it atomically (behavioral contract unchanged)
 
-	// 旧 access 因会话吊销而死(签名仍有效但状态拒)
+	// the old access dies with the session revocation (signature still valid, but state refuses)
 	ac, err := p.store.codec.parseAccess(access1)
 	if err != nil {
 		t.Fatalf("旧 access 解析: %v", err)
@@ -112,10 +112,10 @@ func TestRefreshGenerationReplay(t *testing.T) {
 	}
 }
 
-// 审核回归(2026-11-11 P1):并发 refresh 同一会话必须严格串行化——恰好
-// 一次轮换、其余全部 REUSED,代际恰好 +1(两段式「Session 读→Rotate」下
-// 「都读到当前代、双双 Rotate」会使 gen +2,绕过重放检测且先到者刚换到
-// 的 token 立即落后一代,正常使用即被误判 REUSED)。
+// Audit regression (2026-11-11 P1): concurrent refreshes of the same session must serialize strictly —
+// exactly one rotation, all others REUSED, the generation exactly +1 (under the two-phase "read Session →
+// Rotate" flow, "both read the current generation, both Rotated" would make gen +2, bypassing replay
+// detection and leaving the first arrival's freshly rotated token one generation behind, so normal use got misjudged REUSED).
 func TestConsumeRefreshConcurrent(t *testing.T) {
 	p := newTestProvider(t, nil)
 	acc, err := p.store.CreateEmailAccount("race@b.co", "password8")
@@ -151,8 +151,8 @@ func TestConsumeRefreshConcurrent(t *testing.T) {
 			case RefreshRotated:
 				rotated++
 			case RefreshReused, RefreshRevoked:
-				// 首个重放侧命中 REUSED 并吊销;其余人见会话已吊销 → REVOKED
-				//(revoked 检查先于代际判定,与旧 handler 顺序一致)。
+				// the first replay side hits REUSED and revokes; everyone else sees the session revoked → REVOKED
+				// (the revoked check precedes the generation verdict, same order as the old handler).
 				replay++
 			default:
 				t.Fatalf("轮 %d:不应出现其他判定 %d", round, d)
@@ -161,7 +161,7 @@ func TestConsumeRefreshConcurrent(t *testing.T) {
 		if rotated != 1 || replay != n-1 {
 			t.Fatalf("轮 %d:rotated=%d replay=%d,期望恰好 1/%d", round, rotated, replay, n-1)
 		}
-		// 恰好一次轮换 → gen 恰好 +1;会话已被重放侧吊销。
+		// exactly one rotation → gen exactly +1; the session was revoked by the replay side.
 		sess, _ := p.store.Session(claims.sessionID)
 		if sess.gen != claims.gen+1 || !sess.revoked {
 			t.Fatalf("轮 %d:gen=%d revoked=%v,期望 gen=%d revoked=true",
@@ -170,7 +170,7 @@ func TestConsumeRefreshConcurrent(t *testing.T) {
 	}
 }
 
-// --- 注销(v1.1):存储层语义与自建一致(wire 一致性由 conformance e2e 把关)---
+// --- delete flow (v1.1): storage-layer semantics matching self-built (wire conformance is gated by the conformance e2e) ---
 
 func TestDeleteCancelFlowStore(t *testing.T) {
 	now := time.Now()
@@ -278,13 +278,13 @@ func TestDeleteImmediateAndFinalizeStore(t *testing.T) {
 	})
 }
 
-// --- v1.1 oauth.md(存储面;wire 行为一致性由 e2e 对两实现跑同一场景) ---
+// --- v1.1 oauth.md (storage face; wire behavioral conformance is covered by the e2e running the same scenarios on both implementations) ---
 
 func TestOAuthStoreExchangeBindUnbind(t *testing.T) {
 	p := newTestProvider(t, nil)
 	s := p.store
 
-	// 注册 OAUTH 账号 + 设备绑定。
+	// Register an OAUTH account + device binding.
 	acc, err := s.CreateOAuth("google", "sub-1", "dev-1", "ios")
 	if err != nil {
 		t.Fatalf("CreateOAuth: %v", err)
@@ -292,11 +292,11 @@ func TestOAuthStoreExchangeBindUnbind(t *testing.T) {
 	if acc.Type != "OAUTH" || acc.Status != "ACTIVE" || acc.Email != "" {
 		t.Fatalf("OAUTH 账号形状: %+v", acc)
 	}
-	// 幂等命中:同 (provider, subject) 找回同账号。
+	// idempotent hit: the same (provider, subject) finds the same account.
 	if got, ok := s.FindOAuth("google", "sub-1"); !ok || got.ID != acc.ID {
 		t.Fatalf("FindOAuth: %+v ok=%v", got, ok)
 	}
-	// 会话签发投影(access 过期按 TTL 计算)。
+	// session-issuance projection (access expiry derived from the TTL).
 	sess, err := s.CreateOAuthSession(acc.ID, "game_a", "prod", "dev-1")
 	if err != nil {
 		t.Fatalf("CreateOAuthSession: %v", err)
@@ -308,7 +308,7 @@ func TestOAuthStoreExchangeBindUnbind(t *testing.T) {
 		t.Fatalf("access 过期应按 TTL 前推: %v", sess.AccessExpiresAt)
 	}
 
-	// 绑定到已有账号(GUEST/EMAIL 一键登录),重复绑定同 provider → ErrProviderBound。
+	// bind to an existing account (GUEST/EMAIL one-click login); rebinding the same provider → ErrProviderBound.
 	email, err := s.CreateEmailAccount("a@b.co", "password8")
 	if err != nil {
 		t.Fatalf("CreateEmailAccount: %v", err)
@@ -323,12 +323,12 @@ func TestOAuthStoreExchangeBindUnbind(t *testing.T) {
 	if _, err := s.BindOAuth(email.id, "apple", "sub-2"); err != oauth.ErrProviderBound {
 		t.Fatalf("重复绑定应拒: %v", err)
 	}
-	// subject 已属其他账号 → ErrIdentityTaken。
+	// subject already owned by another account → ErrIdentityTaken.
 	if _, err := s.BindOAuth(email.id, "google", "sub-1"); err != oauth.ErrIdentityTaken {
 		t.Fatalf("subject 被占应拒: %v", err)
 	}
 
-	// 列表升序;解绑幂等;解绑后同 subject 再注册 = 新账号。
+	// list ascending; unbind idempotent; after unbinding, the same subject registering again = a new account.
 	time.Sleep(time.Millisecond)
 	if _, err := s.BindOAuth(email.id, "google", "sub-3"); err != nil {
 		t.Fatalf("bind google: %v", err)
@@ -340,7 +340,7 @@ func TestOAuthStoreExchangeBindUnbind(t *testing.T) {
 	if !s.UnbindOAuth(email.id, "apple") || s.UnbindOAuth(email.id, "apple") {
 		t.Fatal("解绑应幂等:首次 true,再删 false")
 	}
-	// 解绑原 OAUTH 账号的 google 后,同 subject 再注册 = 新账号。
+	// after unbinding google from the original OAUTH account, the same subject registering again = a new account.
 	if !s.UnbindOAuth(acc.ID, "google") {
 		t.Fatal("解绑 google 应成功")
 	}
@@ -357,7 +357,7 @@ func TestOAuthStorePendingAndAnonymizeCascade(t *testing.T) {
 	p := newTestProvider(t, func(o *Options) { o.DeleteGrace = 24 * time.Hour })
 	s := p.store
 
-	// PENDING 账号绑定拒绝(防御竞态)。
+	// binding a PENDING account is refused (race defense).
 	email, err := s.CreateEmailAccount("a@b.co", "password8")
 	if err != nil {
 		t.Fatalf("CreateEmailAccount: %v", err)
@@ -369,8 +369,8 @@ func TestOAuthStorePendingAndAnonymizeCascade(t *testing.T) {
 		t.Fatalf("PENDING bind 应拒: %v", err)
 	}
 
-	// OAUTH 账号注销 = 立即匿名化(无凭证行,对齐 GUEST);映射行随匿名化清理,
-	// 同 subject 再 exchange = 新账号。
+	// deleting an OAUTH account = immediate anonymization (no credential row, aligned with GUEST); the mapping rows are cleaned up by
+	// anonymization, and the same subject exchanging again = a new account.
 	acc, err := s.CreateOAuth("google", "sub-1", "", "")
 	if err != nil {
 		t.Fatalf("CreateOAuth: %v", err)
@@ -410,7 +410,7 @@ func TestStoreAccessorAndStatusGate(t *testing.T) {
 		t.Fatalf("GetAccount = %+v ok=%v", got, ok)
 	}
 
-	// 禁用后注销受理必须拒(ErrDisabled);未知账号 no-op 不 panic。
+	// a disabled account must refuse delete acceptance (ErrDisabled); an unknown account is a no-op without panic.
 	p.Store().SetAccountStatus(acc.id, "DISABLED")
 	if _, _, _, err := p.Store().RequestDelete(acc.id, time.Minute); err != ErrDisabled {
 		t.Fatalf("禁用后 RequestDelete = %v, want ErrDisabled", err)
@@ -420,7 +420,7 @@ func TestStoreAccessorAndStatusGate(t *testing.T) {
 		t.Fatalf("未知账号 RequestDelete err=%v, want ErrNotFound", err)
 	}
 
-	// 恢复 ACTIVE 后可正常受理注销(游客账号无宽限,立即匿名删)。
+	// after restoring ACTIVE, delete acceptance works normally (guest accounts get no grace, immediate anonymized delete).
 	p.Store().SetAccountStatus(acc.id, "ACTIVE")
 	if _, _, _, err := p.Store().RequestDelete(acc.id, time.Minute); err != nil {
 		t.Fatalf("恢复后 RequestDelete err=%v", err)

@@ -1,6 +1,6 @@
-// 治理引擎验收:降级链顺序、熔断开路/半开恢复、业务结果不计熔断、
-// 安全态(PENDING_REVIEW / 不可玩 / 不放行)、路由表原子热重载(在途按旧表完成)。
-// 对齐 docs/contract/realname.md「Provider 热插拔」与 architecture.md「Provider 治理」。
+// Governance engine acceptance: fallback chain order, breaker open/half-open recovery, business results not counting toward the breaker,
+// safe states (PENDING_REVIEW / not playable / not allowed), atomic routing table hot reload (in-flight finishes on the old table).
+// Aligned with docs/contract/realname.md "Provider Hot Swapping" and architecture.md "Provider Governance".
 package router
 
 import (
@@ -11,18 +11,18 @@ import (
 	"time"
 )
 
-// fake 可编程供应商:err 非 nil = 调用失败(计熔断);block 非 nil 时挂起直到关闭。
+// fake programmable provider: non-nil err = call failure (counts toward the breaker); when block is non-nil it suspends until closed.
 type fake struct {
 	name  string
 	mu    sync.Mutex
-	err   error // mu 保护(nil = 健康)
+	err   error // guarded by mu (nil = healthy)
 	calls atomic.Int32
 	block chan struct{}
 }
 
 func newFake(name string) *fake {
 	f := &fake{name: name, block: make(chan struct{})}
-	close(f.block) // 默认不挂起
+	close(f.block) // does not suspend by default
 	return f
 }
 
@@ -123,7 +123,7 @@ func TestAllFail_VerifyFallsToPendingReview(t *testing.T) {
 
 	out := r.Verify("acc_1", IdentityInput{})
 
-	// 契约安全态:不通过也不拒绝放量,转人工/延迟复核。
+	// Contract safe state: neither pass nor reject volume; route to manual handling / deferred re-review.
 	if out.State != "PENDING_REVIEW" {
 		t.Fatalf("state = %q, want PENDING_REVIEW", out.State)
 	}
@@ -147,7 +147,7 @@ func TestBreakerOpensAfterConsecutiveFailures(t *testing.T) {
 	if got := p.callCount(); got != 3 {
 		t.Fatalf("primary calls = %d, want 3(阈值内每链都打到主)", got)
 	}
-	// 已连续 3 次失败 → 开路;后续调用不再打主,直接 fallback。
+	// 3 consecutive failures already → open; later calls stop hitting primary and go straight to fallback.
 	r.Verify("acc_1", IdentityInput{})
 	r.Query("acc_1")
 	if got := p.callCount(); got != 3 {
@@ -166,14 +166,14 @@ func TestBreakerHalfOpenRecoversOnSuccess(t *testing.T) {
 
 	for i := 0; i < 2; i++ {
 		r.Verify("acc_1", IdentityInput{})
-	} // 连续 2 次失败 → 开路;p.calls = 2
+	} // 2 consecutive failures → open; p.calls = 2
 	r.Query("acc_1")
-	r.Query("acc_1") // 开路期 tick 1、2:拒绝,不打主
+	r.Query("acc_1") // ticks 1 and 2 while open: rejected, primary not hit
 	if got := p.callCount(); got != 2 {
 		t.Fatalf("开路期 tick<阈值不应打主:calls = %d, want 2", got)
 	}
 
-	p.failWith(nil) // 主恢复;下一次调用 = tick 3 = 半开探测
+	p.failWith(nil) // primary recovers; the next call = tick 3 = half-open probe
 	out := r.Query("acc_1")
 
 	if got := p.callCount(); got != 3 {
@@ -182,7 +182,7 @@ func TestBreakerHalfOpenRecoversOnSuccess(t *testing.T) {
 	if out.State != "VERIFIED" {
 		t.Fatalf("探测成功应回 closed:state = %q", out.State)
 	}
-	// 恢复后:再次调用直接走主。
+	// After recovery: subsequent calls go straight to primary.
 	r.Verify("acc_1", IdentityInput{})
 	if got := p.callCount(); got != 4 {
 		t.Errorf("恢复后应直连主:calls = %d, want 4", got)
@@ -192,8 +192,8 @@ func TestBreakerHalfOpenRecoversOnSuccess(t *testing.T) {
 func TestBusinessResultNotCountedAsFailure(t *testing.T) {
 	p := newFake("primary")
 	r := New(Config{Primary: p, Breaker: BreakerConfig{Failures: 2, OpenCalls: 100}})
-	// 业务「不通过」用 error 表达会被误计;契约规定业务结果经 Outcome 返回、
-	// error 只留调用失败——err=nil 的业务结果冲 5 次,不应开路。
+	// Expressing a business "reject" as an error would be miscounted; the contract states business results are returned via Outcome and
+	// error is reserved for call failures — five err=nil business results in a row must not open the breaker.
 	for i := 0; i < 5; i++ {
 		out := r.Query("acc_1")
 		if out.State != "VERIFIED" {
@@ -217,7 +217,7 @@ func TestSnapshotReflectsChain(t *testing.T) {
 
 func TestReloadAtomic_InFlightCompletesOnOldTable(t *testing.T) {
 	old := newFake("old-primary")
-	old.block = make(chan struct{}) // 挂起在途
+	old.block = make(chan struct{}) // suspend the in-flight call
 	r := New(Config{Primary: old})
 	release := make(chan struct{})
 	var wg sync.WaitGroup
@@ -231,7 +231,7 @@ func TestReloadAtomic_InFlightCompletesOnOldTable(t *testing.T) {
 		close(release)
 	}()
 
-	// 等在途已进入 old(计数已 +1)后热重载。
+	// Wait until the in-flight call has entered old (count already +1), then hot reload.
 	for old.callCount() == 0 {
 		time.Sleep(time.Millisecond)
 	}
@@ -239,11 +239,11 @@ func TestReloadAtomic_InFlightCompletesOnOldTable(t *testing.T) {
 	if got := r.Snapshot(); len(got) != 1 || got[0] != "new-primary" {
 		t.Fatalf("snapshot after reload = %v", got)
 	}
-	close(old.block) // 放行在途
+	close(old.block) // release the in-flight call
 	<-release
 	wg.Wait()
 
-	// 新请求走新表(不再打 old)。
+	// New requests use the new table (old is no longer hit).
 	r.Query("acc_2")
 	if got := old.callCount(); got != 1 {
 		t.Errorf("old calls = %d, want 1(重载后不再触达)", got)
@@ -280,9 +280,9 @@ func TestBreakerIsOpenDiagnostic(t *testing.T) {
 	}
 }
 
-// --- consent 组(v1.1,F31)---
+// --- consent group (v1.1, F31) ---
 
-// fake 增补:与既有方法同口径——err 非 nil = 调用失败(计熔断),业务结果经 Outcome。
+// fake additions: same semantics as the existing methods — non-nil err = call failure (counts toward the breaker); business results via Outcome.
 func (f *fake) ConsentStatus(string) (ConsentStatus, error) {
 	f.calls.Add(1)
 	<-f.block
@@ -311,9 +311,9 @@ func (f *fake) RequestParentConsent(string) (ConsentRequestOutcome, error) {
 		ExpiresAt: time.Unix(0, 0).Add(72 * time.Hour), HasRequest: true}, nil
 }
 
-// TestConsentChain_SafeState 全链失败落域安全态(契约 v1.1「降级安全态 =
-// PENDING_PARENT」);VPC 请求无安全态 → 零值(HasRequest=false,State 空),
-// 由 handler 映射 503,不放行也不造请求。
+// TestConsentChain_SafeState whole-chain failure lands in the domain safe state (contract v1.1 "degradation safe state =
+// PENDING_PARENT"); a VPC request has no safe state → zero value (HasRequest=false, State empty);
+// the handler maps it to 503 — neither allowed nor with a fabricated request.
 func TestConsentChain_SafeState(t *testing.T) {
 	p, f1 := newFake("primary"), newFake("fb1")
 	p.failWith(errDown)
@@ -331,8 +331,8 @@ func TestConsentChain_SafeState(t *testing.T) {
 	}
 }
 
-// TestConsentChain_FallbackAndBreaker consent 三方法同治理规则:主挂走备,
-// 连续失败开路后跳过主(与 v1 方法一致,熔断语义不因方法而异)。
+// TestConsentChain_FallbackAndBreaker the three consent methods follow the same governance rules: primary down → fallback,
+// consecutive failures open the breaker and primary is skipped (consistent with the v1 methods; breaker semantics do not vary by method).
 func TestConsentChain_FallbackAndBreaker(t *testing.T) {
 	p, f1 := newFake("primary"), newFake("fb1")
 	p.failWith(errDown)
@@ -347,14 +347,14 @@ func TestConsentChain_FallbackAndBreaker(t *testing.T) {
 	if out := r.RequestParentConsent("acc_1"); !out.HasRequest || out.RequestID != "req_1" {
 		t.Fatalf("parent consent = %+v, want fallback 请求", out)
 	}
-	// 默认阈值 5 次:再失败 2 次(Declare/Request 各计 1)后第 5 次失败开路。
+	// Default threshold is 5: two more failures (Declare/Request count 1 each) put the 5th failure at the open point.
 	r.ConsentStatus("acc_1")
 	r.ConsentStatus("acc_1")
 	if got := p.callCount(); got != 5 {
 		t.Fatalf("primary 计数 = %d, want 5(开路前)", got)
 	}
 	before := f1.callCount()
-	r.ConsentStatus("acc_1") // 第 6 次:开路,跳过 primary
+	r.ConsentStatus("acc_1") // 6th call: open, primary skipped
 	if got := p.callCount(); got != 5 {
 		t.Errorf("primary 计数 = %d, want 5(开路后跳过)", got)
 	}

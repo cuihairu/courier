@@ -1,5 +1,5 @@
-// 微信小程序适配器测试(零依赖):fake wx 注入工厂;storage 落盘、
-// request wire 归一、前后台/断网信号幂等挂起恢复、与 core 全链组合。
+// WeChat miniprogram adapter tests (zero dependencies): fake wx injection factory; storage persistence,
+// request wire normalization, foreground/background and network-loss signal idempotent suspend/resume, and full-chain composition with core.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CourierClient } from "../src/core/courierClient.ts";
@@ -16,7 +16,7 @@ const sessionDto = {
   refreshToken: "refresh-1", refreshExpiresAt: "t", deviceId: "device-1",
 };
 
-// ---- fake wx(结构类型鸭子匹配 WechatApi) ----
+// ---- fake wx (structurally duck-typed against WechatApi) ----
 
 interface ScriptItem {
   statusCode?: number;
@@ -73,15 +73,15 @@ class FakeWx {
 
 const sessionJson = JSON.stringify(sessionDto);
 
-// ---- TokenStore(wx storage) ----
+// ---- TokenStore (wx storage) ----
 
 test("wx tokenStore:save/load 往返;clear 移除;缺失返回 null", () => {
   const wx = new FakeWx();
   const store = createWechatTokenStore(wx);
 
-  assert.equal(store.load(), null); // 空存储
+  assert.equal(store.load(), null); // empty storage
   store.save(sessionDto);
-  assert.equal(wx.storage.get("courier.session"), sessionJson); // 落盘为 JSON 字符串
+  assert.equal(wx.storage.get("courier.session"), sessionJson); // persisted as a JSON string
   assert.deepEqual(store.load(), sessionDto);
 
   store.clear();
@@ -94,7 +94,7 @@ test("wx tokenStore:storage 读取异常安全降级返回 null(不反噬)", () 
   wx.setStorageSync("courier.session", sessionJson);
   const store = createWechatTokenStore(wx);
   wx.getStorageSync = () => { throw new Error("storage broken"); };
-  assert.equal(store.load(), null); // 读取异常:按未认证降级,不抛出
+  assert.equal(store.load(), null); // read exception: degrade to unauthenticated, no throw
 });
 
 test("wx tokenStore:自定义 key 前缀;损坏数据清场返回 null", () => {
@@ -104,7 +104,7 @@ test("wx tokenStore:自定义 key 前缀;损坏数据清场返回 null", () => {
 
   wx.storage.set("courier.session.dev", "{not-json");
   assert.equal(store.load(), null);
-  assert.equal(wx.storage.get("courier.session.dev"), undefined); // 已清场
+  assert.equal(wx.storage.get("courier.session.dev"), undefined); // already torn down
 });
 
 test("wx tokenStore:合法 JSON 非会话对象清场返回 null", () => {
@@ -113,7 +113,7 @@ test("wx tokenStore:合法 JSON 非会话对象清场返回 null", () => {
     JSON.stringify(42),
     JSON.stringify([]),
     JSON.stringify({}),
-    JSON.stringify({ accessToken: "x" }), // 缺 refreshToken/expires/deviceId
+    JSON.stringify({ accessToken: "x" }), // missing refreshToken/expires/deviceId
     JSON.stringify({ accessToken: "", refreshToken: "r", accessExpiresAt: "t", refreshExpiresAt: "t", deviceId: "d" }),
     JSON.stringify({ accessToken: "a", refreshToken: "r", accessExpiresAt: "t", refreshExpiresAt: "t", deviceId: 42 }),
   ];
@@ -122,8 +122,8 @@ test("wx tokenStore:合法 JSON 非会话对象清场返回 null", () => {
     const wx = new FakeWx();
     wx.setStorageSync("courier.session", raw);
     const store = createWechatTokenStore(wx);
-    assert.equal(store.load(), null); // 字符串/数字/数组/`{}`/缺字段/空 token 均非会话
-    assert.equal(wx.storage.get("courier.session"), undefined); // 已清场
+    assert.equal(store.load(), null); // string/number/array/{}/missing fields/empty tokens are all non-sessions
+    assert.equal(wx.storage.get("courier.session"), undefined); // already torn down
   }
 });
 
@@ -131,27 +131,27 @@ test("wx tokenStore:完整会话通过校验(不误清)", () => {
   const wx = new FakeWx();
   wx.setStorageSync("courier.session", sessionJson);
   const store = createWechatTokenStore(wx);
-  assert.deepEqual(store.load(), sessionDto); // 完整会话原样返回
-  assert.equal(wx.storage.get("courier.session"), sessionJson); // 未清场
+  assert.deepEqual(store.load(), sessionDto); // a complete session returns verbatim
+  assert.equal(wx.storage.get("courier.session"), sessionJson); // not torn down
 });
 
 test("wx tokenStore:非会话清理删除失败仍按未认证降级(不抛)", () => {
   const wx = new FakeWx();
-  wx.setStorageSync("courier.session", JSON.stringify({ accessToken: "x" })); // 缺必填字段 → 非会话
-  wx.removeStorageSync = () => { throw new Error("remove broken"); }; // 删除失败
+  wx.setStorageSync("courier.session", JSON.stringify({ accessToken: "x" })); // missing required fields -> non-session
+  wx.removeStorageSync = () => { throw new Error("remove broken"); }; // removal fails
   const store = createWechatTokenStore(wx);
-  assert.equal(store.load(), null); // 仍按未认证降级,不抛出
+  assert.equal(store.load(), null); // still degrades to unauthenticated, no throw
 });
 
 test("wx tokenStore:损坏数据清理删除失败仍按未认证降级(不抛)", () => {
   const wx = new FakeWx();
-  wx.setStorageSync("courier.session", "{not-json"); // 损坏数据
-  wx.removeStorageSync = () => { throw new Error("remove broken"); }; // 删除失败
+  wx.setStorageSync("courier.session", "{not-json"); // corrupted data
+  wx.removeStorageSync = () => { throw new Error("remove broken"); }; // removal fails
   const store = createWechatTokenStore(wx);
-  assert.equal(store.load(), null); // 仍按未认证降级,不抛出
+  assert.equal(store.load(), null); // still degrades to unauthenticated, no throw
 });
 
-// ---- Transport(wx.request) ----
+// ---- Transport (wx.request) ----
 
 test("wx transport:wire 形状(url/method/header/body/timeout);响应头小写归一", async () => {
   const wx = new FakeWx();
@@ -175,12 +175,12 @@ test("wx transport:wire 形状(url/method/header/body/timeout);响应头小写�
   assert.equal(req.method, "POST");
   assert.deepEqual(req.header, {
     "X-Courier-Game-Id": "game_demo", "Content-Type": "application/json",
-  }); // 请求头原样透传
+  }); // request headers pass through verbatim
   assert.equal(req.data, '{"deviceId":"device-1"}');
   assert.equal(req.timeout, 5000);
 
   assert.equal(resp.statusCode, 200);
-  assert.equal(resp.headers["content-type"], "application/json"); // 小写归一
+  assert.equal(resp.headers["content-type"], "application/json"); // lowercased
   assert.equal(resp.headers["x-trace-id"], "t-1");
   assert.equal(resp.body, '{"data":{"ok":true}}');
 });
@@ -189,12 +189,12 @@ test("wx transport:对象响应重新序列化;失败归一 TransportError;缺�
   const wx = new FakeWx();
   const transport = createWechatTransport(wx);
 
-  wx.script.push({ statusCode: 200, data: { data: { ok: true } } }); // wx 默认解析 JSON
+  wx.script.push({ statusCode: 200, data: { data: { ok: true } } }); // wx parses JSON by default
   const parsed = await transport.send({
     method: "GET", url: "https://api.example.com/x", headers: {}, timeoutMs: 0,
   });
   assert.equal(parsed.body, '{"data":{"ok":true}}');
-  assert.equal(wx.requests[0].timeout, 10000); // timeoutMs<=0 → 缺省
+  assert.equal(wx.requests[0].timeout, 10000); // timeoutMs<=0 -> default
 
   wx.script.push({ errMsg: "request:fail timeout" });
   await assert.rejects(
@@ -204,7 +204,7 @@ test("wx transport:对象响应重新序列化;失败归一 TransportError;缺�
 });
 
 test("wx transport:缺省响应头与 null 响应体降级(header ?? {} 与空体归一)", async () => {
-  // 真机防御分支:success 无 header 字段、data 恒 null(绕过 fake 的 ?? {} 合并)
+  // real-device hardening branch: success without a header field and data always null (bypassing the fake's ?? {} merge)
   const wx = {
     request(options: WxRequestOptions) {
       queueMicrotask(() => options.success({ statusCode: 502, data: null } as never));
@@ -215,11 +215,11 @@ test("wx transport:缺省响应头与 null 响应体降级(header ?? {} 与空�
     method: "GET", url: "https://api.example.com/x", headers: {}, timeoutMs: 5,
   });
   assert.equal(resp.statusCode, 502);
-  assert.deepEqual(resp.headers, {}); // header 缺省:?? {} 空头集
-  assert.equal(resp.body, ""); // data null:归一空串
+  assert.deepEqual(resp.headers, {}); // header defaulted: ?? {} empty header set
+  assert.equal(resp.body, ""); // data null: normalized to an empty string
 });
 
-// ---- LifecycleMonitor(onShow/onHide/网络信号) ----
+// ---- LifecycleMonitor (onShow/onHide/network signals) ----
 
 function playerReadyMachine(): { machine: LifecycleMachine; events: string[] } {
   const machine = new LifecycleMachine();
@@ -242,13 +242,13 @@ test("wx monitor:hide 挂起/ show 恢复回 PlayerReady;成对信号幂等去�
 
   wx.handlers.hide?.();
   assert.equal(machine.current, LifecycleState.Suspended);
-  wx.handlers.hide?.(); // 重复 hide:幂等,不再发事件
-  wx.handlers.net?.({ isConnected: false }); // 网络断:已挂起,幂等
+  wx.handlers.hide?.(); // duplicate hide: idempotent, no further events
+  wx.handlers.net?.({ isConnected: false }); // network lost: already suspended, idempotent
 
   wx.handlers.show?.();
-  assert.equal(machine.current, LifecycleState.PlayerReady); // 回挂起前状态
-  wx.handlers.show?.(); // 重复 show:幂等
-  wx.handlers.net?.({ isConnected: true }); // 网络恢复:已恢复,幂等
+  assert.equal(machine.current, LifecycleState.PlayerReady); // back to the pre-suspend state
+  wx.handlers.show?.(); // duplicate show: idempotent
+  wx.handlers.net?.({ isConnected: true }); // network recovered: already resumed, idempotent
 
   assert.deepEqual(events, [
     "lifecycle.initialized", "lifecycle.suspended", "lifecycle.resumed",
@@ -261,20 +261,20 @@ test("wx monitor:断网挂起/恢复;未认证态(Ready)挂起被状态机否决
   const events: string[] = [];
   machine.onEvent((e) => events.push(e.type));
   machine.fire(LifecycleTrigger.InitStarted);
-  machine.fire(LifecycleTrigger.InitCompleted); // Ready:未认证无挂起语义
+  machine.fire(LifecycleTrigger.InitCompleted); // Ready: no suspend semantics before authentication
 
   const monitor = new WechatLifecycleMonitor(machine);
   monitor.bind(wx);
 
-  wx.handlers.net?.({ isConnected: false }); // Ready--Suspended--> 非法,tryFire 否决
+  wx.handlers.net?.({ isConnected: false }); // Ready--Suspended--> is illegal, vetoed by tryFire
   assert.equal(machine.current, LifecycleState.Ready);
-  wx.handlers.show?.(); // suspended 标志未置位,恢复信号无副作用
+  wx.handlers.show?.(); // the suspended flag was never set, the resume signal has no side effect
 
-  wx.handlers.hide?.(); // 仍非法
+  wx.handlers.hide?.(); // still illegal
   assert.equal(machine.current, LifecycleState.Ready);
   assert.deepEqual(events, ["lifecycle.initialized"]);
 
-  // 认证后挂起/恢复照常工作(否决没有粘死后续合法信号)。
+  // suspend/resume work as usual after authentication (the veto did not stick and block later legal signals).
   machine.fire(LifecycleTrigger.AuthStarted);
   machine.fire(LifecycleTrigger.AuthSucceeded);
   machine.fire(LifecycleTrigger.EnterPlayerReady);
@@ -287,7 +287,7 @@ test("wx monitor:断网挂起/恢复;未认证态(Ready)挂起被状态机否决
   ]);
 });
 
-// ---- 全链组合(wechat 适配器 × core) ----
+// ---- Full-chain composition (wechat adapter x core) ----
 
 test("wx 全链:CourierClient(wechat store+transport)+ monitor,登录落盘微信 storage", async () => {
   const wx = new FakeWx();
@@ -301,17 +301,17 @@ test("wx 全链:CourierClient(wechat store+transport)+ monitor,登录落盘微�
   client.lifecycle.onEvent((e) => events.push(e.type));
   new WechatLifecycleMonitor(client.lifecycle).bind(wx);
 
-  wx.script.push({ statusCode: 200, data: { data: sessionDto } }); // wx 对象形态响应
+  wx.script.push({ statusCode: 200, data: { data: sessionDto } }); // wx object-form response
   client.init();
   const session = await client.guestLoginAsync({ deviceId: "device-1" });
 
   assert.equal(session.accessToken, "access-1");
   assert.equal(client.lifecycle.current, LifecycleState.PlayerReady);
-  assert.deepEqual(wx.requests[0].header["X-Courier-Game-Id"], "game_demo"); // scope 头
-  assert.equal(wx.storage.get("courier.session"), sessionJson); // 会话落盘微信 storage
+  assert.deepEqual(wx.requests[0].header["X-Courier-Game-Id"], "game_demo"); // scope header
+  assert.equal(wx.storage.get("courier.session"), sessionJson); // session persisted to wx storage
   assert.deepEqual(events, ["lifecycle.initialized"]);
 
-  // 切后台挂起 → 状态机事件;冷启动重开:新 client 从 wx storage 恢复会话。
+  // backgrounding suspends -> state machine events; cold restart: a new client restores the session from wx storage.
   wx.handlers.hide?.();
   assert.equal(client.lifecycle.current, LifecycleState.Suspended);
   wx.handlers.show?.();
@@ -322,6 +322,6 @@ test("wx 全链:CourierClient(wechat store+transport)+ monitor,登录落盘微�
     tokenStore: createWechatTokenStore(wx),
     sleep: async () => {},
   });
-  assert.equal(reopened.session.accessToken(), "access-1"); // 冷启动恢复
-  assert.equal(reopened.lifecycle.current, LifecycleState.Uninitialized); // 状态机不跨进程
+  assert.equal(reopened.session.accessToken(), "access-1"); // cold-start restore
+  assert.equal(reopened.lifecycle.current, LifecycleState.Uninitialized); // the state machine does not cross processes
 });

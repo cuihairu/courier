@@ -1,8 +1,8 @@
-// 批次 31 跨端守同:cocos / laybox / miniprogram 三端 TS 共享面
-// (src/{contract,core,service} 与同名 tests)必须逐字节一致——三端是同构复制,
-// 漂移即 bug(批次 30 已手工修过一轮:sed 漏同步 laybox/miniprogram)。
-// 批次 41 起 ui/diagnostics 三端对齐,目录与同名 tests 一并纳入共享校验;
-// 平台绑定面(src/platform/**)与端专属 tests(laya/wechat)不参与。
+// Batch 31 cross-end consistency: the three ends cocos / laybox / miniprogram
+// share src/{contract,core,service} and same-named tests that must be byte-for-byte identical — the ends are isomorphic copies,
+// so any drift is a bug (batch 30 already hand-fixed one round: a sed missed syncing laybox/miniprogram).
+// From batch 41 ui/diagnostics are aligned across the three ends, with the directories and same-named tests folded into the shared check;
+// the platform binding surface (src/platform/**) and end-specific tests (laya/wechat) do not participate.
 package tsync
 
 import (
@@ -48,7 +48,7 @@ func TestSharedDirsParity(t *testing.T) {
 		for _, e := range ends {
 			perEnd[e] = listFiles(t, filepath.Join("sdks", e, d))
 		}
-		// 文件集合一致:共享目录的文件必须三端同在。
+		// File sets must match: a file in a shared directory must exist on all three ends.
 		for _, e := range ends {
 			for name := range perEnd[e] {
 				for _, o := range ends {
@@ -61,7 +61,7 @@ func TestSharedDirsParity(t *testing.T) {
 				}
 			}
 		}
-		// 内容逐字节一致。
+		// Content must be byte-for-byte identical.
 		for name := range perEnd[ends[0]] {
 			for _, o := range ends[1:] {
 				if !bytes.Equal(perEnd[ends[0]][name], perEnd[o][name]) {
@@ -76,16 +76,16 @@ func TestSharedDirsParity(t *testing.T) {
 	}
 }
 
-// perEndTests 平台专属测试:生命周期信号随端实现不同(小游戏 wx.onShow
-// vs 小程序 wx.onAppShow;laya/wechat 各端自持),不参与同名校验。
-// ui/diagnostics 曾为 cocos 专属(批次 17/20),批次 41 三端对齐后纳入共享校验。
+// perEndTests holds platform-specific tests: lifecycle signals differ per end (mini-game wx.onShow
+// vs mini-program wx.onAppShow; laya/wechat each own theirs), excluded from the same-name check.
+// ui/diagnostics used to be cocos-only (batches 17/20); after batch 41 aligned the three ends they joined the shared check.
 var perEndTests = map[string]bool{
 	"laya.test.ts":   true,
 	"wechat.test.ts": true,
 }
 
 func TestSharedTestsParity(t *testing.T) {
-	// 同名 tests 出现于 ≥2 端时必须逐字节一致;端专属测试不参与。
+	// Same-named tests appearing on >=2 ends must be byte-for-byte identical; end-specific tests do not participate.
 	perEnd := map[string]map[string][]byte{}
 	for _, e := range ends {
 		perEnd[e] = listFiles(t, filepath.Join("sdks", e, "tests"))

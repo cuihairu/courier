@@ -1,6 +1,6 @@
-// L2 Service:品牌客户端(契约 branding.md Frozen v1)。SDK 透传原始 JSON——零解释、
-// 零渲染、零缓存策略(缓存归宿主/接入方);兜底规则与消费全在接入方 UI。
-// 501 能力未接 → null(UI 全默认)。匿名可:登录页就要显示品牌。
+// L2 Service: branding client (contract branding.md Frozen v1). The SDK passes the raw JSON through — zero
+// interpretation, zero rendering, zero caching policy (caching belongs to the host/integrator); the fallback rules and consumption live entirely in the integrator's UI.
+// 501 capability not wired → null (all-UI-defaults). Anonymous: the login page has to show branding already.
 #ifndef COURIER_SERVICE_BRANDING_SERVICE_HPP
 #define COURIER_SERVICE_BRANDING_SERVICE_HPP
 
@@ -18,12 +18,12 @@ class BrandingService {
 public:
     explicit BrandingService(ApiClient* api) : api_(api) {}
 
-    /// 最近一次成功拉取;nullptr = 从未拉到。
+    /// The last successful fetch; nullptr = never fetched.
     const BrandingDto* cached_branding() const {
         return has_cached_ ? &cached_ : nullptr;
     }
 
-    /// 拉取品牌物料(version + 业务字段透传)。501 → null(未启用态,UI 全默认)。
+    /// Fetch the branding assets (version + business fields passed through). 501 → null (not-enabled state, all-UI-defaults).
     ServiceOutcome<std::optional<BrandingDto>> fetch() {
         RequestOutcome out = api_->request("GET", "/v1/app/branding", nullptr, false);
         ServiceOutcome<std::optional<BrandingDto>> result;
@@ -41,8 +41,8 @@ public:
         return result;
     }
 
-    /// branding.updated 事件到达后的重拉判据:事件 version 与缓存不同才需要重拉
-    /// (相同即忽略,不重渲染);从未拉到过 → 一律重拉。
+    /// The refetch criterion after a branding.updated event arrives: a refetch is needed only when the event version differs from the cache
+    /// (the same version is ignored, no re-render); never fetched → always refetch.
     bool needs_refetch(std::int64_t event_version) const {
         return !has_cached_ || cached_.version != event_version;
     }

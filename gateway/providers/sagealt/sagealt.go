@@ -1,21 +1,21 @@
-// Package sagealt 小助手第二实现(批次 70,契约 docs/contract/assistant.md)。
+// Package sagealt second assistant implementation (batch 70, contract docs/contract/assistant.md).
 //
-// 与默认 sage 同一冻结契约,但检索预处理刻意不同——证明契约约束的是行为
-// 而非实现(assistant.md:「命中评分规则、同分取舍、分词方式均为实现细节,
-// 不进契约」):
-//   - sage(读时计算):每次查询对每个条目重复 ToLower/Trim 规范化
-//   - 本实现(写时预计算):AddEntry 时预计算规范化文本,查询匹配零重复计算
+// Same frozen contract as the default sage, but deliberately different retrieval preprocessing — proof that the contract constrains behavior
+// rather than implementation (assistant.md: "hit scoring rules, tie-breaking, and tokenization are all implementation details,
+// outside the contract"):
+//   - sage (read-time computation): repeats ToLower/Trim normalization for every entry on every query
+//   - this implementation (write-time precomputation): normalizes text once at AddEntry; query matching does zero repeated computation
 //
-// 规范化幂等(ToLower 不产生空白、TrimSpace 不改大小写 ⇒ norm(norm(s)) =
-// norm(s)),故两实现命中集逐条一致;评分权重(3/2/1)、同分取舍(登记序
-// 靠前)、双向包含语义与 sage 同源。wire 快照仍取原始文本(契约「原样
-// 快照,不改写」),规范化只服务匹配。
+// Normalization is idempotent (ToLower introduces no whitespace and TrimSpace changes no case, so norm(norm(s)) =
+// norm(s)); therefore the hit sets of both implementations match entry for entry. Scoring weights (3/2/1), tie-breaking (earlier
+// registration order), and bidirectional containment semantics share sage's origin. The wire snapshot still takes the original text (contract "verbatim
+// snapshot, never rewritten"); normalization only serves matching.
 //
-// 一致性证明:e2e/assistant_conformance_test.go——两实现同一 wire 场景同
-// 断言(批次 18/64/67/68/69 先例)。接入方切换 =
-// {"assistant":{"primary":"sage-alt"}} 一行配置。
+// Consistency proof: e2e/assistant_conformance_test.go — both implementations, same wire scenarios, same
+// assertions (precedent: batches 18/64/67/68/69). Integrator switch =
+// the one-line config {"assistant":{"primary":"sage-alt"}}.
 //
-// newID 与 sage 包同构实现(跨包不引私有件,仓内先例;一致性由契约测试守护)。
+// newID is isomorphic to the sage package implementation (no private cross-package imports, in-repo precedent; consistency guarded by contract tests).
 package sagealt
 
 import (
@@ -31,23 +31,23 @@ import (
 	"github.com/cuihairu/courier/gateway/providers"
 )
 
-// DefaultName 注册名;路由表 {"assistant":{"primary":"sage-alt"}} 即换。
+// DefaultName registration name; the routing table entry {"assistant":{"primary":"sage-alt"}} switches to it.
 const DefaultName = "sage-alt"
 
 const prefixAssistant = "/v1/assistant/"
 
-// 契约上限(assistant.md「POST /v1/assistant/query」)。
+// Contract limits (assistant.md "POST /v1/assistant/query").
 const maxQueryRunes = 500
 
-// Options 构造参数(与 sage.Options 同形状)。
+// Options constructor parameters (same shape as sage.Options).
 type Options struct {
-	// Name 供应商标识(默认 DefaultName)。
+	// Name provider identifier (default DefaultName).
 	Name string
-	// RequireAuth 认证中间件;nil = fail-closed(一律 401)。
+	// RequireAuth auth middleware; nil = fail-closed (always 401).
 	RequireAuth func(http.Handler) http.Handler
 }
 
-// entry 知识条目:原始文本供 wire 原样快照,规范化文本供匹配零重复计算。
+// entry knowledge entry: original text feeds the verbatim wire snapshot; normalized text feeds matching with zero repeated computation.
 type entry struct {
 	ID       string
 	Question string
@@ -56,27 +56,27 @@ type entry struct {
 
 	normQuestion string
 	normAnswer   string
-	normKeywords []string // 与 Keywords 等长同序;元素 = normalize(原值)
+	normKeywords []string // same length and order as Keywords; element = normalize(original)
 }
 
-// AssistantProvider 检索问答第二实现(写时预计算规范化文本)。
+// AssistantProvider second retrieval Q&A implementation (normalized text precomputed at write time).
 type AssistantProvider struct {
 	name string
 	auth func(http.Handler) http.Handler
 
 	mu      sync.RWMutex
-	entries []entry // 登记序;检索按命中强度折算(与 sage 同)
-	queries int64   // 管理面统计(与 sage 同:进程内计数,重启归零)
+	entries []entry // registration order; retrieval ranks by hit strength (same as sage)
+	queries int64   // admin-face statistics (same as sage: in-process counter, reset on restart)
 	hits    int64
 }
 
-// New 构造小助手 Provider 第二实现。
+// New builds the second assistant provider implementation.
 func New(opts Options) *AssistantProvider {
 	if opts.Name == "" {
 		opts.Name = DefaultName
 	}
 	authMW := func(next http.Handler) http.Handler {
-		// fail-closed:未注入认证中间件时拒绝一切(契约:本域全部要求 Bearer)。
+		// fail-closed: reject everything when the auth middleware is not injected (contract: this whole domain requires Bearer).
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			aggregation.WriteError(w, middleware.TraceID(r.Context()),
 				aggregation.CodeUnauthenticated, "not authenticated")
@@ -91,18 +91,18 @@ func New(opts Options) *AssistantProvider {
 	}
 }
 
-// Name 供应商标识。
+// Name provider identifier.
 func (p *AssistantProvider) Name() string { return p.name }
 
-// Capability 能力域:assistant。
+// Capability capability domain: assistant.
 func (p *AssistantProvider) Capability() providers.Capability { return providers.CapAssistant }
 
-// HealthCheck 内存知识库常驻可用。
+// HealthCheck the in-memory knowledge base is always available.
 func (p *AssistantProvider) HealthCheck(_ context.Context) error { return nil }
 
-// AddEntry 管理面:新增知识条目(登记序即检索序)。写时预计算规范化文本
-// (异构面:sage 在每次查询时对同一条目重复规范化,本实现只做一次)。
-// 返回条目快照,便于管理面回显。
+// AddEntry admin face: add a knowledge entry (registration order is retrieval order). Normalized text is precomputed at write time
+// (heterogeneity face: sage re-normalizes the same entry on every query, this implementation does it once).
+// Returns the entry snapshot for the admin face to echo back.
 func (p *AssistantProvider) AddEntry(question, answer string, keywords []string) entry {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -124,21 +124,21 @@ func (p *AssistantProvider) AddEntry(question, answer string, keywords []string)
 	return e
 }
 
-// EntryCount 管理面:知识库条数(测试/运维)。
+// EntryCount admin face: knowledge-base entry count (tests/ops).
 func (p *AssistantProvider) EntryCount() int {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return len(p.entries)
 }
 
-// QueryStats 管理面:检索量与命中率(与 sage 同语义)。
+// QueryStats admin face: query volume and hit rate (same semantics as sage).
 func (p *AssistantProvider) QueryStats() (queries, hits int64) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.queries, p.hits
 }
 
-// ServeHTTP 分发 /v1/assistant/*(全部 Bearer)。
+// ServeHTTP dispatches /v1/assistant/* (all Bearer).
 func (p *AssistantProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.auth(http.HandlerFunc(p.route)).ServeHTTP(w, r)
 }
@@ -176,11 +176,11 @@ func (p *AssistantProvider) handleQuery(w http.ResponseWriter, r *http.Request) 
 	}
 	p.mu.Unlock()
 	if !ok {
-		// 未命中不是错误:200 + matched:false + suggestTransfer:true。
+		// A miss is not an error: 200 + matched:false + suggestTransfer:true.
 		aggregation.WriteData(w, queryDTO{Matched: false, SuggestTransfer: true})
 		return
 	}
-	// wire 快照取原始文本(契约:原样返回,不改写)。
+	// The wire snapshot takes the original text (contract: returned verbatim, never rewritten).
 	aggregation.WriteData(w, queryDTO{
 		Matched:         true,
 		Answer:          &answerDTO{ID: best.ID, Question: best.Question, Answer: best.Answer, Keywords: best.Keywords},
@@ -188,9 +188,9 @@ func (p *AssistantProvider) handleQuery(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// bestMatch 检索评分(实现细节,不进契约):与 sage 同一权重(问题 3 /
-// 关键词 2 / 答案 1)、同一同分取舍(登记序靠前)、同一双向包含语义;
-// 唯一差别 = 读预计算的规范化字段,查询路径上零规范化计算。
+// bestMatch retrieval scoring (implementation detail, not in the contract): the same weights as sage (question 3 /
+// keyword 2 / answer 1), the same tie-breaking (earlier registration order), the same bidirectional containment semantics;
+// the only difference is reading the precomputed normalized fields — zero normalization computation on the query path.
 func (p *AssistantProvider) bestMatch(text string) (entry, bool) {
 	q := strings.ToLower(text)
 	p.mu.RLock()
@@ -219,15 +219,15 @@ func (p *AssistantProvider) bestMatch(text string) (entry, bool) {
 	return best, bestScore > 0
 }
 
-// normalize 规范化(TrimSpace + ToLower)。幂等:ToLower 不把非空白映射成
-// 空白、TrimSpace 不改大小写 ⇒ normalize(normalize(s)) = normalize(s)。
-// 故 sage 的「读时对原值再规范化」与本实现的「读写时规范化值」等价。
+// normalize normalization (TrimSpace + ToLower). Idempotent: ToLower maps no non-whitespace to
+// whitespace and TrimSpace changes no case, so normalize(normalize(s)) = normalize(s).
+// Hence sage's "re-normalizing the original at read time" is equivalent to this implementation's "using the normalized value stored at write time".
 func normalize(s string) string {
 	return strings.ToLower(strings.TrimSpace(s))
 }
 
-// containsNorm 双向包含(与 sage.contains 同语义,target 已是规范化形式):
-// 查询含条目文本,或条目含查询词(短问长答双向命中)。
+// containsNorm bidirectional containment (same semantics as sage.contains; target is already normalized):
+// the query contains entry text, or the entry contains the query terms (short question, long answer — matched both ways).
 func containsNorm(queryLower, target string) bool {
 	if target == "" {
 		return false
@@ -240,7 +240,7 @@ func (p *AssistantProvider) writeInvalid(w http.ResponseWriter, r *http.Request,
 		aggregation.CodeInvalidArgument, msg)
 }
 
-// newID 稳定条目 ID(与 sage 同构:无外部依赖;登记序 + 问题指纹)。
+// newID stable entry ID (isomorphic to sage: no external dependencies; registration order + question fingerprint).
 func newID(seq int, question string) string {
 	const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
 	h := uint64(1469598103934665603)
@@ -256,7 +256,7 @@ func newID(seq int, question string) string {
 	return string(b[:]) + strconv.Itoa(seq)
 }
 
-// wire DTO(契约数据模型,camelCase;未命中时 answer 缺省不下发)。
+// wire DTO (contract data model, camelCase; on a miss the answer field is omitted by default).
 
 type answerDTO struct {
 	ID       string   `json:"id"`

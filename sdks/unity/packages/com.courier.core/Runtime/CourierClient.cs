@@ -1,6 +1,6 @@
-// L2 门面:CourierClient.Init({ gameId, env, endpoint }) → 按域子模块(layers.md L2)。
-// 编排:配置校验 → 状态机 → token 恢复;登录族统走 AuthStarted/…/EnterPlayerReady。
-// 平台无关:传输/存储/时钟经注入接口,L3 Adapter 提供实现。
+// L2 facade: CourierClient.Init({ gameId, env, endpoint }) -> per-domain sub-modules (layers.md L2).
+// Orchestration: config validation -> state machine -> token restore; the login family all go through AuthStarted/.../EnterPlayerReady.
+// Platform agnostic: transport/storage/clock arrive via injected interfaces, L3 Adapter supplies the implementations.
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,8 +22,8 @@ namespace Courier
         public IdentityService Identity { get { return _identity; } }
         public SessionService Session { get { return _session; } }
 
-        /// <summary>L2 通道口:供服务包(com.courier.service)门面复用同一 ApiClient
-        /// (token/刷新/信封/重试不重复装配)。业务代码勿直接持有——域调用走服务包。</summary>
+        /// <summary>L2 channel entry: lets the service package (com.courier.service) facade reuse the same ApiClient
+        /// (token/refresh/envelope/retry are not wired twice). Business code must not hold this directly -- route domain calls through the service package.</summary>
         public ApiClient Api { get { return _api; } }
 
         public CourierClient(CourierConfig config, ITransport transport, ITokenStore tokenStore,
@@ -43,7 +43,7 @@ namespace Courier
             _session = new SessionService(_api, _identity, tokenStore, clock ?? SystemClock.Instance, Lifecycle);
         }
 
-        /// <summary>初始化:校验配置 → 恢复会话 → Ready →(恢复出的会话)进入认证态。</summary>
+        /// <summary>Initialization: validate config -> restore session -> Ready -> (restored session) enter the authenticated state.</summary>
         public async Task InitAsync(CancellationToken ct)
         {
             _config.Validate();
@@ -52,14 +52,14 @@ namespace Courier
             Lifecycle.Fire(LifecycleTrigger.InitCompleted);
             if (restored)
             {
-                // 恢复出的会话:静默进入认证态(AuthStarted/AuthSucceeded 非契约事件,不外发)。
+                // Restored session: silently enter the authenticated state (AuthStarted/AuthSucceeded are not contract events, not emitted outward).
                 Lifecycle.Fire(LifecycleTrigger.AuthStarted);
                 Lifecycle.Fire(LifecycleTrigger.AuthSucceeded);
                 Lifecycle.Fire(LifecycleTrigger.EnterPlayerReady);
             }
         }
 
-        /// <summary>邮箱注册并登录(auth.md POST /register)。</summary>
+        /// <summary>Email registration with login (auth.md POST /register).</summary>
         public async Task<SessionDto> RegisterAsync(RegisterRequest request, CancellationToken ct)
         {
             return await AuthAsync(() => _identity.RegisterAsync(request, ct), ct).ConfigureAwait(false);
@@ -70,49 +70,49 @@ namespace Courier
             return await AuthAsync(() => _identity.LoginAsync(request, ct), ct).ConfigureAwait(false);
         }
 
-        /// <summary>游客登录(按设备幂等,auth.md POST /guest)。</summary>
+        /// <summary>Guest login (idempotent per device, auth.md POST /guest).</summary>
         public async Task<SessionDto> GuestAsync(GuestRequest request, CancellationToken ct)
         {
             return await AuthAsync(() => _identity.GuestAsync(request, ct), ct).ConfigureAwait(false);
         }
 
-        /// <summary>游客转正(当前会话 Bearer;转正不换会话,状态不变)。</summary>
+        /// <summary>Guest account promotion (current session Bearer; promotion does not change the session, state unchanged).</summary>
         public Task<AccountDto> BindAsync(BindRequest request, CancellationToken ct)
         {
             return _identity.BindAsync(request, ct);
         }
 
-        /// <summary>第三方凭证换会话(v1.1 oauth.md;登录族编排,会话落库 + 生命周期迁移)。</summary>
+        /// <summary>Exchange a third-party credential for a session (v1.1 oauth.md; login-family orchestration, session persisted + lifecycle transition).</summary>
         public Task<SessionDto> OAuthExchangeAsync(OAuthExchangeRequest request, CancellationToken ct)
         {
             return AuthAsync(() => _identity.ExchangeAsync(request, ct), ct);
         }
 
-        /// <summary>绑定第三方身份(当前会话 Bearer;绑定不换会话,状态不变)。</summary>
+        /// <summary>Bind a third-party identity (current session Bearer; binding does not change the session, state unchanged).</summary>
         public Task<OAuthBindingDto> OauthBindAsync(string provider, string token, CancellationToken ct)
         {
             return _identity.OauthBindAsync(provider, token, ct);
         }
 
-        /// <summary>解绑指定提供方(Bearer,幂等;解绑不影响账号本身)。</summary>
+        /// <summary>Unbind the given provider (Bearer, idempotent; unbinding does not affect the account itself).</summary>
         public Task OauthUnbindAsync(string provider, CancellationToken ct)
         {
             return _identity.OauthUnbindAsync(provider, ct);
         }
 
-        /// <summary>当前账号已绑定第三方身份列表(Bearer;按 CreatedAt 升序,不返回 Subject)。</summary>
+        /// <summary>List of third-party identities bound to the current account (Bearer; ascending by CreatedAt, Subject not returned).</summary>
         public Task<OAuthBindingListDto> OauthBindingsAsync(CancellationToken ct)
         {
             return _identity.OauthBindingsAsync(ct);
         }
 
-        /// <summary>登出:服务端吊销 + 本地清场 + signed_out。</summary>
+        /// <summary>Sign out: server-side revocation + local cleanup + signed_out.</summary>
         public Task SignOutAsync(CancellationToken ct)
         {
             return _session.SignOutAsync(ct);
         }
 
-        /// <summary>登录族编排:Ready/SignedOut → Authenticating → Authenticated → PlayerReady。</summary>
+        /// <summary>Login-family orchestration: Ready/SignedOut -> Authenticating -> Authenticated -> PlayerReady.</summary>
         async Task<SessionDto> AuthAsync(Func<Task<SessionDto>> call, CancellationToken ct)
         {
             if (Lifecycle.State != LifecycleState.Ready && Lifecycle.State != LifecycleState.SignedOut)

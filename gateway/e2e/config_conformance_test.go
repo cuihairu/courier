@@ -1,8 +1,8 @@
-// 批次 71 配置域第二实现一致性 e2e(批次 18/64/67/68/69/70 先例同构):
-// 同一 wire 场景对 scribe(读时逐条目条件 AND 短路)与 scribe-alt(写时维度
-// 索引 + 读时按请求维度分阶段过滤)各跑一遍、同一断言——「配置 Provider
-// 可换」有行为证明而非仅接口冻结。两实现异构面不在本文件断言,由各自单测
-// 承载(scribe 由 e2e/m3 承载 / providers/scribealt)。
+// Batch 71: config domain second-implementation conformance e2e (isomorphic to the batch 18/64/67/68/69/70 precedents):
+// the same wire scenarios run once each against scribe (per-entry condition AND with short-circuit at read time) and scribe-alt (dimension
+// index at write time + staged filtering on the request's dimensions at read time), with identical assertions — "the config provider
+// is swappable" has behavioural proof, not just a frozen interface. The implementations' divergent faces are not asserted in this file; their unit tests
+// carry them (scribe in e2e/m3 / providers/scribealt).
 package e2e
 
 import (
@@ -22,7 +22,7 @@ import (
 	"github.com/cuihairu/courier/gateway/routing"
 )
 
-// configHarness 装配 account + 一个配置实现(经路由,与 main 同构)。
+// configHarness assembles account + one config implementation (through the routes, isomorphic to main).
 type configHarness struct {
 	srv    *httptest.Server
 	scribe *scribe.AppProvider
@@ -87,7 +87,7 @@ func (h *configHarness) login(t *testing.T) string {
 	return out.Data.AccessToken
 }
 
-// publish 管理面发布(两实现同签名,逐参数转换)。
+// publish is the admin-plane publish (same signature for both implementations, converted argument by argument).
 func (h *configHarness) publish(t *testing.T, useAlt bool, entries []struct {
 	Key     string
 	Value   any
@@ -155,18 +155,18 @@ func (h *configHarness) get(t *testing.T, path, token string) (int, string) {
 	return resp.StatusCode, string(raw)
 }
 
-// runConfigContract 配置契约链:认证 → 路由形状 → 空集 → 条件投影 → 版本
-// 单调/回滚 → 灰度稳定 → 版本门槛 → 维护 → 环境 → 品牌。
+// runConfigContract is the config contract chain: auth -> route shape -> empty set -> conditional projection -> version
+// monotonicity/rollback -> rollout stability -> version gate -> maintenance -> env -> branding.
 func runConfigContract(t *testing.T, h *configHarness, useAlt bool) {
 	t.Helper()
 	token := h.login(t)
 
-	// 匿名 → 401 COMMON_UNAUTHENTICATED(契约 config.md)。
+	// anonymous -> 401 COMMON_UNAUTHENTICATED (contract config.md).
 	if code, body := h.get(t, "/v1/app/config", ""); code != http.StatusUnauthorized ||
 		!strings.Contains(body, "COMMON_UNAUTHENTICATED") {
 		t.Fatalf("anon = %d %s, want 401 COMMON_UNAUTHENTICATED", code, body)
 	}
-	// 路由形状:POST config → 404;未知路径 → 404。
+	// route shape: POST config -> 404; unknown path -> 404.
 	if code, _ := h.get(t, "/v1/app/version", token); code != http.StatusOK {
 		t.Fatalf("version = %d, want 200", code)
 	}
@@ -185,13 +185,13 @@ func runConfigContract(t *testing.T, h *configHarness, useAlt bool) {
 		t.Fatalf("unknown path = %d, want 404", code)
 	}
 
-	// 空配置集:200 + configVersion=0 + items {}(不是 404/不是 null)。
+	// empty config set: 200 + configVersion=0 + items {} (not 404, not null).
 	code, body := h.get(t, "/v1/app/config", token)
 	if code != http.StatusOK || !strings.Contains(body, `"configVersion":0`) || strings.Contains(body, `"items":null`) {
 		t.Fatalf("empty config = %d %s", code, body)
 	}
 
-	// 条件投影(契约:缺省维度不参与过滤)。
+	// conditional projection (contract: absent dimensions do not participate in filtering).
 	h.publish(t, useAlt, []struct {
 		Key     string
 		Value   any
@@ -231,13 +231,13 @@ func runConfigContract(t *testing.T, h *configHarness, useAlt bool) {
 			}
 		}
 	}
-	assertItems("", "shop_switch", "ios_only", "cn_new")              // 全缺省 → 全量
-	assertItems("?platform=ios", "shop_switch", "ios_only", "cn_new") // ios 命中
-	assertItems("?platform=android", "shop_switch", "cn_new")         // android 滤掉 ios_only
+	assertItems("", "shop_switch", "ios_only", "cn_new")              // all defaults → the full set
+	assertItems("?platform=ios", "shop_switch", "ios_only", "cn_new") // ios hits
+	assertItems("?platform=android", "shop_switch", "cn_new")         // android filters out ios_only
 	assertItems("?region=cn&appVersion=2.0.0", "shop_switch", "ios_only", "cn_new")
-	assertItems("?region=us&appVersion=2.0.0", "shop_switch", "ios_only") // us 不命中 cn_new
+	assertItems("?region=us&appVersion=2.0.0", "shop_switch", "ios_only") // us misses cn_new
 
-	// 版本单调 + 回滚(以历史内容再发布 → 新版本号,不回退)。
+	// version monotonicity + rollback (re-publishing historical content -> a new version number, never a regression).
 	v2 := h.publish(t, useAlt, []struct {
 		Key     string
 		Value   any
@@ -265,7 +265,7 @@ func runConfigContract(t *testing.T, h *configHarness, useAlt bool) {
 		t.Fatalf("after rollback = %s", body)
 	}
 
-	// 版本门槛:appVersion < min → forceUpdate;缺省不判定;非法 → 400。
+	// version gate: appVersion < min -> forceUpdate; unset means no judgement; invalid -> 400.
 	setVersion(t, h, useAlt, "2.1.0", "2.0.0", "https://example.com/dl")
 	code, body = h.get(t, "/v1/app/version?appVersion=1.9.9", token)
 	if code != 200 || !strings.Contains(body, `"forceUpdate":true`) {
@@ -283,7 +283,7 @@ func runConfigContract(t *testing.T, h *configHarness, useAlt bool) {
 		t.Fatalf("malformed = %d, want 400", code)
 	}
 
-	// 维护:初始关;开启后 InMaintenance + maintenance 端点回显;关闭恢复。
+	// maintenance: initially off; once on, InMaintenance + the maintenance endpoint echoes it; turning it off restores.
 	setMaintenance(t, h, useAlt, true, "升级维护")
 	code, body = h.get(t, "/v1/app/maintenance", "")
 	if code != 200 || !strings.Contains(body, `"inMaintenance":true`) ||
@@ -296,13 +296,13 @@ func runConfigContract(t *testing.T, h *configHarness, useAlt bool) {
 		t.Fatalf("recovered = %s", body)
 	}
 
-	// 环境回显:scope 中间件注入 → gameId/env 原样。
+	// env echo: injected by the scope middleware -> gameId/env as-is.
 	code, body = h.get(t, "/v1/app/environment", token)
 	if code != 200 || !strings.Contains(body, `"gameId":"game_demo"`) || !strings.Contains(body, `"env":"prod"`) {
 		t.Fatalf("environment = %d %s", code, body)
 	}
 
-	// 品牌:初始 {"version":0};设置后业务字段透传 + version 单调;version 键占用拒绝。
+	// branding: initially {"version":0}; after setting, business fields pass through + version monotonic; occupying the version key is rejected.
 	_, body = h.get(t, "/v1/app/branding", "")
 	if !strings.Contains(body, `"version":0`) {
 		t.Fatalf("initial branding = %s", body)
@@ -317,7 +317,7 @@ func runConfigContract(t *testing.T, h *configHarness, useAlt bool) {
 	}
 }
 
-// setVersion 管理面设置版本门槛(两实现同语义)。
+// setVersion sets the version gate on the admin plane (same semantics for both implementations).
 func setVersion(t *testing.T, h *configHarness, useAlt bool, latest, min, updateURL string) {
 	t.Helper()
 	if useAlt {
@@ -327,7 +327,7 @@ func setVersion(t *testing.T, h *configHarness, useAlt bool, latest, min, update
 	h.scribe.SetVersion(scribe.VersionInfo{LatestVersion: latest, MinVersion: min, UpdateURL: updateURL})
 }
 
-// setMaintenance 管理面设置维护开关(两实现同语义)。
+// setMaintenance sets the maintenance switch on the admin plane (same semantics for both implementations).
 func setMaintenance(t *testing.T, h *configHarness, useAlt bool, in bool, msg string) {
 	t.Helper()
 	if useAlt {
@@ -337,7 +337,7 @@ func setMaintenance(t *testing.T, h *configHarness, useAlt bool, in bool, msg st
 	h.scribe.SetMaintenance(scribe.MaintenanceState{InMaintenance: in, Message: msg})
 }
 
-// setBranding 管理面设置品牌(两实现同语义);返回分配的 version。
+// setBranding sets branding on the admin plane (same semantics for both implementations); returns the assigned version.
 func setBranding(t *testing.T, h *configHarness, useAlt bool, data string, wantV int64) int64 {
 	t.Helper()
 	if useAlt {
@@ -354,7 +354,7 @@ func setBranding(t *testing.T, h *configHarness, useAlt bool, data string, wantV
 	return v
 }
 
-// setBrandingErr 管理面品牌校验失败应返回错误;成功返回 0。
+// setBrandingErr expects the admin-plane branding validation to fail; returns 0 on success.
 func setBrandingErr(t *testing.T, h *configHarness, useAlt bool, data string) int {
 	t.Helper()
 	if useAlt {
@@ -369,7 +369,7 @@ func setBrandingErr(t *testing.T, h *configHarness, useAlt bool, data string) in
 	return 0
 }
 
-// TestConfigContractConformance 两实现 × 同一契约,同一断言。
+// TestConfigContractConformance: two implementations x one contract, identical assertions.
 func TestConfigContractConformance(t *testing.T) {
 	for _, impl := range []struct {
 		name   string

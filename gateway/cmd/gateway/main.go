@@ -1,8 +1,8 @@
-// Courier Gateway — 玩家 API 网关。
+// Courier Gateway — the player-facing API gateway.
 //
-// 入口治理(auth/session/scope/routing/aggregation/middleware),业务一律经
-// providers/ 的 Provider 接口接入,不设业务目录;目录形状见 docs/architecture.md
-// 「Gateway:入口治理,不含业务」。能力域与挂载点见 providers/capability.go。
+// Entry governance (auth/session/scope/routing/aggregation/middleware); all business flows in through the providers/
+// Provider interface, with no business directories of its own. Directory shape in docs/architecture.md
+// ("Gateway: entry governance, no business code"). Capability domains and mount points live in providers/capability.go.
 package main
 
 import (
@@ -50,62 +50,62 @@ func main() {
 		addr = ":8080"
 	}
 
-	// Provider 注册表:各 Provider 经 reg.Register 挂入(默认提供,可换可关)。
-	// M1:自建 AccountProvider;M2:herald(公告)/ croupier(客服)/ chirp(推送)。
-	// 接入方可经配置换掉或关闭任何一个。
+	// Provider registry: each provider hangs off via reg.Register (provided by default, swappable and disable-able).
+	// M1: our own AccountProvider; M2: herald (announcements) / croupier (support) / chirp (push).
+	// An integrator can swap or switch off any of them through config.
 	reg := providers.NewRegistry()
-	// oauth 域开关(v1.1 oauth.md「可换可关」):COURIER_OAUTH_DISABLED=1 关闭
-	// (501 COMMON_CAPABILITY_DISABLED);第三方凭证校验器经 providers/oauth
-	// 注册表由接入方装配(管理面注册制,未注册 = OAUTH_PROVIDER_UNKNOWN fail-closed)。
+	// oauth domain switch (oauth.md v1.1 "swappable and disable-able"): COURIER_OAUTH_DISABLED=1 turns it off
+	// (501 COMMON_CAPABILITY_DISABLED); third-party credential verifiers are assembled by the integrator via the
+	// providers/oauth registry (admin-plane registry; unregistered = OAUTH_PROVIDER_UNKNOWN, fail-closed).
 	oauthDisabled := os.Getenv("COURIER_OAUTH_DISABLED") == "1"
 	acc := account.New(account.Options{DeleteGrace: account.DefaultDeleteGrace, OAuthDisabled: oauthDisabled})
-	// identity 第二实现(批次 18):签名自验证令牌架构;路由表
-	// {"identity":{"primary":"courier-account-alt"}} 即整体切换(一致性 e2e
-	// 见 e2e/identity_conformance_test.go:两实现同一 wire 场景全绿)。
+	// Second implementation of identity (batch 18): signed self-verifying token design; the routing table
+	// {"identity":{"primary":"courier-account-alt"}} switches the whole domain over (conformance e2e is
+	// e2e/identity_conformance_test.go: both implementations go green on the same wire scenarios).
 	accAlt := accountalt.New(accountalt.Options{DeleteGrace: accountalt.DefaultDeleteGrace, OAuthDisabled: oauthDisabled})
-	// 会话校验器:经可重定向包装供 M2+ 域共享(通道/工单都为已认证玩家服务);
-	// 身份源切换时随之重指(启动装配与 SIGHUP 重载共用 reload.go 的 apply 路径),
-	// 否则换身份源后 M2 域验不了新令牌。
+	// Session verifier: wrapped in a redirectable form so M2+ domains share it (channels and tickets both
+	// serve authenticated players); it is re-pointed when the identity source switches (startup assembly and
+	// the SIGHUP reload share reload.go's apply path), otherwise M2 domains could not verify new tokens.
 	idVerifier := acc.Verifier()
 	sessVerifier := auth.NewSwitchable(idVerifier)
 	reqAuth := auth.RequireAuth(sessVerifier)
 	chirpP := chirp.New(chirp.Options{RequireAuth: reqAuth})
-	// 推送域第二实现(批次 68):chirp-alt(共享环形日志 + 每连接游标拉取)与
-	// chirp(每订阅者独立缓冲扇出)同契约异构;切换 = {"messages":{"primary":"chirp-alt"}}
-	// (一致性 e2e 见 e2e/messages_conformance_test.go:两实现同一 wire 场景全绿)。
+	// Second implementation of the push domain (batch 68): chirp-alt (shared ring log + per-connection cursor pull) versus chirp
+	// (independent per-subscriber buffer fan-out); switch over with {"messages":{"primary":"chirp-alt"}}
+	// (conformance e2e is e2e/messages_conformance_test.go: both implementations go green on the same wire scenarios).
 	chirpAltP := chirpalt.New(chirpalt.Options{RequireAuth: reqAuth})
-	// 域 Provider 的 Notify 钩子经原子函数指针重指(同 sessVerifier.SetTarget
-	// 先例;F78 一期起运行期可重指,闭包捕获普通变量会数据竞争):
-	// primary 换到 chirp-alt 时事件发往第二枢纽,流端点与事件源同源。
+	// A domain provider's Notify hook is re-pointed through an atomic function pointer (same precedent as sessVerifier.SetTarget;
+	// re-pointable at runtime since F78 phase 1, a closure capturing a plain variable would race): when primary switches to
+	// chirp-alt, events go to the second hub and the stream endpoint and event source stay co-located.
 	notifyFn := newAtomicFn(chirpP.Hub().Publish)
 	publish := func(eventType string, data any) { notifyFn.Get()(eventType, data) }
 	heraldP := herald.New(herald.Options{RequireAuth: reqAuth, Notify: publish})
-	// 公告域第二实现(批次 69):herald-alt(写时索引——map 详情 O(1) +
-	// 发布时维护 publishedAt 升序切片,列表倒序遍历输出)与 herald(读时线性
-	// 扫描+读时排序)同契约异构;切换 = {"announcements":{"primary":"herald-alt"}}
-	// (一致性 e2e 见 e2e/announcements_conformance_test.go:两实现同一 wire 场景全绿)。
+	// Second implementation of the announcement domain (batch 69): herald-alt (index at write time — map for O(1) details +
+	// a publishedAt-ascending slice maintained on publish, walked in reverse for the list) versus herald (read-time linear
+	// scan + read-time sort); switch over with {"announcements":{"primary":"herald-alt"}}
+	// (conformance e2e is e2e/announcements_conformance_test.go: both implementations go green on the same wire scenarios).
 	heraldAltP := heraldalt.New(heraldalt.Options{RequireAuth: reqAuth, Notify: publish})
-	// 客服(M2,批次 4):Notify 广播 support.ticket_replied 到 chirp.Hub。
-	// 附件直传(F44,support.md v1.1)存储面由接入方注入 croupier.Options.AttachmentSigner
-	// (换 S3 / OSS / 本地静态服务器 = 换配置,契约不动);未配置 = 501
-	// COMMON_CAPABILITY_DISABLED(不内置假存储到生产)。
+	// Support (M2, batch 4): Notify broadcasts support.ticket_replied to chirp.Hub.
+	// For direct attachment upload (F44, support.md v1.1) the integrator injects the storage side via
+	// croupier.Options.AttachmentSigner (switching to S3 / OSS / a local static server = config change, contract untouched);
+	// unconfigured = 501 COMMON_CAPABILITY_DISABLED (no fake storage baked into production).
 	croupierP := croupier.New(croupier.Options{RequireAuth: reqAuth, Notify: publish})
-	// 客服域第二实现(批次 73):croupier-alt(写时属主有序索引 + 键集游标)与
-	// croupier(读时全表扫描 + 偏移游标)同契约异构;切换 =
-	// {"support":{"primary":"croupier-alt"}}。存储面与处罚投影源同口径:由接入方
-	// 注入 croupieralt.Options 的同名字段,未配置 = 501(不内置假数据到生产)。
+	// Second implementation of the support domain (batch 73): croupier-alt (owner-ordered index at write time + key-set cursor)
+	// versus croupier (full table scan at read time + offset cursor) — contract isomorphic but structurally
+	// different; switch over with {"support":{"primary":"croupier-alt"}}. Same rules as the penalty projection source:
+	// the integrator injects the same-named fields of croupieralt.Options; unconfigured = 501 (no fake data baked into production).
 	croupierAltP := croupieralt.New(croupieralt.Options{RequireAuth: reqAuth, Notify: publish})
-	// 实名(M2 后段,批次 7):注册 warden(自建核验),但默认路由表不含 realname
-	// ——契约红线「默认关闭」;接入方在 COURIER_GATEWAY_CONFIG 显式配置
-	// {"realname":{"primary":"warden"}} 开启,S2S 上报凭证经
-	// COURIER_REALNAME_S2S_TOKEN(缺省 = S2S 端点 fail-closed)。
-	// 审计留痕(F33):网关只负责「动作发生时通知」,留什么/存哪/保多久归接入方
-	// 存储实现。两个内置接收面,按 env 择优:
-	//  1) COURIER_REALNAME_AUDIT_WEBHOOK(+ 可选 _TOKEN) → HTTPSink 直写,事件
-	//     经 POST 发往 SIEM 摄取端 / 自建落库代理 / 日志接收端(形状同
-	//     wardenalt WebhookVerifier;尽力交付,失败不阻断实名请求);
-	//  2) COURIER_REALNAME_AUDIT=log → LogSink 日志半边(stdout,容器侧采集);
-	//  3) 均未配置 → 不产出任何审计事件。
+	// Realname (later M2, batch 7): warden (self-hosted verification) is registered, but the default routing table has no
+	// realname entry — the contract red line "off by default"; an integrator turns it on by explicitly configuring
+	// {"realname":{"primary":"warden"}} in COURIER_GATEWAY_CONFIG; the S2S reporting credential comes from
+	// COURIER_REALNAME_S2S_TOKEN (unset = S2S endpoint fail-closed).
+	// Audit trail (F33): the gateway is only responsible for "notifying that an action happened"; what is kept, where it is
+	// stored and for how long belong to the integrator's storage implementation. Two built-in receive surfaces, chosen by env:
+	//  1) COURIER_REALNAME_AUDIT_WEBHOOK (+ optional _TOKEN) → HTTPSink writes straight out; events are POSTed to a SIEM
+	//     ingestion endpoint / self-hosted DB proxy / log receiver (same shape as the wardenalt WebhookVerifier;
+	//     best-effort delivery, failures do not block realname requests);
+	//  2) COURIER_REALNAME_AUDIT=log → LogSink writes to stdout (picked up on the container side);
+	//  3) neither configured → no audit events are produced.
 	var auditSink audit.AuditSink
 	if ep := os.Getenv("COURIER_REALNAME_AUDIT_WEBHOOK"); ep != "" {
 		auditSink = audit.HTTPSink{
@@ -115,10 +115,10 @@ func main() {
 	} else if os.Getenv("COURIER_REALNAME_AUDIT") == "log" {
 		auditSink = audit.LogSink{}
 	}
-	// consent 组装配(v1.1,F31):法域阈值经 env 注入(任一 COURIER_REALNAME_
-	// CONSENT* 设置即开启;全部未设置 = Consent nil = consent 端点 501,契约
-	// 「默认关」,接入方隐藏年龄门 UI)。阈值不进契约(法域中立:换法域 = 换
-	// env);数值非法与 loadConfig 同法拒绝起服。
+	// Consent group assembly (v1.1, F31): jurisdiction thresholds are injected via env (any COURIER_REALNAME_
+	// CONSENT* variable set turns it on; all unset = Consent nil = consent endpoints 501, contract
+	// "off by default", integrator hides the age-gate UI). Thresholds are not part of the contract (jurisdiction
+	// neutral: changing jurisdiction = changing env); invalid values are refused at startup like loadConfig.
 	consentCfg, consentOn := consentFromEnv()
 	var wardenConsent *warden.ConsentConfig
 	var altConsent *wardenalt.ConsentConfig
@@ -141,17 +141,17 @@ func main() {
 		S2SToken:    os.Getenv("COURIER_REALNAME_S2S_TOKEN"),
 		AuditSink:   auditSink,
 		Consent:     wardenConsent,
-		// consent SSE 推送接 messages 主通道(同 config.updated,SIGHUP 换主
-		// 自动跟随)。
+		// consent SSE push rides the messages primary channel (like config.updated, a SIGHUP primary switch
+		// is followed automatically).
 		Notify: publish,
 	})
-	// realname 第二实现(批次 64):warden-alt(托管核验)——判定经注入的
-	// 核验服务(契约「自定义 Webhook」形态)而非本地证件号解析;网关侧只存
-	// 判定态(不存指纹/出生日期,红线上更紧)。核验服务地址经
-	// COURIER_REALNAME_VERIFY_WEBHOOK 注入;未注入 = Provider 注册但
-	// HealthCheck 不就绪,路由 fail-closed 503(不静默半可用)。路由表
-	// {"realname":{"primary":"warden-alt"}} 即切换(一致性 e2e 见
-	// e2e/realname_conformance_test.go:两实现同一 wire 场景全绿)。
+	// Second implementation of realname (batch 64): warden-alt (hosted verification) — the verdict comes from
+	// an injected verification service (the contract's "custom Webhook" shape) instead of local ID-number
+	// parsing; the gateway only stores the verdict state (no fingerprint/date of birth, tighter than the red
+	// line). The verification service address is injected via COURIER_REALNAME_VERIFY_WEBHOOK; unset = the
+	// provider registers but HealthCheck is not ready and the route fails closed with 503 (no silently
+	// half-available state). Switch over with {"realname":{"primary":"warden-alt"}} (conformance e2e is
+	// e2e/realname_conformance_test.go: both implementations go green on the same wire scenarios).
 	var cloud wardenalt.CloudVerifier
 	if ep := os.Getenv("COURIER_REALNAME_VERIFY_WEBHOOK"); ep != "" {
 		cloud = wardenalt.WebhookVerifier{Endpoint: ep}
@@ -164,41 +164,41 @@ func main() {
 		Consent:     altConsent,
 		Notify:      publish,
 	})
-	// 配置/应用状态(M3,批次 8):scribe(自建),config/branding/app 同管道;
-	// 玩家侧只读投影,发布/版本/维护开关走管理面(Publish/SetVersion/SetMaintenance)。
+	// Config/app state (M3, batch 8): scribe (self-hosted); config/branding/app share one pipeline;
+	// the player side is a read-only projection, publish/version/maintenance switches go through the admin plane.
 	scribeP := scribe.New(scribe.Options{RequireAuth: reqAuth, Notify: publish})
-	// 配置域第二实现(批次 71):scribe-alt(写时维度索引——Publish 时把条件
-	// 切片转为维度→允许值集合,投影时按请求维度分阶段过滤)与 scribe(读时
-	// 逐条目条件 AND 短路)同契约异构;切换 = {"app":{"primary":"scribe-alt"}}
-	// (一致性 e2e 见 e2e/config_conformance_test.go:两实现同一 wire 场景全绿)。
+	// Second implementation of the config domain (batch 71): scribe-alt (dimension index at write time — Publish converts the
+	// condition slice into a dimension→allowed-values set, projection filters stage by stage on the request's dimensions)
+	// versus scribe (per-entry condition AND with short-circuit at read time); switch over with {"app":{"primary":"scribe-alt"}}
+	// (conformance e2e is e2e/config_conformance_test.go: both implementations go green on the same wire scenarios).
 	scribeAltP := scribealt.New(scribealt.Options{RequireAuth: reqAuth, Notify: publish})
-	// 维护门回调跟随 app 域 primary(同推送源先例),经原子函数指针重指
-	// (F78 一期起运行期可重指);不重指则换源后维护开关仍在旧源上。
+	// The maintenance gate callback follows the app domain's primary (same precedent as the push source) via an atomic function
+	// pointer (re-pointable at runtime since F78 phase 1); without the re-point the switch still reads the old source.
 	maintFn := newAtomicFn(scribeP.InMaintenance)
 	maintEnabled := func() bool { return maintFn.Get()() }
-	// 玩家档案(M3,批次 8):archivist(自建轻量)——账号档案 + 账号↔角色映射
-	// (按 scope 隔离;角色数据归各游戏,本域不存)。
+	// Player profile (M3, batch 8): archivist (self-hosted, lightweight) — account profile + account↔character mapping
+	// (isolated by scope; character data belongs to each game, this domain stores none of it).
 	archivistP := archivist.New(archivist.Options{RequireAuth: reqAuth})
-	// 注销级联钩子(契约 auth.md v1.1 注册制):网关不认识下游存储,各 Provider
-	// 自行订阅清理(archivist 清档案与角色绑定);新 Provider 接入 = 注册钩子。
+	// Deletion cascade hooks (contract auth.md v1.1 registry style): the gateway knows nothing about downstream storage, each
+	// provider subscribes to its own cleanup (archivist clears profiles and character bindings); onboarding = registering a hook.
 	hooks.Register(hooks.AccountDeleted, archivistP.DeleteAccount)
-	// 玩家档案第二实现(批次 67):archivist-alt(事件日志模型——变更追加事件、
-	// 读=投影重放)与 archivist(状态表)同契约异构;注销级联各自订阅
-	// (弃历史=清档案与绑定);切换 = {"player":{"primary":"archivist-alt"}}。
+	// Second implementation of the player profile (batch 67): archivist-alt (event-log model — changes append events, reads =
+	// replaying the projection) versus archivist (state table); each subscribes to its own deletion cascade (dropping history =
+	// clearing profiles and bindings); switch over with {"player":{"primary":"archivist-alt"}}.
 	archivistAltP := archivistalt.New(archivistalt.Options{RequireAuth: reqAuth})
 	hooks.Register(hooks.AccountDeleted, archivistAltP.DeleteAccount)
-	// 小助手(M4,批次 9):sage(自建 FAQ 检索)——命中即答,答不出引导转人工
-	// (复用 support 域提单链路,经客户端组装;LLM 供应商按同一接口替换,默认不依赖)。
+	// Assistant (M4, batch 9): sage (self-hosted FAQ lookup) — answer on hit, otherwise guide the player to a human agent
+	// (reuses the support ticket flow, assembled by the client; LLM vendors are replaced behind the same interface, no default dependency).
 	sageP := sage.New(sage.Options{RequireAuth: reqAuth})
-	// 助手域第二实现(批次 70):sage-alt(写时预计算规范化文本——AddEntry 时
-	// 规范化一次,查询零重复计算)与 sage(读时对每个条目重复规范化)同契约异构;
-	// 切换 = {"assistant":{"primary":"sage-alt"}}(一致性 e2e 见
-	// e2e/assistant_conformance_test.go:两实现同一 wire 场景全绿)。
+	// Second implementation of the assistant domain (batch 70): sage-alt (precomputed normalized text at write time — normalized
+	// once on AddEntry, zero repeated work on queries) versus sage (re-normalizing every entry at read time); switch over with
+	// {"assistant":{"primary":"sage-alt"}} (conformance e2e is
+	// e2e/assistant_conformance_test.go: both implementations go green on the same wire scenarios).
 	sageAltP := sagealt.New(sagealt.Options{RequireAuth: reqAuth})
-	// 支付(M5,批次 10):teller(自建沙箱渠道)——服务端定价 + 渠道回调 HMAC 校验
-	// (签名即认证,不走 Bearer;密钥未配置 = 回调 fail-closed 403);
-	// 真实渠道按同一回调签名面接入,发货经 Deliver 钩子由接入方落地。
-	// v1.1:paid/delivered 状态转移经 Notify 广播(载荷只含 orderId,拉取兜底)。
+	// Payments (M5, batch 10): teller (self-hosted sandbox channel) — server-side pricing + HMAC verification on
+	// channel callbacks (signature as authentication, no Bearer; unset secret = callbacks fail closed with 403);
+	// real channels plug into the same callback-signature surface, fulfilment lands via the Deliver hook.
+	// v1.1: paid/delivered state transitions are broadcast through Notify (payload carries only orderId, with pull as fallback).
 	tellerP := teller.New(teller.Options{
 		RequireAuth:   reqAuth,
 		ChannelSecret: os.Getenv("COURIER_PAYMENTS_CHANNEL_SECRET"),
@@ -206,10 +206,10 @@ func main() {
 		Notify:        publish,
 		StateFile:     os.Getenv("COURIER_PAYMENTS_STATE"),
 	})
-	// 支付域第二实现(批次 72):teller-alt(追加式事件账本——每次状态转移追加
-	// 不可变事件,status/时间戳=投影重放)与 teller(可变状态表)同契约异构;
-	// 切换 = {"payments":{"primary":"teller-alt"}}(一致性 e2e 见
-	// e2e/payments_conformance_test.go:两实现同一 wire 场景全绿)。
+	// Second implementation of the payments domain (batch 72): teller-alt (append-only event ledger — every state transition
+	// appends an immutable event, status/timestamps = projection replay) versus teller (mutable state table); switch over with
+	// {"payments":{"primary":"teller-alt"}} (conformance e2e is
+	// e2e/payments_conformance_test.go: both implementations go green on the same wire scenarios).
 	tellerAltP := telleralt.New(telleralt.Options{
 		RequireAuth:   reqAuth,
 		ChannelSecret: os.Getenv("COURIER_PAYMENTS_CHANNEL_SECRET"),
@@ -232,10 +232,10 @@ func main() {
 		}
 	}
 
-	// 配置驱动路由表(primary + fallbacks[]):内置默认(identity → 自建账号,
-	// announcements/support/messages → 各默认供应商)+
-	// COURIER_GATEWAY_CONFIG(可选,JSON,覆盖默认);未配置的域保持降级
-	// (501 COMMON_CAPABILITY_DISABLED),见 routing 包文档。
+	// Config-driven routing table (primary + fallbacks[]): built-in defaults (identity → our own account
+	// provider, announcements/support/messages → their default providers) plus
+	// COURIER_GATEWAY_CONFIG (optional, JSON, overrides the defaults); domains left unconfigured stay degraded
+	// (501 COMMON_CAPABILITY_DISABLED), see the routing package docs.
 	defaults := providers.Config{
 		providers.CapIdentity:      {Primary: account.DefaultName},
 		providers.CapAnnouncements: {Primary: herald.DefaultName},
@@ -252,9 +252,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("courier gateway: 加载路由表配置失败: %v", err)
 	}
-	// 跟随 primary 的运行期接缝(身份验证器/推送源/维护门):启动装配与
-	// SIGHUP 重载共用同一条 apply 路径(reload.go)——重载回默认 primary
-	// 必须能指回,单向重指会在换表后残留旧实现。
+	// Runtime seams that follow primary (identity verifier / push source / maintenance gate): startup assembly
+	// and the SIGHUP reload share the same apply path (reload.go) — reloading back to the default primary
+	// must be able to point back; one-way re-pointing would leave the old implementation behind after a table switch.
 	targets := &followTargets{
 		identity:      sessVerifier,
 		idVerifier:    idVerifier,
@@ -268,18 +268,18 @@ func main() {
 	}
 	targets.apply(userCfg)
 
-	// 中间件链:trace → 结构化错误 → 限流 → scope(冻结顺序,批次 2);
-	// 维护门包整个入口(app.md:维护开启 → /v1/* 除本域端点外一律 503,白名单内建);
-	// MaxBody 包最外层,超限请求在读 body 处即 400,不进业务(审核 2026-10-18 表一#2)。
+	// Middleware chain: trace → structured error → rate limit → scope (frozen order, batch 2);
+	// the maintenance gate wraps the whole entry (app.md: maintenance on → /v1/* except this domain's endpoints always 503, whitelist built in);
+	// MaxBody is the outermost layer so oversized requests hit 400 at body read and never reach business code (audit 2026-10-18 table 1 item #2).
 	chain := middleware.Chain(middleware.NewRateLimiter(120, 60))
 	hot := routing.NewHot(reg, chain, mergeConfig(defaults, userCfg))
 	handler := middleware.MaxBody(middleware.MaxBodyBytes)(
 		middleware.Maintenance(maintEnabled)(hot))
 
-	// SIGHUP 热重载(F78 一期,已代决):重读 COURIER_GATEWAY_CONFIG,失败
-	// 保留旧表只记日志(fail-safe);成功则重指接缝 + 原子换表(routing.Hot,
-	// 在途按旧表完成)。信号驱动,零新攻击面——不设管理端点;文件 watch 与
-	// 管理端点(前置=管理面鉴权契约)留二期。
+	// SIGHUP hot reload (F78 phase 1, decision made): re-reads COURIER_GATEWAY_CONFIG; on failure it
+	// keeps the old table and only logs (fail-safe); on success it re-points the seams + atomically swaps the
+	// table (routing.Hot, in-flight requests finish on the old table). Signal driven, zero new attack surface —
+	// no admin endpoint; file watching and admin endpoints (prerequisite = admin-plane auth contract) wait for phase 2.
 	sigHup := make(chan os.Signal, 1)
 	signal.Notify(sigHup, syscall.SIGHUP)
 	go func() {
@@ -299,10 +299,10 @@ func main() {
 	log.Fatal(newServer(addr, handler).ListenAndServe())
 }
 
-// newServer 显式超时的 http.Server(审核 2026-10-18 表一#3:ListenAndServe
-// 默认全零超时 = 慢连接可无限占用 fd)。WriteTimeout 刻意置 0:SSE 流式
-// 端点是长写连接,限时会把活流切断;读侧超时已足够断掉慢连接,SSE 心跳
-// 由各流式端点自管。
+// newServer returns an http.Server with explicit timeouts (audit 2026-10-18 table 1 item #3: ListenAndServe
+// defaults to all-zero timeouts = slow connections can hold fds forever). WriteTimeout is deliberately 0:
+// SSE streaming endpoints are long-lived writers and a write deadline would cut live streams; the read-side
+// timeouts are enough to shed slow connections, and SSE heartbeats are managed by each streaming endpoint.
 func newServer(addr string, h http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
@@ -313,7 +313,7 @@ func newServer(addr string, h http.Handler) *http.Server {
 	}
 }
 
-// loadConfig 读取 COURIER_GATEWAY_CONFIG(可选)指向的 JSON 路由表;未设置 = 全部能力降级。
+// loadConfig reads the JSON routing table pointed to by COURIER_GATEWAY_CONFIG (optional); unset = all capabilities degraded.
 func loadConfig() (providers.Config, error) {
 	path := os.Getenv("COURIER_GATEWAY_CONFIG")
 	if path == "" {
@@ -326,8 +326,8 @@ func loadConfig() (providers.Config, error) {
 	return providers.LoadConfig(data)
 }
 
-// consentEnv consent 组法域配置的原始解析结果(零值字段 = 未设置,由 Provider
-// 补缺省:数字同意 13 / 成年 18 / VPC 72h;minimumAge 未设 = 无 DENIED 档)。
+// consentEnv holds the raw parsed consent-group jurisdiction config (zero-valued fields = unset, the provider
+// fills defaults: digital consent 13 / adult 18 / VPC 72h; minimumAge unset = no DENIED tier).
 type consentEnv struct {
 	minimumAge        int
 	digitalConsentAge int
@@ -335,11 +335,11 @@ type consentEnv struct {
 	requestTTL        time.Duration
 }
 
-// consentFromEnv 读取 consent 组开关与法域阈值(realname.md v1.1,F31)。
-// 任一 COURIER_REALNAME_CONSENT* 变量非空即开启(=on 走纯缺省阈值);全部
-// 未设置 → ok=false = Consent nil = consent 端点 501(契约「默认关」)。
-// 阈值不进契约(法域中立),换法域 = 换 env;数值非法 = 配置错误,与
-// loadConfig 同法在启动路径上拒绝(fail-fast,不静默兜底)。
+// consentFromEnv reads the consent group switch and jurisdiction thresholds (realname.md v1.1, F31).
+// Any non-empty COURIER_REALNAME_CONSENT* variable turns it on (=on runs on pure default thresholds); all
+// unset → ok=false = Consent nil = consent endpoints 501 (contract "off by default").
+// Thresholds are not part of the contract (jurisdiction neutral); changing jurisdiction = changing env; invalid values = config error,
+// rejected on the startup path the same way loadConfig does (fail-fast, no silent fallback).
 func consentFromEnv() (consentEnv, bool) {
 	var c consentEnv
 	enabled := os.Getenv("COURIER_REALNAME_CONSENT") != ""

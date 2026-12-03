@@ -1,9 +1,9 @@
-// 批次 70 助手域第二实现一致性 e2e(批次 18/64/67/68/69 先例同构):
-// 同一 wire 场景对 sage(读时规范化:每次查询对每个条目重复 ToLower/Trim)
-// 与 sage-alt(写时预计算:AddEntry 时规范化一次,查询零重复计算)各跑一遍、
-// 同一断言——「助手 Provider 可换」有行为证明而非仅接口冻结。两实现
-// 异构面不在本文件断言,由各自单测承载(sage 由 e2e/m4 承载 /
-// providers/sagealt)。
+// Batch 70: assistant domain second-implementation conformance e2e (isomorphic to the batch 18/64/67/68/69 precedents):
+// the same wire scenarios run once each against sage (normalizes at read time: repeated ToLower/Trim per entry per query)
+// and sage-alt (precomputes at write time: normalized once on AddEntry, zero repeated work on queries), with identical assertions —
+// "the assistant provider is swappable" has behavioural proof, not just a frozen interface. The two implementations'
+// divergent faces are not asserted in this file; their unit tests carry them (sage in e2e/m4 /
+// providers/sagealt).
 package e2e
 
 import (
@@ -23,7 +23,7 @@ import (
 	"github.com/cuihairu/courier/gateway/routing"
 )
 
-// assistantHarness 装配 account + 一个助手实现(经路由,与 main 同构)。
+// assistantHarness assembles account + one assistant implementation (through the routes, isomorphic to main).
 type assistantHarness struct {
 	srv     *httptest.Server
 	sage    *sage.AssistantProvider
@@ -88,7 +88,7 @@ func (h *assistantHarness) login(t *testing.T) string {
 	return out.Data.AccessToken
 }
 
-// addEntry 管理面登记知识条目(两实现同签名)。
+// addEntry registers a knowledge entry on the admin plane (same signature for both implementations).
 func (h *assistantHarness) addEntry(t *testing.T, useAlt bool, question, answer string, keywords []string) {
 	t.Helper()
 	if useAlt {
@@ -98,7 +98,7 @@ func (h *assistantHarness) addEntry(t *testing.T, useAlt bool, question, answer 
 	h.sage.AddEntry(question, answer, keywords)
 }
 
-// stats 管理面检索量/命中率(两实现同语义)。
+// stats reports admin-plane lookup volume / hit rate (same semantics for both implementations).
 func (h *assistantHarness) stats(t *testing.T, useAlt bool) (queries, hits int64) {
 	t.Helper()
 	if useAlt {
@@ -123,18 +123,18 @@ func (h *assistantHarness) do(t *testing.T, token, method, path, body string) (i
 	return resp.StatusCode, string(raw)
 }
 
-// runAssistantContract 助手契约链:认证 → 路由形状 → 命中快照 → 未命中
-// 引导 → 评分权重 → 校验 → 修剪 → 大小写不敏感 → 统计。
+// runAssistantContract is the assistant contract chain: auth -> route shape -> hit snapshot -> miss
+// guidance -> scoring weights -> validation -> trimming -> case-insensitivity -> stats.
 func runAssistantContract(t *testing.T, h *assistantHarness, useAlt bool) {
 	t.Helper()
 	token := h.login(t)
 
-	// 匿名 → 401 COMMON_UNAUTHENTICATED(契约 assistant.md)。
+	// anonymous -> 401 COMMON_UNAUTHENTICATED (contract assistant.md).
 	if code, body := h.do(t, "", http.MethodPost, "/v1/assistant/query", `{"text":"q"}`); code != http.StatusUnauthorized ||
 		!strings.Contains(body, "COMMON_UNAUTHENTICATED") {
 		t.Fatalf("anon = %d %s, want 401 COMMON_UNAUTHENTICATED", code, body)
 	}
-	// 路由形状:GET query → 404;未知路径 → 404。
+	// route shape: GET query -> 404; unknown path -> 404.
 	if code, _ := h.do(t, token, http.MethodGet, "/v1/assistant/query", ""); code != http.StatusNotFound {
 		t.Fatalf("GET query = %d, want 404", code)
 	}
@@ -142,18 +142,18 @@ func runAssistantContract(t *testing.T, h *assistantHarness, useAlt bool) {
 		t.Fatalf("unknown path = %d, want 404", code)
 	}
 
-	// 空库 → 未命中(200,非错误)。
+	// empty store -> miss (200, not an error).
 	if code, body := h.do(t, token, http.MethodPost, "/v1/assistant/query", `{"text":"任意问题"}`); code != http.StatusOK ||
 		!strings.Contains(body, `"matched":false`) {
 		t.Fatalf("empty KB = %d %s", code, body)
 	}
 
-	// 登记:大小写/首尾空白混排(异构面行为等价:两实现都折叠)。
+	// register: mixed case / leading-trailing whitespace (divergent faces behave equivalently: both implementations fold).
 	h.addEntry(t, useAlt, "  How To Refund  ", " CLICK OK Button ", []string{" REFUND ", ""})
 	h.addEntry(t, useAlt, "活动怎么参加", "见公告", []string{"活动"})
 	h.addEntry(t, useAlt, "充值比例", "活动期间双倍", nil)
 
-	// 命中:matched=true + answer 原样快照 + suggestTransfer=false。
+	// hit: matched=true + the answer as an as-is snapshot + suggestTransfer=false.
 	code, body := h.do(t, token, http.MethodPost, "/v1/assistant/query", `{"text":"how to refund"}`)
 	if code != http.StatusOK {
 		t.Fatalf("hit: %d %s", code, body)
@@ -175,7 +175,7 @@ func runAssistantContract(t *testing.T, h *assistantHarness, useAlt bool) {
 	if !hit.Data.Matched || hit.Data.SuggestTransfer {
 		t.Fatalf("hit flags = %s", body)
 	}
-	// 原样快照:wire 返回登记时的原始文本(含大小写与首尾空白),不改写。
+	// as-is snapshot: the wire returns the text exactly as registered (including case and leading/trailing whitespace), no rewriting.
 	if hit.Data.Answer.Question != "  How To Refund  " ||
 		hit.Data.Answer.Answer != " CLICK OK Button " {
 		t.Fatalf("answer 非原样快照: %s", body)
@@ -184,20 +184,20 @@ func runAssistantContract(t *testing.T, h *assistantHarness, useAlt bool) {
 		t.Fatalf("id 前缀: %s", body)
 	}
 
-	// 评分权重:问题命中(3)优于答案命中(1)。
+	// scoring weights: a question hit (3) outranks an answer hit (1).
 	_, body = h.do(t, token, http.MethodPost, "/v1/assistant/query", `{"text":"活动"}`)
 	if !strings.Contains(body, `"question":"活动怎么参加"`) {
 		t.Fatalf("应命中问题条目(高分): %s", body)
 	}
 
-	// 未命中:200 + matched=false + suggestTransfer=true,不带 answer。
+	// miss: 200 + matched=false + suggestTransfer=true, with no answer.
 	code, body = h.do(t, token, http.MethodPost, "/v1/assistant/query", `{"text":"如何下载游戏"}`)
 	if code != http.StatusOK || !strings.Contains(body, `"matched":false`) ||
 		!strings.Contains(body, `"suggestTransfer":true`) || strings.Contains(body, `"answer"`) {
 		t.Fatalf("miss = %d %s", code, body)
 	}
 
-	// 校验:空/全空白/超 500 字/非 JSON → 400 COMMON_INVALID_ARGUMENT。
+	// validation: empty / all whitespace / over 500 chars / non-JSON -> 400 COMMON_INVALID_ARGUMENT.
 	for _, bad := range []string{`{"text":""}`, `{"text":"   "}`,
 		`{"text":"` + strings.Repeat("字", 501) + `"}`, `oops`} {
 		if code, body := h.do(t, token, http.MethodPost, "/v1/assistant/query", bad); code != http.StatusBadRequest ||
@@ -205,7 +205,7 @@ func runAssistantContract(t *testing.T, h *assistantHarness, useAlt bool) {
 			t.Fatalf("bad %s = %d %s", bad, code, body)
 		}
 	}
-	// 修剪首尾 + 边界 500 字合法。
+	// leading/trailing whitespace trimmed + the 500-char boundary is legal.
 	if code, body := h.do(t, token, http.MethodPost, "/v1/assistant/query", `{"text":"  活动  "}`); code != http.StatusOK ||
 		!strings.Contains(body, `"matched":true`) {
 		t.Fatalf("trim = %d %s", code, body)
@@ -215,15 +215,15 @@ func runAssistantContract(t *testing.T, h *assistantHarness, useAlt bool) {
 		t.Fatalf("500 字应合法: %d", code)
 	}
 
-	// 统计:有效查询 6 次(空库 / how to refund / 活动 / 如何下载游戏 /
-	// 修剪活动 / 500 字),命中 3 次;4 次参数错不计,401/404 不进检索。
+	// stats: 6 valid queries (empty store / how to refund / activity / how to download the game /
+	// trimmed activity / 500 chars), 3 hits; the 4 bad-argument calls do not count, 401/404 never reach lookup.
 	queries, hits := h.stats(t, useAlt)
 	if queries != 6 || hits != 3 {
 		t.Fatalf("stats = %d/%d, want 6/3", queries, hits)
 	}
 }
 
-// TestAssistantContractConformance 两实现 × 同一契约,同一断言。
+// TestAssistantContractConformance: two implementations x one contract, identical assertions.
 func TestAssistantContractConformance(t *testing.T) {
 	for _, impl := range []struct {
 		name   string

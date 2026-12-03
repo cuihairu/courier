@@ -1,6 +1,6 @@
-// L2 Service:玩家档案客户端(契约 player.md Frozen v1)。四端点全 Bearer;
-// 501 能力未接 → null(调用方隐藏档案 UI,能力安静地不存在)。
-// 红线同契约:SDK 不采集邮箱/手机/设备/行为字段;角色数据归各游戏。
+// L2 Service: player profile client (contract player.md Frozen v1). All four endpoints are Bearer;
+// 501 capability not wired → null (the caller hides the profile UI, the capability quietly does not exist).
+// Same red line as the contract: the SDK does not collect email/phone/device/behavior fields; character data belongs to each game.
 #ifndef COURIER_SERVICE_PLAYER_SERVICE_HPP
 #define COURIER_SERVICE_PLAYER_SERVICE_HPP
 
@@ -17,7 +17,7 @@
 
 namespace courier {
 
-/// 账号档案(懒建:首次即默认档案,展示名 Player)。
+/// Account profile (lazily created: the first fetch returns the default profile, displayName Player).
 struct PlayerProfileDto {
     std::string displayName;
     std::optional<std::string> avatarUrl;
@@ -25,7 +25,7 @@ struct PlayerProfileDto {
     std::string updatedAt;
 };
 
-/// 绑定角色(boundAt 升序;按 scope 隔离)。
+/// Bound character (boundAt ascending; isolated per scope).
 struct PlayerCharacterDto {
     std::string playerId;
     std::string boundAt;
@@ -52,7 +52,7 @@ class PlayerService {
 public:
     explicit PlayerService(ApiClient* api) : api_(api) {}
 
-    /// 拉取账号档案(懒建)。
+    /// Fetch the account profile (lazily created).
     ServiceOutcome<std::optional<PlayerProfileDto>> get_profile() {
         RequestOutcome out = api_->request("GET", "/v1/player/profile", nullptr, true);
         ServiceOutcome<std::optional<PlayerProfileDto>> result;
@@ -68,8 +68,8 @@ public:
         return result;
     }
 
-    /// 修改档案:displayName/avatarUrl 传空串表示不改该字段(空串不下发);
-    /// 响应体为准(服务端修剪后的值),调用方以返回值刷新 UI。
+    /// Update the profile: an empty displayName/avatarUrl means "leave the field unchanged" (an empty string is not sent);
+    /// the response body is authoritative (the server-trimmed value) and the caller refreshes the UI from the returned value.
     ServiceOutcome<std::optional<PlayerProfileDto>> update_profile(
         const std::string& display_name, const std::string& avatar_url) {
         json::Value body = json::Value::object();
@@ -89,7 +89,7 @@ public:
         return result;
     }
 
-    /// 本游戏已绑定角色映射(boundAt 升序;按 scope 隔离,服务端语义)。
+    /// The bound-character map for this game (boundAt ascending; scope isolation, server semantics).
     ServiceOutcome<std::optional<Page<PlayerCharacterDto>>> list_characters() {
         RequestOutcome out = api_->request("GET", "/v1/player/characters", nullptr, true);
         ServiceOutcome<std::optional<Page<PlayerCharacterDto>>> result;
@@ -105,7 +105,7 @@ public:
         return result;
     }
 
-    /// 绑定角色:幂等(重复绑定返回既有记录);上限 50/账号/游戏。
+    /// Bind a character: idempotent (a repeated bind returns the existing record); the limit is 50 per account per game.
     ServiceOutcome<std::optional<PlayerCharacterDto>> bind_character(const std::string& player_id) {
         json::Value body = json::Value::object();
         body.set("playerId", json::Value::str(player_id));

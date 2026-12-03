@@ -1,11 +1,11 @@
-// L2 messages 流式传输编排(纯逻辑,无平台引用):契约 messages.md 的
-// GET /v1/messages/stream 长连客户端。与 unity SseStreamClient / godot
-// CourierSseStream 同构。平台网络细节在 SseSource 实现(默认 FetchSseSource);
-// 本件管重连编排:501 → capability_disabled(降级转纯拉取,不重试)、
-// 401 → unauthenticated,两者终态经 onClosed 收尾;断线指数退避重连
-// (1s 起、上限 60s,Retry-After 秒头优先);收过事件的连接断开即重置退避
-// (健康连≠失败连);净停经 AbortSignal;Authorization 每次尝试按 tokenProvider
-// 现取(契约:新连接按当前 token 校验);逐行喂 SseParser,未知 event 容忍。
+// L2 messages streaming orchestration (pure logic, no platform references): the
+// GET /v1/messages/stream long-lived client of contract messages.md. Isomorphic with
+// unity SseStreamClient / godot CourierSseStream. Platform network details live in the SseSource implementation (default FetchSseSource);
+// this file handles reconnect orchestration: 501 → capability_disabled (degrade to pure pull, no retry),
+// 401 → unauthenticated; both terminal states finish via onClosed; disconnects reconnect with exponential backoff
+// (starting at 1s, capped at 60s, the Retry-After seconds header takes precedence); a connection that received events resets backoff on disconnect
+// (a healthy connection ≠ a failed one); clean stop via AbortSignal; Authorization is taken fresh per attempt
+// from tokenProvider (contract: new connections are validated against the current token); lines are fed to SseParser, unknown events tolerated.
 import { SseCloseReasons, sseBackoffDelayMs,
   type SseStreamConnection, type SseStreamRequest, type SseSource } from "../core/sseStream.ts";
 import { TransportError } from "../core/transport.ts";
@@ -15,11 +15,11 @@ export interface SseStreamClientOptions {
   readonly source: SseSource;
   readonly backoffBaseMs?: number;
   readonly backoffMaxMs?: number;
-  /** 退避睡眠(测试注入;默认真实 setTimeout,abort 即拒绝)。 */
+  /** Backoff sleep (test injection; defaults to real setTimeout, abort rejects). */
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
-/** 一次连接尝试的结局:reason 收尾原因 / healthy 收过事件(重置退避)/ retryAfterMs。 */
+/** Outcome of one connection attempt: reason is the close reason / healthy means events were received (resets backoff) / retryAfterMs. */
 interface SseAttemptOutcome {
   reason: string;
   healthy: boolean;
@@ -32,7 +32,7 @@ export class SseStreamClient {
   private readonly backoffMaxMs: number;
   private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 
-  /** 上一次重连前算得的退避毫秒(诊断/测试观察面;含 Retry-After 优先值)。 */
+  /** Backoff milliseconds computed before the last reconnect (diagnostic/test observation surface; includes the Retry-After-preferred value). */
   lastDelayMs = 0;
 
   constructor(options: SseStreamClientOptions) {
@@ -45,7 +45,7 @@ export class SseStreamClient {
     this.sleep = options.sleep ?? defaultSleep;
   }
 
-  /** 长连循环:直到 signal 取消或终态(501/401)。onEvent 收解析帧,onClosed 收收尾原因。 */
+  /** Long-lived connection loop: until the signal cancels or a terminal state (501/401). onEvent receives parsed frames, onClosed receives the close reason. */
   async run(request: SseStreamRequest, onEvent: (evt: SseEvent) => void,
     onClosed: (reason: string) => void, signal?: AbortSignal): Promise<void> {
     if (!request) {
@@ -68,7 +68,7 @@ export class SseStreamClient {
         try {
           await this.sleep(this.lastDelayMs, signal);
         } catch {
-          return; // 退避中被取消:净停
+          return; // canceled during backoff: clean stop
         }
       }
     }
@@ -102,7 +102,7 @@ export class SseStreamClient {
           }
           const line = await conn.readLine();
           if (line === null) {
-            break; // 流尾 = 断流,走重连
+            break; // end of stream = disconnect, go to reconnect
           }
           const evt = parser.feedLine(line);
           if (evt !== null) {
@@ -116,7 +116,7 @@ export class SseStreamClient {
           return { reason: SseCloseReasons.Stopped, healthy: false, retryAfterMs: 0 };
         }
         if (e instanceof TransportError) {
-          // 中途断流:走重连
+          // Mid-stream disconnect: go to reconnect
         } else {
           throw e;
         }
@@ -134,7 +134,7 @@ export class SseStreamClient {
     }
     const token = request.tokenProvider?.() ?? null;
     if (token) {
-      headers["Authorization"] = "Bearer " + token; // 每连现取(契约:新连接按当前 token 校验)
+      headers["Authorization"] = "Bearer " + token; // taken fresh per connection (contract: new connections are validated against the current token)
     }
     const attemptRequest: SseStreamRequest = {
       url: request.url,
@@ -145,10 +145,10 @@ export class SseStreamClient {
       return await this.source.connect(attemptRequest, signal);
     } catch (e) {
       if (signal?.aborted) {
-        return null; // 取消:净停
+        return null; // canceled: clean stop
       }
       if (e instanceof TransportError) {
-        return null; // 网络失败 = 断流语义,走退避重连
+        return null; // network failure = disconnect semantics, go to backoff reconnect
       }
       throw e;
     }
@@ -168,7 +168,7 @@ function parseRetryAfterMs(headers: Readonly<Record<string, string>>): number {
   return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
 }
 
-/** 头键小写归一(契约 transport 键规范;与 unity SseStreamClient.Lowercased 同构)。 */
+/** Lowercase normalization of header keys (contract transport key spec; isomorphic with unity SseStreamClient.Lowercased). */
 function lowerKeys(headers: Readonly<Record<string, string>>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(headers ?? {})) {

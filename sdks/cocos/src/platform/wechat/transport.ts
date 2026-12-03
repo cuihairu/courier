@@ -1,7 +1,7 @@
-// L3 平台适配(微信小游戏):Transport 的 wx.request 实现。
-// 断线/超时归一为 TransportError(ApiClient 既有重试口径:映射 COMMON_UNAVAILABLE
-// 退避重试,Retry-After 优先)——重连策略归 core,适配器只做平台翻译。
-// wx 默认把 JSON 响应解析为对象:字符串原样,对象重新序列化(信封解析口径不变)。
+// L3 platform adaptation (WeChat minigame): Transport built on wx.request.
+// Disconnects/timeouts are normalized into TransportError (per ApiClient's existing retry policy: mapped to COMMON_UNAVAILABLE
+// with backoff retry, Retry-After takes precedence) — the reconnect strategy belongs to core, the adapter only does platform translation.
+// wx parses JSON responses into objects by default: strings pass through as-is, objects are re-serialized (envelope parsing semantics unchanged).
 import type { Transport, TransportRequest, TransportResponse } from "../../core/transport.ts";
 import { TransportError } from "../../core/transport.ts";
 import type { WxRequester } from "./wxApi.ts";
@@ -30,7 +30,7 @@ export function createWechatTransport(wx: WxRequester): Transport {
             resolve({ statusCode: res.statusCode, headers, body });
           },
           fail(err) {
-            // 网络失败/超时归一(ApiClient 映射 COMMON_UNAVAILABLE 重试)。
+            // Network failure / timeout normalized (ApiClient maps it to COMMON_UNAVAILABLE for retry).
             reject(new TransportError(err.errMsg));
           },
         });

@@ -1,7 +1,7 @@
-// L3 平台适配(Layabox):前后台/断网信号 → 状态机事件(unity
-// ApplicationLifecycleMonitor 同构)。resume 恢复到挂起前状态(转移表归 L2);
-// 两路信号(可见性与网络变化)会成对触发,此处幂等去重;
-// 非法转移走 tryFire 不抛(平台消息处理器不许崩)。
+// L3 platform adaptation (Layabox): foreground/background + network-loss signals -> state machine events (isomorphic to the
+// unity ApplicationLifecycleMonitor). resume restores the pre-suspend state (the transition table belongs to L2); the two signal paths (visibility and network change) fire
+// in pairs and are deduplicated idempotently here; illegal transitions go through
+// tryFire and do not throw (platform message handlers must never crash).
 import { LifecycleMachine, LifecycleTrigger } from "../../core/lifecycle.ts";
 import type { LayaboxAppHooks } from "./layaApi.ts";
 
@@ -13,7 +13,7 @@ export class LayaboxLifecycleMonitor {
     this.lifecycle = lifecycle;
   }
 
-  /** 注册平台信号(建议客户端 init 后立即绑定)。 */
+  /** Registers platform signals (binding right after the client's init is recommended). */
   bind(hooks: LayaboxAppHooks): void {
     hooks.onVisibilityChange((visible) => {
       if (visible) {

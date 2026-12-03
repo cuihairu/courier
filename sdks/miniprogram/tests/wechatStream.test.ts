@@ -1,6 +1,6 @@
-// 微信小游戏流式适配测试(零依赖,node:test):createWechatSseSource 走
-// wx.request enableChunked——分块行缓冲、跨块多字节、心跳静默、头键小写归一、
-// 建连失败/流中断重连(现取 token)、AbortSignal 净停。运行:node --test tests/wechatStream.test.ts
+// WeChat minigame streaming adapter tests (zero dependencies, node:test): createWechatSseSource over
+// wx.request enableChunked -- chunked line buffering, multi-byte across chunks, heartbeat silence, header key lowercasing,
+// connect failure / stream interruption reconnect (fresh token), AbortSignal clean stop. Run: node --test tests/wechatStream.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SseStreamRequest } from "../src/core/sseStream.ts";
@@ -9,7 +9,7 @@ import { createWechatSseSource } from "../src/platform/wechat/sseSource.ts";
 import { TransportError } from "../src/core/transport.ts";
 import type { WxChunkedRequestOptions } from "../src/platform/wechat/wxApi.ts";
 
-/** 让出宏任务(防纯微任务自旋饿死 waitUntil 的定时器)。 */
+/** Yield a macrotask (prevents a pure-microtask spin loop from starving waitUntil's timer). */
 const yieldSleep = async () => new Promise<void>((r) => setTimeout(r, 0));
 
 async function waitUntil(cond: () => boolean, ms = 5000): Promise<void> {
@@ -37,11 +37,11 @@ interface ScriptItem {
 interface FakeTask {
   cb?: (res: { data: ArrayBuffer }) => void;
   aborted: boolean;
-  /** 头已交付后可挂断(流中断);建连 settle 前为空。 */
+  /** May hang up once headers are delivered (stream interruption); empty until the connect settles. */
   hangup: () => void;
 }
 
-/** fake wx:按序回放分块响应;测试手动 pushTo/hangup 驱动块与断流。 */
+/** Fake wx: replays chunked responses in order; tests drive chunks and disconnection manually via pushTo/hangup. */
 class FakeChunkedWx {
   requests: WxChunkedRequestOptions[] = [];
   tasks: FakeTask[] = [];
@@ -75,7 +75,7 @@ class FakeChunkedWx {
         this.aborted++;
         const first = !task.aborted;
         task.aborted = true;
-        if (first) task.hangup(); // 真机语义:abort 以 fail 收场(归一断流/建连失败)
+        if (first) task.hangup(); // real-device semantics: abort ends in fail (normalized to disconnected / connect failure)
       },
       onChunkReceived: (cb: (res: { data: ArrayBuffer }) => void) => {
         task.cb = cb;
@@ -83,13 +83,13 @@ class FakeChunkedWx {
     };
   }
 
-  /** 向指定连接推一段文本(按 UTF-8 字节交付,模拟分块边界)。 */
+  /** Push a piece of text to the given connection (delivered as UTF-8 bytes to simulate chunk boundaries). */
   pushTo(index: number, text: string): void {
     const bytes = new TextEncoder().encode(text);
     this.tasks[index]?.cb?.({ data: bytes.buffer as ArrayBuffer });
   }
 
-  /** 指定连接断流(wx fail)。 */
+  /** Break the given connection (wx fail). */
   hangup(index: number): void {
     this.tasks[index]?.hangup();
   }
@@ -116,7 +116,7 @@ test("wechat sse streams frames, heartbeat silent, multibyte across chunks", asy
     const events: { type: string; id?: string; data: string }[] = [];
     run = client.run(makeRequest(() => "tok-" + ++token), (e) => events.push(e), () => {}, controller.signal);
     await waitUntil(() => wx.requests.length >= 1);
-    // 分块边界落在中文与 emoji 中间(🎮 = F0 9F 8E AE)
+    // chunk boundaries fall inside the Chinese text and the emoji (🎮 = F0 9F 8E AE)
     wx.pushTo(0, "id: 1\nevent: announcement.published\ndata: {\"title\":\"公告\"}");
     wx.pushTo(0, "🎮");
     wx.pushTo(0, "\n\n: ping\n\nid: 2\nevent: config.updated\ndata: {\"configVersion\":7}\n\n");
@@ -152,14 +152,14 @@ test("wechat sse reconnects after stream break with fresh token", async () => {
     await waitUntil(() => wx.tasks.length >= 1);
     wx.pushTo(0, "id: 9\nevent: support.ticket_replied\ndata: {}\n\n");
     await waitUntil(() => events.length >= 1);
-    wx.hangup(0); // 服务端关流(wx fail)→ 断流重连
+    wx.hangup(0); // the server closes the stream (wx fail) -> disconnect and reconnect
     await waitUntil(() => wx.requests.length >= 2);
     wx.pushTo(1, "id: 10\nevent: config.updated\ndata: {\"a\":1}\n\n");
     await waitUntil(() => events.length >= 2);
     assert.equal(events[0].type, "support.ticket_replied");
     assert.equal(events[1].type, "config.updated");
     assert.equal(wx.requests[0].header["Authorization"], "Bearer tok-1");
-    assert.equal(wx.requests[1].header["Authorization"], "Bearer tok-2"); // 重连现取
+    assert.equal(wx.requests[1].header["Authorization"], "Bearer tok-2"); // the reconnect fetches a fresh token
   } finally {
     controller.abort();
     if (run) await awaitSettled(run);
@@ -177,7 +177,7 @@ test("wechat sse connect failure retries then delivers", async () => {
     });
     const events: { type: string }[] = [];
     run = client.run(makeRequest(() => "tok-x"), (e) => events.push(e), () => {}, controller.signal);
-    await waitUntil(() => wx.requests.length >= 2); // 失败一次后重试
+    await waitUntil(() => wx.requests.length >= 2); // retried after one failure
     wx.pushTo(1, "id: 1\nevent: announcement.published\ndata: {}\n\n");
     await waitUntil(() => events.length >= 1);
     assert.equal(events[0].type, "announcement.published");
@@ -201,9 +201,9 @@ test("wechat sse abort before data stops cleanly", async () => {
   await waitUntil(() => wx.requests.length >= 1);
   controller.abort();
   await awaitSettled(run);
-  assert.equal(wx.aborted, 1); // task.abort 被调用
+  assert.equal(wx.aborted, 1); // task.abort was called
   assert.deepEqual(events, []);
-  assert.deepEqual(reasons, []); // 净停不发终态
+  assert.deepEqual(reasons, []); // a clean stop emits no terminal event
 });
 
 test("wechat sse normalizes header keys (Retry-After honored)", async () => {
@@ -218,14 +218,14 @@ test("wechat sse normalizes header keys (Retry-After honored)", async () => {
   try {
     run = client.run(makeRequest(() => "tok-x"), () => {}, () => {}, controller.signal);
     await waitUntil(() => sleeps.length >= 1);
-    assert.equal(sleeps[0], 7000); // 大写头键仍生效(适配器小写归一)
+    assert.equal(sleeps[0], 7000); // uppercase header keys still work (the adapter lowercases them)
   } finally {
     controller.abort();
     if (run) await awaitSettled(run);
   }
 });
 
-// ---- 补口:连接守卫与连接级行为边界 ----
+// ---- extra coverage: connection guards and connection-level behaviour boundaries ----
 
 test("wechat sse source guards:已取消拒连;wx.request 同步抛错归一(Error 与非 Error)", async () => {
   const source = createWechatSseSource(new FakeChunkedWx([]));
@@ -248,7 +248,7 @@ test("wechat sse source guards:已取消拒连;wx.request 同步抛错归一(Err
 test("wechat sse source:settled 后重复 success 忽略;task.abort 抛错被吞(fail 照常收场)", async () => {
   const wx = new FakeChunkedWx([{ statusCode: 200, header: { "X-A": "1" } }]);
   const origRequest = wx.request.bind(wx);
-  // 覆写 request:abort 抛错须落在 sseSource 实际持有的返回 task 对象上(内部 FakeTask 的 abort 无人调用)
+  // override request: the throw from abort must land on the returned task object the sseSource actually holds (the internal FakeTask's abort is never called)
   wx.request = (options) => {
     const task = origRequest(options);
     task.abort = () => { throw new Error("abort boom"); };
@@ -260,12 +260,12 @@ test("wechat sse source:settled 后重复 success 忽略;task.abort 抛错被吞
 
   const opts = wx.requests[0];
   opts.success({ statusCode: 500, header: { "X-B": "2" }, data: "" } as never);
-  assert.equal(conn.statusCode, 200); // 头到后再 success:settled 分流忽略
+  assert.equal(conn.statusCode, 200); // success arriving after headers: ignored by the settled branch
   assert.equal((conn.headers as Record<string, string>)["x-a"], "1");
   assert.equal((conn.headers as Record<string, string>)["x-b"], undefined);
 
-  controller.abort(); // onAbort 吞掉返回 task.abort 的抛错,不置 aborted 标记
-  wx.hangup(0); // wx 仍以 fail 收场(aborted 标记未置 → disconnected)
+  controller.abort(); // onAbort swallows the throw from the returned task.abort and does not set the aborted flag
+  wx.hangup(0); // wx still ends in fail (aborted flag unset -> disconnected)
   await assert.rejects(() => conn.readLine(), /disconnected/);
 });
 
@@ -274,18 +274,18 @@ test("wechat sse connection:CRLF 行剥除;空块与关流后 push 忽略;close 
   const conn = await createWechatSseSource(wx).connect(makeRequest(() => "t"));
 
   wx.pushTo(0, "event: a\r\n\r\n");
-  assert.equal(await conn.readLine(), "event: a"); // 行尾 \r 剥除
-  assert.equal(await conn.readLine(), ""); // 帧分隔空行
+  assert.equal(await conn.readLine(), "event: a"); // trailing \r stripped from the line
+  assert.equal(await conn.readLine(), ""); // the empty line separating frames
 
-  wx.pushTo(0, ""); // 空块:守卫直接忽略
-  wx.hangup(0); // 断流
-  wx.pushTo(0, "late"); // 关流后 push 忽略
+  wx.pushTo(0, ""); // empty chunk: ignored by the guard
+  wx.hangup(0); // disconnected
+  wx.pushTo(0, "late"); // push after close: ignored
   await assert.rejects(() => conn.readLine(), /disconnected/);
 
   const wx2 = new FakeChunkedWx([{ statusCode: 200 }]);
   const conn2 = await createWechatSseSource(wx2).connect(makeRequest(() => "t"));
-  conn2.close(); // 净关流(无 failure)
+  conn2.close(); // clean close (no failure)
   assert.equal(await conn2.readLine(), null);
-  wx2.hangup(0); // close 后再来 fail:breakStream 已关守卫忽略,仍是净关流
+  wx2.hangup(0); // fail arriving after close: breakStream's guard is closed and ignores it, still a clean close
   assert.equal(await conn2.readLine(), null);
 });

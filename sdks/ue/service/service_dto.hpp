@@ -1,6 +1,6 @@
-// L2 Service 服务域 DTO(契约 announcement.md / support.md Frozen v1.1)。
-// wire camelCase 与字段语义与网关响应逐一对齐;可选 = 契约缺省字段。
-// 分页复用契约信封层 Page<T>(../../contract/envelope.hpp)。
+// L2 Service service-domain DTOs (contracts announcement.md / support.md Frozen v1.1).
+// wire camelCase and field semantics align one-to-one with gateway responses; optional = contract-defaulted field.
+// Paging reuses the contract envelope layer Page<T> (../../contract/envelope.hpp).
 #ifndef COURIER_SERVICE_SERVICE_DTO_HPP
 #define COURIER_SERVICE_SERVICE_DTO_HPP
 
@@ -15,7 +15,7 @@
 
 namespace courier {
 
-/// 服务层结果:ok 时 data 有效;否则 error 有效(UE 无异常口径,错误随结果返回)。
+/// Service-layer outcome: data is valid when ok; otherwise error is valid (UE has no exception contract, errors return with the result).
 template <typename T>
 struct ServiceOutcome {
     bool ok = false;
@@ -23,21 +23,21 @@ struct ServiceOutcome {
     CourierApiError error;
 };
 
-/// 公告(契约数据模型;严重度大写枚举字符串)。
+/// Announcement (contract data model; severity is an upper-case enum string).
 struct AnnouncementDto {
     std::string id;
     std::string title;
     std::string body;
     std::string severity;
-    std::optional<std::string> startAt;  // 缺省 = 发布即可见
-    std::optional<std::string> endAt;    // 缺省 = 不过期
+    std::optional<std::string> startAt;  // absent = visible from publication
+    std::optional<std::string> endAt;    // absent = never expires
     std::string publishedAt;
-    std::optional<std::map<std::string, std::vector<std::string>>> filters;  // 定向过滤(v1.1;缺省 = 全量可见)
-    std::optional<std::string> language;  // 语种声明元数据(F76,RFC 5646;不参与匹配,只读回显)
-    std::optional<std::string> groupKey;  // 同内容多语关联键(F76;客户端不解释,仅供去重类产品逻辑)
+    std::optional<std::map<std::string, std::vector<std::string>>> filters;  // targeting filters (v1.1; absent = visible to all)
+    std::optional<std::string> language;  // language declaration metadata (F76, RFC 5646; not used for matching, read-only echo)
+    std::optional<std::string> groupKey;  // multi-language correlation key for the same content (F76; not interpreted by the client, for dedup-style logic only)
 };
 
-/// 列表定向参数(v1.1):缺省维度不过滤;值须与发布 filters 维度值精确匹配。
+/// Targeted list parameters (v1.1): an absent dimension does not filter; values must exactly match the published filters dimension values.
 struct AnnouncementQuery {
     std::optional<std::string> platform;
     std::optional<std::string> appVersion;
@@ -45,7 +45,7 @@ struct AnnouncementQuery {
     std::optional<std::string> language;
 };
 
-/// 工单(状态 OPEN/REPLIED/CLOSED)。
+/// Ticket (status OPEN/REPLIED/CLOSED).
 struct TicketDto {
     std::string id;
     std::string title;
@@ -53,17 +53,17 @@ struct TicketDto {
     std::optional<std::string> category;
     std::string createdAt;
     std::string updatedAt;
-    std::optional<json::Value> context;  // 服务端零解释透传(v1.1;原样对象)
+    std::optional<json::Value> context;  // passed through verbatim by the server (v1.1; raw object)
 };
 
-/// 工单消息(senderType: PLAYER/AGENT/SYSTEM,createdAt 升序)。
+/// Ticket message (senderType: PLAYER/AGENT/SYSTEM, ascending createdAt).
 struct TicketMessageDto {
     std::string senderType;
     std::string body;
     std::string createdAt;
 };
 
-/// 工单附件(v1.1;createdAt 升序;downloadUrl 为预签名短时效,对象未直传完成前由存储返回 404)。
+/// Ticket attachment (v1.1; ascending createdAt; downloadUrl is a short-lived presigned URL, and storage returns 404 until the direct upload completes).
 struct TicketAttachmentDto {
     std::string id;
     std::string fileName;
@@ -74,14 +74,14 @@ struct TicketAttachmentDto {
     std::optional<std::string> downloadUrl;
 };
 
-/// 工单详情(ticket + messages + 附件;attachments 为 v1.1 加法扩展)。
+/// Ticket detail (ticket + messages + attachments; attachments is an additive v1.1 extension).
 struct TicketDetailDto {
     TicketDto ticket;
     std::vector<TicketMessageDto> messages;
     std::vector<TicketAttachmentDto> attachments;
 };
 
-/// FAQ 知识条目。
+/// FAQ knowledge entry.
 struct FaqDto {
     std::string id;
     std::string question;
@@ -89,9 +89,9 @@ struct FaqDto {
     std::optional<std::vector<std::string>> keywords;
 };
 
-/// 提单请求(POST /support/tickets;category 缺省 OTHER)。context 为 v1.1 开集 map:
-/// 键 1–32 位 [a-zA-Z0-9_.],≤10 键,值 string/number/boolean ≤256 字符,整体 ≤1KiB;
-/// 服务端零解释透传回 ticket.context。
+/// Ticket creation request (POST /support/tickets; category defaults to OTHER). context is a v1.1 open-set map:
+/// keys 1–32 chars of [a-zA-Z0-9_.], at most 10 keys, values string/number/boolean up to 256 chars, whole map up to 1KiB;
+/// the server passes it through verbatim back into ticket.context.
 struct CreateTicketRequest {
     std::string title;
     std::string body;
@@ -99,7 +99,7 @@ struct CreateTicketRequest {
     std::map<std::string, json::Value> context;
 };
 
-/// 附件直传申请(POST /support/tickets/{id}/attachments;kind 缺省 OTHER)。
+/// Attachment direct-upload request (POST /support/tickets/{id}/attachments; kind defaults to OTHER).
 struct AttachmentUploadRequest {
     std::string fileName;
     std::string contentType;
@@ -107,7 +107,7 @@ struct AttachmentUploadRequest {
     std::optional<std::string> kind;
 };
 
-/// 附件直传申请响应(v1.1):客户端拿 uploadUrl 直传存储(HTTP PUT),不经网关。
+/// Attachment direct-upload request response (v1.1): the client uploads straight to storage with uploadUrl (HTTP PUT), bypassing the gateway.
 struct AttachmentUploadResult {
     std::string attachmentId;
     std::string uploadUrl;
@@ -116,8 +116,8 @@ struct AttachmentUploadResult {
     std::string expiresAt;
 };
 
-/// 举报请求(F45):targetType PLAYER/MESSAGE/TICKET(开集)、reason
-/// CHEATING/ABUSE/SPAM/INAPPROPRIATE/OTHER;detail ≤1000 字符(缺省不下发)。
+/// Report request (F45): targetType PLAYER/MESSAGE/TICKET (open set), reason
+/// CHEATING/ABUSE/SPAM/INAPPROPRIATE/OTHER; detail up to 1000 chars (absent = not sent).
 struct ReportRequest {
     std::string targetType;
     std::string targetId;
@@ -125,22 +125,22 @@ struct ReportRequest {
     std::optional<std::string> detail;
 };
 
-/// 举报受理响应(F45):仅 id——举报进展不向举报人反馈(防骚扰设计)。
+/// Report acceptance response (F45): id only — report progress is not fed back to the reporter (anti-harassment design).
 struct ReportResult {
     std::string id;
 };
 
-/// 申诉状态(F45;判定走管理面,结果以拉取为准)。
+/// Appeal status (F45; adjudication happens on the admin side, the pull result is authoritative).
 struct AppealDto {
     std::string state;  // PENDING / ACCEPTED / REJECTED
     std::string submittedAt;
     std::optional<std::string> decidedAt;
 };
 
-/// 处罚投影(F45):type 开集客户端容忍未知;reason 面向玩家,不含内部与坐席信息。
+/// Penalty projection (F45): type is an open set and the client tolerates unknown values; reason is player-facing and contains no internal or agent information.
 struct PenaltyDto {
     std::string id;
-    std::string type;  // MUTE / SUSPENSION / LEADERBOARD_BAN…开集
+    std::string type;  // MUTE / SUSPENSION / LEADERBOARD_BAN… open set
     std::string reason;
     std::string state;  // ACTIVE / EXPIRED / LIFTED
     std::string issuedAt;
@@ -148,7 +148,7 @@ struct PenaltyDto {
     std::optional<AppealDto> appeal;
 };
 
-// ---- 解码(wire JSON → DTO;字段缺失安全) ----
+// ---- Decoding (wire JSON → DTO; safe on missing fields) ----
 
 inline AnnouncementDto decode_announcement(const json::Value& v) {
     AnnouncementDto d;
@@ -160,8 +160,8 @@ inline AnnouncementDto decode_announcement(const json::Value& v) {
     if (json::get_opt_str(v, "startAt", s)) d.startAt = s;
     if (json::get_opt_str(v, "endAt", s)) d.endAt = s;
     d.publishedAt = json::get_str(v, "publishedAt");
-    if (json::get_opt_str(v, "language", s)) d.language = s;   // F76 语种声明元数据
-    if (json::get_opt_str(v, "groupKey", s)) d.groupKey = s;   // F76 多语关联键
+    if (json::get_opt_str(v, "language", s)) d.language = s;   // F76 language declaration metadata
+    if (json::get_opt_str(v, "groupKey", s)) d.groupKey = s;   // F76 multi-language correlation key
     if (const json::Value* f = v.find("filters"); f && f->is_object()) {
         std::map<std::string, std::vector<std::string>> m;
         for (const auto& [key, val] : f->members()) {
@@ -191,7 +191,7 @@ inline TicketDto decode_ticket(const json::Value& v) {
     d.createdAt = json::get_str(v, "createdAt");
     d.updatedAt = json::get_str(v, "updatedAt");
     if (const json::Value* c = v.find("context"); c && c->is_object()) {
-        d.context = *c;  // 零解释透传(契约 support.md v1.1)
+        d.context = *c;  // pass-through verbatim (contract support.md v1.1)
     }
     return d;
 }
@@ -298,7 +298,7 @@ inline ReportResult decode_report_result(const json::Value& v) {
     return d;
 }
 
-/// 分页解码(items + nextCursor;decode 为单项解码器)。
+/// Page decoding (items + nextCursor; decode is the per-item decoder).
 template <typename T>
 inline Page<T> decode_page(const json::Value& v, T (*decode)(const json::Value&)) {
     Page<T> page;
@@ -311,7 +311,7 @@ inline Page<T> decode_page(const json::Value& v, T (*decode)(const json::Value&)
     return page;
 }
 
-// ---- 编码(DTO → wire JSON;可选字段缺省不下发) ----
+// ---- Encoding (DTO → wire JSON; optional fields omitted when unset) ----
 
 inline json::Value encode_create_ticket(const CreateTicketRequest& r) {
     json::Value v = json::Value::object();

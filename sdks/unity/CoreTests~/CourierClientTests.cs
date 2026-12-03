@@ -1,6 +1,6 @@
-// 批次 4 验收:与 auth 契约字段 100% 对齐(wire 断言)+ 自动 refresh/吊销/登出/恢复全链路。
-// 验收行「游客登录 → 绑定邮箱 → 登出 → refresh 轮换 → 吊销拒绝」在 Core 层以假传输覆盖;
-// 服务端真实链路由 gateway e2e 覆盖(批次 3),Unity 侧真机链路留批次 5 Adapter。
+// Batch 4 acceptance: 100% field alignment with the auth contract (wire asserts) + the full auto refresh/revoke/sign-out/resume chain.
+// The acceptance flow "guest login -> bind email -> sign out -> refresh rotation -> revocation rejected" is covered at the Core layer with a fake transport;
+// the real server-side chain is covered by gateway e2e (batch 3); the Unity on-device chain is left to the batch 5 Adapter.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -34,7 +34,7 @@ namespace Courier.CoreTests
                 CancellationToken.None);
         }
 
-        // --- wire 对齐(验收:与 auth 契约字段 100% 对齐) ---
+        // --- wire alignment (acceptance: 100% field alignment with the auth contract) ---
 
         [Fact]
         public async Task GuestLogin_WireAlignment_ScopeHeadersMethodBody()
@@ -48,13 +48,13 @@ namespace Courier.CoreTests
             var req = transport.Requests.Single();
             Assert.Equal("POST", req.Method);
             Assert.Equal("https://api.example.com/v1/identity/guest", req.Url);
-            Assert.Equal("game_demo", req.Headers[ScopeHeaders.GameId]);   // scope.md:只走 header
+            Assert.Equal("game_demo", req.Headers[ScopeHeaders.GameId]);   // scope.md: header only
             Assert.Equal("prod", req.Headers[ScopeHeaders.Env]);
             Assert.Equal("application/json", req.Headers["Content-Type"]);
-            // wire key camelCase,字段逐一对应 auth.md(可选字段缺省不序列化)。
+            // camelCase wire keys, fields mapped one-to-one to auth.md (absent optional fields are not serialized).
             Assert.Equal("{\"deviceId\":\"device-1\",\"platform\":\"ios\"}", req.JsonBody);
 
-            // 响应解析逐字段对齐会话 DTO。
+            // Response parsing aligns field by field with the session DTO.
             Assert.Equal("acc_01J", dto.Account.Id);
             Assert.Equal("GUEST", dto.Account.Type);
             Assert.Equal("ACTIVE", dto.Account.Status);
@@ -65,7 +65,7 @@ namespace Courier.CoreTests
             Assert.Equal(Fixtures.RefreshExpires, dto.RefreshExpiresAt);
             Assert.Equal("device-1", dto.DeviceId);
 
-            // 登录后:token 持久化 + 状态机到 PlayerReady。
+            // After login: tokens persisted + state machine reaches PlayerReady.
             Assert.Equal("access-1", client.Session.Current.AccessToken);
             Assert.Equal(Courier.Core.LifecycleState.PlayerReady, client.Lifecycle.State);
         }
@@ -120,7 +120,7 @@ namespace Courier.CoreTests
             Assert.Empty(transport.Requests);
         }
 
-        // --- refresh 轮换 / 吊销 / 登出(契约 auth.md Token 模型) ---
+        // --- refresh rotation / revocation / sign-out (contract auth.md Token model) ---
 
         [Fact]
         public async Task AccessExpired_MidCall_AutoRefresh_ThenRetryWithNewToken()
@@ -128,12 +128,12 @@ namespace Courier.CoreTests
             var (client, transport, store, clock, events) = NewClient();
             await InitGuestAsync(client, transport);
 
-            // access 过期后调 GET /session:第一次 AUTH_TOKEN_EXPIRED → 自动 refresh → 重放成功。
+            // GET /session after the access token expires: first AUTH_TOKEN_EXPIRED -> auto refresh -> replay succeeds.
             clock.Advance(TimeSpan.FromMinutes(20));
             transport.EnqueueJson(401, Fixtures.Failure("AUTH_TOKEN_EXPIRED", "session expired", false));
             transport.EnqueueJson(200, Fixtures.Success(Fixtures.SessionJson(
                 access: "access-2", refresh: "refresh-2")));
-            // 重放的 GET /session。
+            // The replayed GET /session.
             transport.EnqueueJson(200, Fixtures.Success(
                 "{\"account\":{\"id\":\"acc_01J\",\"type\":\"GUEST\",\"status\":\"ACTIVE\"," +
                 "\"createdAt\":\"2026-10-08T00:00:00.000Z\"},\"sessionId\":\"ses_01J\",\"deviceId\":\"device-1\"}"));
@@ -141,9 +141,9 @@ namespace Courier.CoreTests
             var info = await client.Identity.GetSessionAsync(CancellationToken.None);
 
             Assert.Equal("access-2", client.Session.Current.AccessToken);
-            Assert.Equal("refresh-2", store.Saved.RefreshToken);  // 轮换已持久化
+            Assert.Equal("refresh-2", store.Saved.RefreshToken);  // rotation persisted
             Assert.Contains("lifecycle.token_expired", events);
-            // 第 2 次请求(重放)带新 token;refresh 请求不带 Authorization。
+            // The 2nd request (replay) carries the new token; the refresh request carries no Authorization.
             var refreshReq = transport.Requests.First(r => r.Url.EndsWith("/identity/refresh"));
             Assert.False(refreshReq.Headers.ContainsKey("Authorization"));
             Assert.Equal("{\"refreshToken\":\"refresh-1\"}", refreshReq.JsonBody);
@@ -159,7 +159,7 @@ namespace Courier.CoreTests
             await InitGuestAsync(client, transport);
 
             clock.Advance(TimeSpan.FromMinutes(20));
-            // GET /session → TOKEN_EXPIRED(触发 refresh)→ refresh 端点返回 REUSED(安全事件)。
+            // GET /session -> TOKEN_EXPIRED (triggers refresh) -> the refresh endpoint returns REUSED (security event).
             transport.EnqueueJson(401, Fixtures.Failure("AUTH_TOKEN_EXPIRED", "session expired", false));
             transport.EnqueueJson(401, Fixtures.Failure("AUTH_REFRESH_REUSED",
                 "refresh token replay detected; session revoked", false));
@@ -167,7 +167,7 @@ namespace Courier.CoreTests
             await Assert.ThrowsAsync<CourierException>(
                 () => client.Identity.GetSessionAsync(CancellationToken.None));
 
-            Assert.Null(store.Saved);          // 本地清场
+            Assert.Null(store.Saved);          // local state cleared
             Assert.False(client.Session.IsAuthenticated);
             Assert.Equal(Courier.Core.LifecycleState.SignedOut, client.Lifecycle.State);
             Assert.Contains("lifecycle.token_expired", events);
@@ -190,7 +190,7 @@ namespace Courier.CoreTests
             Assert.Equal("https://api.example.com/v1/identity/logout", transport.Requests.Last().Url);
         }
 
-        // --- Init 恢复(ITokenStore 往返) ---
+        // --- Init resume (ITokenStore round trip) ---
 
         [Fact]
         public async Task Init_RestoresValidSession_ToPlayerReady_WithoutNetwork()
@@ -207,7 +207,7 @@ namespace Courier.CoreTests
 
             await client.InitAsync(CancellationToken.None);
 
-            Assert.Empty(transport.Requests);  // access 有效:恢复是被动的
+            Assert.Empty(transport.Requests);  // access token valid: resume is passive
             Assert.Equal("access-saved", client.Session.Current.AccessToken);
             Assert.Equal(Courier.Core.LifecycleState.PlayerReady, client.Lifecycle.State);
         }
@@ -221,7 +221,7 @@ namespace Courier.CoreTests
                 AccessToken = "access-saved",
                 AccessExpiresAt = Fixtures.AccessExpires,
                 RefreshToken = "refresh-saved",
-                RefreshExpiresAt = "2026-10-08T00:00:00.000Z"  // 已过期
+                RefreshExpiresAt = "2026-10-08T00:00:00.000Z"  // expired
             });
 
             await client.InitAsync(CancellationToken.None);
@@ -239,9 +239,9 @@ namespace Courier.CoreTests
             {
                 AccountId = "acc_01J",
                 AccessToken = "access-saved",
-                AccessExpiresAt = "2026-10-08T00:00:00.000Z",  // 已过期
+                AccessExpiresAt = "2026-10-08T00:00:00.000Z",  // expired
                 RefreshToken = "refresh-saved",
-                RefreshExpiresAt = Fixtures.RefreshExpires     // 有效
+                RefreshExpiresAt = Fixtures.RefreshExpires     // valid
             });
             transport.EnqueueJson(200, Fixtures.Success(Fixtures.SessionJson(
                 access: "access-2", refresh: "refresh-2")));
@@ -252,16 +252,16 @@ namespace Courier.CoreTests
             Assert.Equal(Courier.Core.LifecycleState.PlayerReady, client.Lifecycle.State);
         }
 
-        // --- 阶段 B 跨引擎一致性:refresh 单飞(TS/Godot 同场景断言并发共享一次轮换) ---
+        // --- Phase B cross-engine consistency: refresh single-flight (TS/Godot same scenario asserts concurrent callers share one rotation) ---
 
         [Fact]
         public async Task ConcurrentRefresh_SingleFlight_SharesOneRotation()
         {
             var (client, transport, _, _, _) = NewClient();
             await InitGuestAsync(client, transport);
-            var baseline = transport.Requests.Count;  // guest 登录 1 次
+            var baseline = transport.Requests.Count;  // one guest login
 
-            // 挂起的 refresh 响应:构造真实并发重叠(第一路挂在传输上,第二路此时进入)。
+            // Pending refresh response: builds a real concurrency overlap (the first caller hangs on the transport while the second enters).
             var pending = transport.EnqueuePending(new TransportResponse
             {
                 StatusCode = 200,
@@ -269,20 +269,20 @@ namespace Courier.CoreTests
                 Body = Fixtures.Success(Fixtures.SessionJson(access: "access-9", refresh: "refresh-9"))
             });
             var first = client.Session.TryRefreshAsync(CancellationToken.None);
-            Assert.Equal(baseline + 1, transport.Requests.Count);  // 第一路已发出 refresh 并挂起
+            Assert.Equal(baseline + 1, transport.Requests.Count);  // the first caller has issued refresh and is pending
 
             var second = client.Session.TryRefreshAsync(CancellationToken.None);
-            Assert.Equal(baseline + 1, transport.Requests.Count);  // 第二路跟随在途轮换,零新请求
+            Assert.Equal(baseline + 1, transport.Requests.Count);  // the second caller follows the in-flight rotation, zero new requests
 
-            pending.SetResult();  // 放行:轮换完成,两路同享结果
+            pending.SetResult();  // release: rotation completes, both callers share the result
             Assert.True(await first);
             Assert.True(await second);
             Assert.Equal("access-9", client.Session.Current.AccessToken);
             Assert.Equal("refresh-9", client.Session.Current.RefreshToken);
-            Assert.Equal(baseline + 1, transport.Requests.Count);  // guest + 一次 refresh(串行两刷是 +2)
+            Assert.Equal(baseline + 1, transport.Requests.Count);  // guest + one refresh (two serial refreshes would be +2)
         }
 
-        // --- 阶段 B 跨引擎一致性:切号(UE lifecycle_test.cpp / TS lifecycle.test.ts 同场景) ---
+        // --- Phase B cross-engine consistency: account switch (UE lifecycle_test.cpp / TS lifecycle.test.ts same scenario) ---
 
         [Fact]
         public async Task LogoutThenLoginAnotherAccount_RaisesAccountSwitched()
@@ -302,7 +302,7 @@ namespace Courier.CoreTests
 
             Assert.Equal("acc_02K", client.Session.Current.AccountId);
             Assert.Equal(switchCount + 1,
-                events.Count(e => e == "lifecycle.account_switched"));  // 换账号恰好多发一次
+                events.Count(e => e == "lifecycle.account_switched"));  // switching accounts fires exactly one extra event
         }
     }
 }

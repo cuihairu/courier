@@ -1,7 +1,7 @@
-// Layabox 流式适配测试(零依赖,node:test):createLayaSseSource 走
-// XHR 流读——onprogress 增量(消费偏移切分)、onload 净关流重连、头/状态首拍回填、
-// 多字节跨块、心跳静默、建连失败重试、Retry-After 生效、abort 净停。
-// 运行:node --test tests/layaStream.test.ts
+// Layabox streaming adapter tests (zero dependencies, node:test): createLayaSseSource over
+// XHR stream reads — onprogress increments (split by the consumed offset), onload's clean close reconnects, the header/status first-beat back-fill,
+// multi-byte sequences across chunks, heartbeat silence, connect-failure retries, Retry-After taking effect, and abort's clean stop.
+// Run: node --test tests/layaStream.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SseStreamRequest } from "../src/core/sseStream.ts";
@@ -9,7 +9,7 @@ import { TransportError } from "../src/core/transport.ts";
 import { SseStreamClient } from "../src/service/sseStreamClient.ts";
 import { createLayaSseSource } from "../src/platform/laya/sseSource.ts";
 
-/** 让出宏任务(防纯微任务自旋饿死 waitUntil 的定时器)。 */
+/** Yields a macro task (prevents a pure-microtask spin from starving waitUntil's timer). */
 const yieldSleep = async () => new Promise<void>((r) => setTimeout(r, 0));
 
 async function waitUntil(cond: () => boolean, ms = 5000): Promise<void> {
@@ -28,7 +28,7 @@ async function awaitSettled(p: Promise<unknown>, ms = 5000): Promise<void> {
   await waitUntil(() => done, ms);
 }
 
-/** fake XHR:测试手动 head/progress/finish/fail 驱动流式阶段。 */
+/** fake XHR: the test drives the streaming phases manually via head/progress/finish/fail. */
 class FakeLayaXhr {
   method = "";
   url = "";
@@ -64,28 +64,28 @@ class FakeLayaXhr {
     this.onabort?.();
   }
 
-  /** 头到(LOADING 态;状态码/头可读)。 */
+  /** Headers arrived (the LOADING state; the status code/headers are readable). */
   head(statusCode: number, header: Record<string, string>): void {
     this.status = statusCode;
     this.rawHeaders = Object.entries(header).map(([k, v]) => `${k}: ${v}`).join("\r\n");
     this.readyState = 3;
   }
-  /** 体增量:responseText 累积后回调(浏览器内建流式解码,跨块多字节不撕裂)。 */
+  /** Body increment: the callback fires after responseText accumulates (the browser's built-in streaming decode keeps multi-byte sequences intact across chunks). */
   progress(text: string): void {
     this.responseText += text;
     this.readyState = 3;
     this.onprogress?.();
   }
-  /** 净关流(DONE):源按流尾归一,编排层重连。 */
+  /** Clean stream close (DONE): the source normalizes it as stream end and the orchestration layer reconnects. */
   finish(): void {
     this.readyState = 4;
     this.onload?.();
   }
-  /** 网络失败(建连/流中断两用)。 */
+  /** Network failure (shared by connect failures and mid-stream breaks). */
   fail(): void {
     this.onerror?.();
   }
-  /** 超时(长连不设超时;超时归一断流)。 */
+  /** Timeout (long-lived connections set none; a timeout normalizes to a broken stream). */
   timedOut(): void {
     this.ontimeout?.();
   }
@@ -126,7 +126,7 @@ test("laya sse streams frames, heartbeat silent, multibyte across progress", asy
     run = client.run(makeRequest(() => "tok-" + ++token), (e) => events.push(e), () => {}, controller.signal);
     await waitUntil(() => factory.xhrs.length >= 1);
     factory.xhrs[0].head(200, { "Content-Type": "text/event-stream" });
-    // 增量边界落在中文与 emoji 中间(🎮 = 4 字节)
+    // The increment boundary lands between the Chinese text and the emoji (🎮 = 4 bytes)
     factory.xhrs[0].progress("id: 1\nevent: announcement.published\ndata: {\"title\":\"公告\"}");
     factory.xhrs[0].progress("🎮\n\n: ping\n\nid: 2\nevent: config.updated\ndata: {\"configVersion\":7}\n\n");
     await waitUntil(() => events.length >= 2);
@@ -136,7 +136,7 @@ test("laya sse streams frames, heartbeat silent, multibyte across progress", asy
     assert.equal(events[1].type, "config.updated");
     assert.equal(factory.xhrs.length, 1);
     assert.equal(factory.xhrs[0].method, "GET");
-    assert.equal(factory.xhrs[0].timeout, 0); // 长连不设超时
+    assert.equal(factory.xhrs[0].timeout, 0); // long-lived connections set no timeout
     assert.equal(factory.xhrs[0].headers["Accept"], "text/event-stream");
     assert.equal(factory.xhrs[0].headers["Authorization"], "Bearer tok-1");
     assert.equal(factory.xhrs[0].headers["X-Courier-Game-Id"], "game_demo");
@@ -162,7 +162,7 @@ test("laya sse clean stream end reconnects with fresh token", async () => {
     factory.xhrs[0].head(200, {});
     factory.xhrs[0].progress("id: 9\nevent: support.ticket_replied\ndata: {}\n\n");
     await waitUntil(() => events.length >= 1);
-    factory.xhrs[0].finish(); // 服务端净关流(onload)→ 重连
+    factory.xhrs[0].finish(); // the server closes the stream cleanly (onload) -> reconnect
     await waitUntil(() => factory.xhrs.length >= 2);
     factory.xhrs[1].head(200, {});
     factory.xhrs[1].progress("id: 10\nevent: config.updated\ndata: {\"a\":1}\n\n");
@@ -170,7 +170,7 @@ test("laya sse clean stream end reconnects with fresh token", async () => {
     assert.equal(events[0].type, "support.ticket_replied");
     assert.equal(events[1].type, "config.updated");
     assert.equal(factory.xhrs[0].headers["Authorization"], "Bearer tok-1");
-    assert.equal(factory.xhrs[1].headers["Authorization"], "Bearer tok-2"); // 重连现取
+    assert.equal(factory.xhrs[1].headers["Authorization"], "Bearer tok-2"); // freshly fetched on reconnect
   } finally {
     controller.abort();
     if (run) await awaitSettled(run);
@@ -189,13 +189,13 @@ test("laya sse connect failure retries then delivers", async () => {
     const events: { type: string }[] = [];
     run = client.run(makeRequest(() => "tok-x"), (e) => events.push(e), () => {}, controller.signal);
     await waitUntil(() => factory.xhrs.length >= 1);
-    factory.xhrs[0].fail(); // 建连网络失败 → 重连
+    factory.xhrs[0].fail(); // connect network failure -> reconnect
     await waitUntil(() => factory.xhrs.length >= 2);
     factory.xhrs[1].head(200, {});
     factory.xhrs[1].progress("id: 1\nevent: announcement.published\ndata: {}\n\n");
     await waitUntil(() => events.length >= 1);
     assert.equal(events[0].type, "announcement.published");
-    assert.equal(factory.xhrs.length, 2); // 失败一次后重试
+    assert.equal(factory.xhrs.length, 2); // one retry after the failure
   } finally {
     controller.abort();
     if (run) await awaitSettled(run);
@@ -216,9 +216,9 @@ test("laya sse abort calls xhr abort and stops cleanly", async () => {
   await waitUntil(() => factory.xhrs.length >= 1);
   controller.abort();
   await awaitSettled(run);
-  assert.equal(factory.xhrs[0].aborted, 1); // xhr.abort 被调用
+  assert.equal(factory.xhrs[0].aborted, 1); // xhr.abort was called
   assert.deepEqual(events, []);
-  assert.deepEqual(reasons, []); // 净停不发终态
+  assert.deepEqual(reasons, []); // a clean stop emits no terminal state
 });
 
 test("laya sse honors Retry-After on 429", async () => {
@@ -234,9 +234,9 @@ test("laya sse honors Retry-After on 429", async () => {
     run = client.run(makeRequest(() => "tok-x"), () => {}, () => {}, controller.signal);
     await waitUntil(() => factory.xhrs.length >= 1);
     factory.xhrs[0].head(429, { "Retry-After": "7" });
-    factory.xhrs[0].progress("{\"error\":\"rate limited\"}"); // 错误体:onprogress 首拍回填
+    factory.xhrs[0].progress("{\"error\":\"rate limited\"}"); // the error body: back-filled on the onprogress first beat
     await waitUntil(() => sleeps.length >= 1);
-    assert.equal(sleeps[0], 7000); // 大写头键仍生效(适配器小写归一)
+    assert.equal(sleeps[0], 7000); // uppercase header keys still work (the adapter lowercases)
   } finally {
     controller.abort();
     if (run) await awaitSettled(run);
@@ -257,7 +257,7 @@ test("laya sse empty stream ends clean and reconnects", async () => {
     run = client.run(makeRequest(() => "tok-" + ++token), (e) => events.push(e), () => {}, controller.signal);
     await waitUntil(() => factory.xhrs.length >= 1);
     factory.xhrs[0].head(200, {});
-    factory.xhrs[0].finish(); // 无体直接 DONE:onload 首拍回填 + 流尾 → 重连
+    factory.xhrs[0].finish(); // DONE with no body: the onload first-beat back-fill + stream end -> reconnect
     await waitUntil(() => factory.xhrs.length >= 2);
     assert.deepEqual(events, []);
     assert.equal(factory.xhrs[0].headers["Authorization"], "Bearer tok-1");
@@ -301,26 +301,26 @@ test("laya sse connection:CRLF 行剥除;progress 携 DONE 交流尾;abort/close
   const factory = new FakeXhrFactory();
   const controller = new AbortController();
   const connPromise = createLayaSseSource(factory.create).connect(makeRequest(() => "t"), controller.signal);
-  const xhr = factory.xhrs[0]; // factory 同步建 xhr;FakeLayaXhr 全手动驱动
+  const xhr = factory.xhrs[0]; // the factory builds the xhr synchronously; FakeLayaXhr is driven fully manually
 
   xhr.head(200, {});
-  xhr.progress("event: a\r\n\r\n"); // 首拍:回填连接并 resolve
+  xhr.progress("event: a\r\n\r\n"); // first beat: back-fills the connection and resolves
   const conn = await connPromise;
-  assert.equal(await conn.readLine(), "event: a"); // 行尾 \r 剥除
-  assert.equal(await conn.readLine(), ""); // 帧分隔空行
+  assert.equal(await conn.readLine(), "event: a"); // the trailing \r is stripped from the line
+  assert.equal(await conn.readLine(), ""); // the frame-separating blank line
 
-  // onprogress 携 DONE(部分浏览器体尽时末拍 readyState=4):交流尾
+  // onprogress carrying DONE (some browsers emit the last beat at readyState=4 when the body is exhausted): treated as stream end
   xhr.responseText += "data: {}\n\n";
   xhr.readyState = 4;
   xhr.onprogress?.();
   assert.equal(await conn.readLine(), "data: {}");
   assert.equal(await conn.readLine(), "");
-  assert.equal(await conn.readLine(), null); // DONE 交流尾(净尽,无 failure)
+  assert.equal(await conn.readLine(), null); // stream end via DONE (a clean end, no failure)
 
   xhr.abort = () => { throw new Error("abort boom"); };
-  controller.abort(); // onAbort 吞掉 xhr.abort 抛错
-  conn.close(); // close 内 abort 抛错同样被吞
-  assert.equal(await conn.readLine(), null); // 仍是净尽
+  controller.abort(); // onAbort swallows the error thrown by xhr.abort
+  conn.close(); // an error thrown by abort inside close is swallowed the same way
+  assert.equal(await conn.readLine(), null); // still a clean end
 });
 
 test("laya sse 事件回调内取消:循环顶检查净停收尾(不重连不发终态)", async () => {
@@ -334,16 +334,16 @@ test("laya sse 事件回调内取消:循环顶检查净停收尾(不重连不发
   const reasons: string[] = [];
   const run = client.run(makeRequest(() => "tok-x"), (e) => {
     events.push(e);
-    controller.abort(); // 事件回调内同步取消:readLine 返回后循环顶检查
+    controller.abort(); // cancelled synchronously inside the event callback: checked at the loop top after readLine returns
   }, (r) => reasons.push(r), controller.signal);
   await waitUntil(() => factory.xhrs.length >= 1);
   factory.xhrs[0].head(200, {});
   factory.xhrs[0].progress("id: 1\nevent: config.updated\ndata: {}\n\n");
   await awaitSettled(run);
   assert.equal(events.length, 1);
-  assert.equal(factory.xhrs.length, 1); // 净停:不再重连
-  assert.ok(factory.xhrs[0].aborted >= 1); // signal 监听与 close 各 abort 一次
-  assert.deepEqual(reasons, []); // 净停不发终态回调
+  assert.equal(factory.xhrs.length, 1); // clean stop: no reconnect
+  assert.ok(factory.xhrs[0].aborted >= 1); // the signal listener and close each abort once
+  assert.deepEqual(reasons, []); // a clean stop fires no terminal-state callback
 });
 
 test("laya sse source:无 headers 建连(headers ?? {} 空头集,无业务头)", async () => {
@@ -358,9 +358,9 @@ test("laya sse source:无 headers 建连(headers ?? {} 空头集,无业务头)",
   xhr.progress("id: 1\nevent: announcement.published\ndata: {}\n\n");
   const conn = await connPromise;
   assert.equal(conn.statusCode, 200);
-  assert.equal(xhr.headers["Accept"], "text/event-stream"); // 固定头仍在
-  assert.equal(xhr.headers["Authorization"], undefined); // source 只透传:Bearer 由编排层拼
-  assert.equal(xhr.headers["X-Courier-Game-Id"], undefined); // headers 缺省:for-of 零迭代
+  assert.equal(xhr.headers["Accept"], "text/event-stream"); // the fixed header is still present
+  assert.equal(xhr.headers["Authorization"], undefined); // the source only passes through: Bearer is assembled by the orchestration layer
+  assert.equal(xhr.headers["X-Courier-Game-Id"], undefined); // headers absent: the for-of iterates zero times
   assert.equal(await conn.readLine(), "id: 1");
 });
 
@@ -377,7 +377,7 @@ test("laya sse timeout 归一断流:建连超时走重连,流中断超时断流�
     const events: { type: string }[] = [];
     run = client.run(makeRequest(() => "tok-" + ++token), (e) => events.push(e), () => {}, controller.signal);
     await waitUntil(() => factory.xhrs.length >= 1);
-    factory.xhrs[0].timedOut(); // 建连超时 → 归一断流重试
+    factory.xhrs[0].timedOut(); // connect timeout -> normalized to a broken stream and retried
     await waitUntil(() => factory.xhrs.length >= 2);
     factory.xhrs[1].head(200, {});
     factory.xhrs[1].progress("id: 1\nevent: announcement.published\ndata: {}\n\n");
@@ -386,7 +386,7 @@ test("laya sse timeout 归一断流:建连超时走重连,流中断超时断流�
     assert.equal(factory.xhrs[0].headers["Authorization"], "Bearer tok-1");
     assert.equal(factory.xhrs[1].headers["Authorization"], "Bearer tok-2");
 
-    // 流中断超时:已建连连 → breakStream → 重连
+    // Mid-stream timeout: the connection was established -> breakStream -> reconnect
     factory.xhrs[1].timedOut();
     await waitUntil(() => factory.xhrs.length >= 3);
     factory.xhrs[2].head(200, {});

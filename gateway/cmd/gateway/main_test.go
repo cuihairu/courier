@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// startGateway 在随机空闲端口上启动 main()，等待服务就绪后返回基础 URL。
-// 服务随测试进程退出而终止，无需显式关闭。
+// startGateway starts main() on a random free port and returns the base URL once the server is ready.
+// The server dies with the test process; no explicit shutdown needed.
 func startGateway(t *testing.T) string {
 	t.Helper()
 
@@ -44,8 +44,8 @@ func startGateway(t *testing.T) string {
 	}
 }
 
-// TestGatewayCapabilityDegradation 批次 2 端到端验收:空注册表 + 无配置时,
-// 已知能力域挂载但返回 501 降级信封;业务名前缀不挂载。
+// TestGatewayCapabilityDegradation is the batch 2 end-to-end acceptance: with an empty registry + no config,
+// known capability domains stay mounted but return 501 degraded envelopes; business-name prefixes are not mounted.
 func TestGatewayCapabilityDegradation(t *testing.T) {
 	baseURL := startGateway(t)
 
@@ -165,9 +165,9 @@ func TestGatewayHealthz(t *testing.T) {
 	})
 }
 
-// --- 批次 3 e2e:roadmap M1 服务端验收(结构化错误、限流生效) ---
+// --- batch 3 e2e: server-side acceptance of roadmap M1 (structured errors, rate limiting in effect) ---
 
-// envelope 通用信封。
+// envelope is the generic envelope.
 type envelope struct {
 	Error *struct {
 		Code      string `json:"code"`
@@ -178,7 +178,7 @@ type envelope struct {
 	Data    json.RawMessage `json:"data"`
 }
 
-// postJSON 向网关发 JSON 请求并解析信封。
+// postJSON sends a JSON request to the gateway and parses the envelope.
 func postJSON(t *testing.T, baseURL, path, body, bearer string) (int, envelope, http.Header) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, baseURL+path, strings.NewReader(body))
@@ -207,7 +207,7 @@ func postJSON(t *testing.T, baseURL, path, body, bearer string) (int, envelope, 
 	return resp.StatusCode, env, resp.Header
 }
 
-// sessionData 解析会话 data。
+// sessionData parses the session data.
 type e2eSession struct {
 	Account struct {
 		ID    string  `json:"id"`
@@ -228,8 +228,8 @@ func e2eSessionOf(t *testing.T, env envelope) e2eSession {
 	return s
 }
 
-// TestGatewayIdentityFlow M1 全链路(服务端版):游客登录 → 绑定邮箱 → 登出 →
-// 登录 → refresh 轮换 → 重放检测吊销 → 吊销后拒绝;全程错误为结构化 JSON。
+// TestGatewayIdentityFlow is the M1 full chain (server version): guest login -> bind email -> logout ->
+// login -> refresh rotation -> replay detected and revoked -> rejected after revocation; every error is structured JSON.
 func TestGatewayIdentityFlow(t *testing.T) {
 	baseURL := startGateway(t)
 
@@ -244,7 +244,7 @@ func TestGatewayIdentityFlow(t *testing.T) {
 		}
 	})
 
-	// 重新 guest 拿一个会话做绑定(上一子测试会话不跨子测试保存)——直接再登一次
+	// guest again for a fresh session to bind (the previous subtest's session is not carried across subtests) — just log in once more
 	status, env, _ := postJSON(t, baseURL, "/v1/identity/guest", `{"deviceId":"e2e-dev"}`, "")
 	if status != http.StatusOK {
 		t.Fatalf("游客重登失败: %d", status)
@@ -269,7 +269,7 @@ func TestGatewayIdentityFlow(t *testing.T) {
 	})
 
 	t.Run("登出 → 吊销后拒绝", func(t *testing.T) {
-		// 用绑定后的新登录拿会话
+		// take a session from the new post-bind login
 		st, env2, _ := postJSON(t, baseURL, "/v1/identity/login",
 			`{"email":"e2e@b.co","password":"password8","deviceId":"e2e-dev"}`, "")
 		if st != http.StatusOK {
@@ -304,13 +304,13 @@ func TestGatewayIdentityFlow(t *testing.T) {
 		if s2.RefreshToken == s.RefreshToken {
 			t.Fatal("轮换应生成新 refresh")
 		}
-		// 重放旧 refresh → REUSED
+		// replay the old refresh -> REUSED
 		st, env3, _ := postJSON(t, baseURL, "/v1/identity/refresh",
 			`{"refreshToken":"`+s.RefreshToken+`"}`, "")
 		if st != http.StatusUnauthorized || env3.Error == nil || env3.Error.Code != "AUTH_REFRESH_REUSED" {
 			t.Fatalf("重放: %d %+v", st, env3.Error)
 		}
-		// 会话被吊销:新 refresh 死
+		// session revoked: the new refresh is dead
 		st, env4, _ := postJSON(t, baseURL, "/v1/identity/refresh",
 			`{"refreshToken":"`+s2.RefreshToken+`"}`, "")
 		if st != http.StatusUnauthorized || env4.Error == nil || env4.Error.Code != "AUTH_TOKEN_REVOKED" {
@@ -331,11 +331,11 @@ func TestGatewayIdentityFlow(t *testing.T) {
 	})
 }
 
-// TestGatewayLoginRateLimit M1 验收:并发登录限流生效(默认每 IP 10/min)。
+// TestGatewayLoginRateLimit is the M1 acceptance: concurrent logins hit the limiter (default 10/min per IP).
 func TestGatewayLoginRateLimit(t *testing.T) {
 	baseURL := startGateway(t)
 
-	// 前 10 次进入业务路径(401),第 11 次被限流(429 RATE_LIMITED + Retry-After)。
+	// The first 10 requests reach the business path (401), the 11th gets rate limited (429 RATE_LIMITED + Retry-After).
 	var lastHeader http.Header
 	for i := 1; i <= 11; i++ {
 		req, _ := http.NewRequest(http.MethodPost, baseURL+"/v1/identity/login", strings.NewReader(
@@ -371,8 +371,8 @@ func TestGatewayLoginRateLimit(t *testing.T) {
 	}
 }
 
-// TestNewServerTimeouts 审核整改(2026-10-18 表一#3):http.Server 必须显式
-// 读侧超时,慢连接不可无限占用 fd;WriteTimeout 刻意为 0 保 SSE 长写连接。
+// TestNewServerTimeouts is the audit remediation (2026-10-18 table 1 item #3): http.Server must have explicit
+// read-side timeouts so slow connections cannot hold fds forever; WriteTimeout is deliberately 0 to keep SSE long-lived writers.
 func TestNewServerTimeouts(t *testing.T) {
 	srv := newServer("127.0.0.1:0", http.NotFoundHandler())
 	if srv.ReadHeaderTimeout != 10*time.Second {
@@ -392,9 +392,9 @@ func TestNewServerTimeouts(t *testing.T) {
 	}
 }
 
-// TestGatewayBodyTooLarge 审核整改(2026-10-18 表一#2):公开 JSON 端点请求体
-// 超过 MaxBody 上限时必须 400 INVALID_ARGUMENT,且报文为 too large 而非
-// 泛化的 invalid JSON(便于监控区分攻击面与接入方笔误)。
+// TestGatewayBodyTooLarge is the audit remediation (2026-10-18 table 1 item #2): when a public JSON endpoint's request body
+// exceeds the MaxBody cap it must get 400 INVALID_ARGUMENT, and the payload must say too large rather than a
+// generic invalid JSON (lets monitoring tell an attack surface apart from an integrator typo).
 func TestGatewayBodyTooLarge(t *testing.T) {
 	baseURL := startGateway(t)
 
@@ -408,10 +408,10 @@ func TestGatewayBodyTooLarge(t *testing.T) {
 	}
 }
 
-// TestConsentFromEnv consent 组装配(realname.md v1.1,F31):全部未设置 =
-// 未开启(Consent nil,端点 501 能力关闭);显式开关 = 纯缺省阈值;阈值变量
-// 非空即开启且法域值生效(显式 0 也开启 = 无 DENIED 档)。非法数值走
-// log.Fatalf 在启动路径拒绝起服(与 loadConfig 同法,不在本测覆盖)。
+// TestConsentFromEnv covers consent group assembly (realname.md v1.1, F31): all unset =
+// not enabled (Consent nil, endpoints 501 capability off); an explicit switch = pure default thresholds; a non-empty threshold
+// variable enables it and the jurisdiction value takes effect (an explicit 0 also enables = no DENIED tier). Invalid values go through
+// log.Fatalf and refuse to start on the startup path (same as loadConfig; not covered in this test).
 func TestConsentFromEnv(t *testing.T) {
 	for _, k := range []string{"COURIER_REALNAME_CONSENT", "COURIER_REALNAME_CONSENT_MINIMUM_AGE",
 		"COURIER_REALNAME_CONSENT_DIGITAL_CONSENT_AGE", "COURIER_REALNAME_CONSENT_ADULT_AGE",

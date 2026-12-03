@@ -162,8 +162,8 @@ jobs:
           contents: $2
           EOF
           }
-          # TS 三端是零依赖源码分发(无 npm 包元数据,接入按复制 src/),
-          # nightly 以源码 tarball 分发并如实注明——不造 npm 包面。
+          # The three TS ports are zero-dep source distributions (no npm package metadata; integration means copying src/),
+          # so nightly ships them as source tarballs and says so plainly -- no npm package surface is invented.
           for sdk in cocos miniprogram laybox; do
             stage=$(mktemp -d)/$sdk
             mkdir -p "$stage"
@@ -171,13 +171,13 @@ jobs:
             build_info "$stage" "src/ (TypeScript source), README.md"
             tar -C "$(dirname "$stage")" -czf "dist/courier-nightly-$sdk-src.tar.gz" "$sdk"
           done
-          # UE:header-only ISO C++17 源码头三个 include 面(contract/core/service)。
+          # UE: header-only ISO C++17 source, three include surfaces (contract/core/service).
           stage=$(mktemp -d)/courier-ue
           mkdir -p "$stage"
           cp -r sdks/ue/contract sdks/ue/core sdks/ue/service sdks/ue/README.md "$stage/"
           build_info "$stage" "contract/ core/ service/ (ISO C++17 headers), README.md"
           tar -C "$(dirname "$stage")" -czf dist/courier-nightly-ue-src.tar.gz courier-ue
-          # Godot:GDScript 源码 + 契约镜像(project.godot/tests 属仓内测试工程,不随包)。
+          # Godot: GDScript source + contract mirror (project.godot/tests belong to the in-repo test project and are not packaged).
           stage=$(mktemp -d)/courier-godot
           mkdir -p "$stage"
           cp -r sdks/godot/src sdks/godot/contract sdks/godot/README.md "$stage/"

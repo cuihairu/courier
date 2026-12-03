@@ -1,8 +1,8 @@
-// 批次 7 验收:RealNameService 与 realname.md 契约 wire 对齐——
-// 提交/状态/时段/额度四端点、501 能力关闭转 null(不进报错路径)、
-// 脱敏口径(RealNameMask)与 S2S 不封装红线(编译面由 packcheck 守)。
-// consent 组 v1.1(F31):申报/状态/VPC 三端点投影,出生日期只在传输链
-// (wire 断言 birthDate 进请求体后即弃),consent/s2s/* 同 S2S 红线不封装。
+// Batch 7 acceptance: RealNameService aligned with the realname.md contract wire -
+// the submit/status/curfew/charge-check four endpoints, 501 capability-disabled -> null (no error path entered),
+// the masking conventions (RealNameMask) and the S2S no-wrapping red line (the compile-time face guarded by packcheck).
+// consent group v1.1 (F31): the declare/status/VPC three-endpoint projection, the birth date exists only in the transport chain
+// (asserted in the wire body, then discarded), and consent/s2s/* keep the S2S no-wrapping red line.
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -60,7 +60,7 @@ namespace Courier.ServiceTests
                 CancellationToken.None);
 
             Assert.Equal("REJECTED", status.State);
-            Assert.Null(status.IsMinor); // 仅 VERIFIED 下发
+            Assert.Null(status.IsMinor); // only VERIFIED carries it
         }
 
         [Fact]
@@ -120,7 +120,7 @@ namespace Courier.ServiceTests
 
             var status = await svc.RealName.StatusAsync(CancellationToken.None);
 
-            Assert.Null(status); // 契约:查询返回「未启用」,接入方隐藏 UI
+            Assert.Null(status); // contract: the query returns "disabled", the caller hides the UI
         }
 
         [Fact]
@@ -144,7 +144,7 @@ namespace Courier.ServiceTests
         public async Task OtherErrors_StillThrow()
         {
             var (svc, transport) = NewServices();
-            // RATE_LIMITED retryable=true:L2 默认重试策略 MaxAttempts=3,三档全入队。
+            // RATE_LIMITED retryable=true: the L2 default retry policy is MaxAttempts=3, so all three tiers are enqueued.
             for (var i = 0; i < 3; i++)
             {
                 transport.EnqueueJson(429, Fixtures.Failure("RATE_LIMITED", "slow down", true),
@@ -155,13 +155,13 @@ namespace Courier.ServiceTests
                 () => svc.RealName.SubmitAsync("张三", "110101199001011234",
                     CancellationToken.None));
 
-            Assert.Equal("RATE_LIMITED", ex.Error.WireCode); // 只有能力关闭走 null
-            Assert.Equal(4, transport.Requests.Count); // 1 建会话 + 3 次核验(重试打满)
+            Assert.Equal("RATE_LIMITED", ex.Error.WireCode); // only capability-disabled goes to null
+            Assert.Equal(4, transport.Requests.Count); // 1 session build + 3 verification calls (retries exhausted)
         }
     }
 
-    // consent 组(契约 v1.1,F31):只测客户端投影(嵌套面 RealName.Consent 三方法),
-    // 网关侧状态机/幂等细节不在此复制。
+    // consent group (contract v1.1, F31): testing only the client-side projection (the nested RealName.Consent three methods),
+    // gateway-side state-machine/idempotency details are not replicated here.
     public class RealNameConsentTests
     {
         static (CourierServices, FakeTransport) NewServices()
@@ -180,7 +180,7 @@ namespace Courier.ServiceTests
         public async Task ConsentStatus_WireAndParse_FieldsOnlyInState()
         {
             var (svc, transport) = NewServices();
-            // GRANTED 态:declaredAt/grantedAt 下发,revokedAt/requestExpiresAt 缺省。
+            // GRANTED state: declaredAt/grantedAt are emitted, revokedAt/requestExpiresAt are absent.
             transport.EnqueueJson(200, Fixtures.Success(
                 "{\"state\":\"GRANTED\"," +
                 "\"declaredAt\":\"2026-10-17T10:00:00.000Z\"," +
@@ -195,15 +195,15 @@ namespace Courier.ServiceTests
             Assert.Equal("GRANTED", status.State);
             Assert.Equal("2026-10-17T10:00:00.000Z", status.DeclaredAt);
             Assert.Equal("2026-10-18T09:00:00.000Z", status.GrantedAt);
-            Assert.Null(status.RevokedAt);      // 只在 REVOKED 态下发
-            Assert.Null(status.RequestExpiresAt); // 只在 PENDING_PARENT 态下发
+            Assert.Null(status.RevokedAt);      // only emitted in the REVOKED state
+            Assert.Null(status.RequestExpiresAt); // only emitted in the PENDING_PARENT state
         }
 
         [Fact]
         public async Task DeclareAge_WireBirthDateInBody_RespondsWithVerdict()
         {
             var (svc, transport) = NewServices();
-            // 申报即判定:响应 data = 同意状态(六态原样下发,SDK 不推断)。
+            // declaring the age is the verdict: the response data = the consent status (the six states emitted verbatim, the SDK infers nothing).
             transport.EnqueueJson(200, Fixtures.Success(
                 "{\"state\":\"PENDING_PARENT\"," +
                 "\"declaredAt\":\"2026-10-17T10:00:00.000Z\"," +
@@ -215,7 +215,7 @@ namespace Courier.ServiceTests
             var req = transport.Requests.Last();
             Assert.Equal("POST", req.Method);
             Assert.Equal("https://api.example.com/v1/realname/consent/declare-age", req.Url);
-            // 红线:出生日期只进这一次请求体,SDK 不缓存(无后续引用可断言)。
+            // red line: the birth date enters only this one request body, the SDK does not cache it (no later reference to assert).
             Assert.Equal("{\"birthDate\":\"2015-06-20\"}", req.JsonBody);
             Assert.Equal("PENDING_PARENT", status.State);
             Assert.Equal("2026-10-17T10:00:00.000Z", status.DeclaredAt);
@@ -236,7 +236,7 @@ namespace Courier.ServiceTests
             Assert.Equal("POST", req.Method);
             Assert.Equal(
                 "https://api.example.com/v1/realname/consent/parent-consent/request", req.Url);
-            Assert.Equal("{}", req.JsonBody); // 契约固定空体
+            Assert.Equal("{}", req.JsonBody); // contract-fixed empty body
             Assert.Equal("req_1", request.RequestId);
             Assert.Equal("2026-10-17T22:00:00.000Z", request.RequestExpiresAt);
         }
@@ -256,21 +256,21 @@ namespace Courier.ServiceTests
             Assert.Null(await svc.RealName.Consent.DeclareAgeAsync("2015-06-20",
                 CancellationToken.None));
             Assert.Null(await svc.RealName.Consent.RequestParentConsentAsync(
-                CancellationToken.None)); // 契约:查询返回「未启用」,接入方隐藏年龄门 UI
+                CancellationToken.None)); // contract: the query returns "disabled", the caller hides the age-gate UI
         }
 
         [Fact]
         public async Task ConsentOtherErrors_StillThrow()
         {
             var (svc, transport) = NewServices();
-            // COMMON_INVALID_ARGUMENT 不可重试,单档响应即抛(不走 501 降级)。
+            // COMMON_INVALID_ARGUMENT is not retryable, thrown on the single response (no 501 degradation).
             transport.EnqueueJson(400, Fixtures.Failure("COMMON_INVALID_ARGUMENT",
                 "bad birthDate", false));
 
             var ex = await Assert.ThrowsAsync<CourierException>(
                 () => svc.RealName.Consent.DeclareAgeAsync("bad", CancellationToken.None));
 
-            Assert.Equal("COMMON_INVALID_ARGUMENT", ex.Error.WireCode); // 只有能力关闭走 null
+            Assert.Equal("COMMON_INVALID_ARGUMENT", ex.Error.WireCode); // only capability-disabled goes to null
         }
     }
 
@@ -291,7 +291,7 @@ namespace Courier.ServiceTests
         [InlineData("110101199001011234", "110***********1234")]
         [InlineData("11010120150620123X", "110***********123X")]
         [InlineData("12345678", "123*5678")]
-        [InlineData("1234567", "*******")] // <8 位:全文 *,不回显原文段
+        [InlineData("1234567", "*******")] // fewer than 8 digits: mask everything, never echo the raw segment
         [InlineData("", "")]
         [InlineData(null, "")]
         public void MaskIdNumber_First3Last4(string id, string want)

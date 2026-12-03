@@ -1,5 +1,5 @@
-// M3 Branding 测试:service 透传解析(version + ExtensionData)/匿名请求/501 → null/
-// 重拉判据;UI 包 BrandingCatalog 兜底链与热切换(纯 C# 件,契约「兜底规则」)。
+// M3 Branding tests: service pass-through parsing (version + ExtensionData) / anonymous request / 501 -> null /
+// refetch criteria; the UI-package BrandingCatalog fallback chain and hot switching (a pure C# piece, contract "fallback rules").
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -40,11 +40,11 @@ namespace Courier.ServiceTests
 
             var req = transport.Requests.Last();
             Assert.Equal("https://api.example.com/v1/app/branding", req.Url);
-            Assert.False(req.Headers.ContainsKey("Authorization")); // 匿名可:登录页就要显示品牌
+            Assert.False(req.Headers.ContainsKey("Authorization")); // anonymous is allowed: the branding must show on the login page
             Assert.Equal(3, dto.Version);
             Assert.Same(dto, svc.Branding.Cached);
             Assert.Equal("示例互娱", (string)dto.Fields["companyName"]);
-            Assert.Equal("#4C8DFF", (string)dto.Fields["theme"]["primaryColor"]); // 业务字段透传
+            Assert.Equal("#4C8DFF", (string)dto.Fields["theme"]["primaryColor"]); // business fields pass through
             Assert.Equal("联系客服", (string)dto.Fields["supportEntry"]["label"]);
         }
 
@@ -57,7 +57,7 @@ namespace Courier.ServiceTests
             var dto = await svc.Branding.FetchAsync(CancellationToken.None);
 
             Assert.Equal(0, dto.Version);
-            Assert.True(dto.Fields == null || dto.Fields.Count == 0); // 空物料非错误
+            Assert.True(dto.Fields == null || dto.Fields.Count == 0); // empty material is not an error
         }
 
         [Fact]
@@ -69,7 +69,7 @@ namespace Courier.ServiceTests
 
             var dto = await svc.Branding.FetchAsync(CancellationToken.None);
 
-            Assert.Null(dto); // 契约:未启用态,UI 全默认
+            Assert.Null(dto); // contract: not enabled, all UI defaults
             Assert.Null(svc.Branding.Cached);
         }
 
@@ -77,13 +77,13 @@ namespace Courier.ServiceTests
         public async Task NeedsRefetch_ByEventVersion()
         {
             var (svc, transport) = NewServices();
-            Assert.True(svc.Branding.NeedsRefetch(1)); // 从未拉到 → 重拉
+            Assert.True(svc.Branding.NeedsRefetch(1)); // never fetched -> refetch
 
             transport.EnqueueJson(200, Fixtures.Success("{\"version\":5,\"companyName\":\"x\"}"));
             await svc.Branding.FetchAsync(CancellationToken.None);
 
-            Assert.False(svc.Branding.NeedsRefetch(5)); // 相同即忽略(不重渲染)
-            Assert.True(svc.Branding.NeedsRefetch(6));  // 不同 → 重拉热切换
+            Assert.False(svc.Branding.NeedsRefetch(5)); // the same version is ignored (no re-render)
+            Assert.True(svc.Branding.NeedsRefetch(6));  // different -> refetch and hot-switch
         }
     }
 
@@ -93,7 +93,7 @@ namespace Courier.ServiceTests
         public void Fallbacks_WhenNeverApplied()
         {
             ResetCatalog();
-            Assert.Equal(-1, BrandingCatalog.Version); // 从未应用
+            Assert.Equal(-1, BrandingCatalog.Version); // never applied
             Assert.Equal(BrandingCatalog.DefaultCompanyName, BrandingCatalog.GetCompanyName());
             Assert.Equal(BrandingCatalog.DefaultPrimaryColor, BrandingCatalog.GetPrimaryColor());
             Assert.Equal(BrandingCatalog.DefaultSupportLabel, BrandingCatalog.GetSupportLabel());
@@ -108,18 +108,18 @@ namespace Courier.ServiceTests
             BrandingCatalog.Apply(first);
             Assert.Equal(1, BrandingCatalog.Version);
             Assert.Equal("示例互娱", BrandingCatalog.GetCompanyName());
-            Assert.Equal(BrandingCatalog.DefaultPrimaryColor, BrandingCatalog.GetPrimaryColor()); // 缺失字段仍兜底
+            Assert.Equal(BrandingCatalog.DefaultPrimaryColor, BrandingCatalog.GetPrimaryColor()); // an absent field still falls back
 
-            BrandingCatalog.Apply(first); // 同 version:忽略(不重渲染)
+            BrandingCatalog.Apply(first); // same version: ignored (no re-render)
             Assert.Equal(1, BrandingCatalog.Version);
 
             var second = Parse(2, "{\"version\":2,\"theme\":{\"primaryColor\":\"#111111\"}}");
-            BrandingCatalog.Apply(second); // 热切换
+            BrandingCatalog.Apply(second); // hot switch
             Assert.Equal(2, BrandingCatalog.Version);
             Assert.Equal("#111111", BrandingCatalog.GetPrimaryColor());
             Assert.Equal(BrandingCatalog.DefaultCompanyName, BrandingCatalog.GetCompanyName());
 
-            BrandingCatalog.Apply(null); // null:忽略
+            BrandingCatalog.Apply(null); // null: ignored
             Assert.Equal(2, BrandingCatalog.Version);
         }
 
@@ -133,7 +133,7 @@ namespace Courier.ServiceTests
             Assert.Equal("https://s.example", BrandingCatalog.GetSupportUrl());
 
             string entry;
-            Assert.False(BrandingCatalog.TryGetString("supportEntry", out entry)); // 对象不是字符串
+            Assert.False(BrandingCatalog.TryGetString("supportEntry", out entry)); // an object is not a string
             Assert.Null(entry);
             Assert.False(BrandingCatalog.TryGetString("missing", out entry));
         }
@@ -145,7 +145,7 @@ namespace Courier.ServiceTests
 
         static void ResetCatalog()
         {
-            BrandingCatalog.Apply(new BrandingDto { Version = -1 }); // 重置为未应用
+            BrandingCatalog.Apply(new BrandingDto { Version = -1 }); // reset to not applied
         }
     }
 }

@@ -66,9 +66,9 @@ type Provider struct {
 	codes  map[string]*Code
 	ledger []ledgerEvent
 
-	// inflight 按码登记交付中的信号量:grantHook 在锁外执行期间,同码并发
-	// 兑换在此等待、定局后重查——与原锁内执行的外部可观察行为一致;钩子
-	// 本身零锁,可安全回调本 Provider(审核 2026-11-12 P1)。
+	// inflight registers per-code in-delivery semaphores: while the grantHook runs outside the lock, concurrent redemptions of the same code
+	// wait here and re-check after the outcome — externally observable behavior matches the original in-lock execution; the hook
+	// itself holds zero locks and can safely call back into this provider (audit 2026-11-12 P1).
 	inflight map[string]chan struct{}
 }
 
@@ -113,7 +113,7 @@ func (p *Provider) Register(value, grant string, maxRedemptions int) error {
 	return nil
 }
 
-// redeemLocked 账本投影:同账号重复 → repeated;计数已达 → exhausted。
+// redeemLocked ledger projection: same account again → repeated; count reached → exhausted.
 func (p *Provider) redeemLocked(accountID, value string) (redeemDTO, bool, bool) {
 	c, ok := p.codes[value]
 	if !ok {
@@ -139,11 +139,11 @@ func (p *Provider) redeemLocked(accountID, value string) (redeemDTO, bool, bool)
 	return redeemDTO{Code: value, Grant: c.Grant}, true, false
 }
 
-// Redeem 兑换(幂等:同账号同码重复 = 同结果,不二次发放)。
-// grantHook 在锁外执行(审核 2026-11-12 P1:原实现持 p.mu 调接入方代码,
-// 钩子回调本 Provider 即自锁死锁)。同码并发经 inflight 信号串行化:后到者
-// 等待交付定局后整轮重查——先到成功则幂等返回 repeated、先到失败由后到者
-// 接手,与原锁内执行的外部可观察行为一致。
+// Redeem redemption (idempotent: the same account redeeming the same code again = the same result, no second grant).
+// The grantHook runs outside the lock (audit 2026-11-12 P1: the original implementation called integrator code while holding p.mu,
+// so a hook calling back into this provider self-deadlocked). Concurrent redemptions of the same code are serialized via the inflight signal: latecomers
+// wait for the delivery outcome and re-run the whole check — if the first arrival succeeded they idempotently get repeated; if it failed a latecomer
+// takes over, matching the original in-lock execution's externally observable behavior.
 func (p *Provider) Redeem(accountID, value string) (redeemDTO, error) {
 	for {
 		p.mu.Lock()
@@ -161,7 +161,7 @@ func (p *Provider) Redeem(accountID, value string) (redeemDTO, error) {
 			return out, nil
 		}
 		if f, busy := p.inflight[value]; busy {
-			// 同码交付进行中:等定局后重查(钩子在锁外执行期间)。
+			// Same-code delivery in progress: wait for the outcome and re-check (while the hook runs outside the lock).
 			p.mu.Unlock()
 			<-f
 			continue

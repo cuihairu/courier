@@ -1,9 +1,9 @@
-// consent 组验收(realname.md v1.1,F31;冻结清单步骤 3 网关侧):
-// 默认关闭 501(能力关闭语义,不进报错路径);六态状态机与防回拨(仅趋严生效);
-// VPC 请求 TTL 幂等(未过期同 requestId,过期换新);S2S 判定面(Provider 运维
-// 通道,玩家凭证不可见,契约外);审计五事件(账号维度,出生日期永不进事件);
-// SSE realname.consent.updated 仅状态迁移时推送;同意记录与身份数据分存储
-// (未核验账号可独立走 consent 全流程)。
+// Consent group acceptance (realname.md v1.1, F31; frozen checklist step 3, gateway side):
+// off-by-default 501 (capability-off semantics, never in the error path); the six-state machine and anti-rollback (only tightening applies);
+// VPC request TTL idempotency (same requestId while unexpired, renewed once expired); the S2S decision face (provider ops
+// channel, player credentials invisible, outside the contract); five audit events (account-level, the birth date never enters events);
+// SSE realname.consent.updated pushed only on state transitions; consent records stored separately from identity data
+// (an unverified account can run the full consent flow independently).
 package warden
 
 import (
@@ -18,10 +18,10 @@ import (
 	"github.com/cuihairu/courier/gateway/audit"
 )
 
-// 基准时钟(与 warden_test.go 同点):2026-10-08 周四 15:00。
+// Base clock (the same point as warden_test.go): 2026-10-08, Thursday 15:00.
 var consentNow = time.Date(2026, 10, 8, 15, 0, 0, 0, time.UTC)
 
-// consentClock 可推进时钟(VPC TTL 过期/换新断言用)。
+// consentClock an advanceable clock (for VPC TTL expiry/renewal assertions).
 type consentClock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -37,7 +37,7 @@ func (c *consentClock) Advance(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
-// consentProbe 审计 + SSE 双桩:AuditSink 直通,notify 记 "type|state"。
+// consentProbe audit + SSE double stub: AuditSink passes through; notify records "type|state".
 type consentProbe struct {
 	mu     sync.Mutex
 	events []audit.AuditEvent
@@ -98,7 +98,7 @@ func cget(t *testing.T, h http.Handler, path, token string) (int, consentEnvelop
 	return cdo(t, h, req)
 }
 
-// consentStatusView status DTO 镜像(测试侧;与 wire 字段一一对应)。
+// consentStatusView a test-side mirror of the status DTO (fields map one-to-one onto the wire).
 type consentStatusView struct {
 	State            string  `json:"state"`
 	DeclaredAt       *string `json:"declaredAt"`
@@ -126,7 +126,7 @@ func newConsentWarden(clock func() time.Time, cfg *ConsentConfig, probe *consent
 		Consent: cfg, AuditSink: probe, Notify: probe.notify})
 }
 
-// declare 助手:POST declare-age 并解码 status 视图。
+// declare helper: POST declare-age and decode the status view.
 func declare(t *testing.T, w *Warden, birthDate string) (int, consentStatusView) {
 	t.Helper()
 	code, env := cpost(t, w, "/v1/realname/consent/declare-age", "player",
@@ -140,7 +140,7 @@ func consentGet(t *testing.T, w *Warden) (int, consentStatusView) {
 	return code, decodeConsentStatus(t, env)
 }
 
-// verdict 助手:S2S 判定(grant/deny/revoke),接入方服务端凭证。
+// verdict helper: S2S verdict (grant/deny/revoke) with the integrator server credential.
 func verdict(t *testing.T, w *Warden, action, accountID string) (int, consentStatusView) {
 	t.Helper()
 	code, env := cpost(t, w, "/v1/realname/consent/s2s/"+action, "s2s-secret",
@@ -148,7 +148,7 @@ func verdict(t *testing.T, w *Warden, action, accountID string) (int, consentSta
 	return code, decodeConsentStatus(t, env)
 }
 
-// verdictCode 只回状态码(400 等错误响应无 data,不走解码)。
+// verdictCode returns only the status code (error responses like 400 carry no data, so no decoding).
 func verdictCode(t *testing.T, w *Warden, action, accountID string) int {
 	t.Helper()
 	code, _ := cpost(t, w, "/v1/realname/consent/s2s/"+action, "s2s-secret",
@@ -156,10 +156,10 @@ func verdictCode(t *testing.T, w *Warden, action, accountID string) int {
 	return code
 }
 
-const consentAcc = "acc_1" // newAuthW 固定账号
+const consentAcc = "acc_1" // the account fixed by newAuthW
 
 func TestConsentDisabled_501(t *testing.T) {
-	w := newWarden(fixedClock(consentNow), "s2s-secret") // 无 Consent 配置 = 能力关闭
+	w := newWarden(fixedClock(consentNow), "s2s-secret") // no Consent config = capability off
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodGet, "/v1/realname/consent/status", ""},
 		{http.MethodPost, "/v1/realname/consent/declare-age", `{"birthDate":"2016-03-01"}`},
@@ -199,11 +199,11 @@ func TestConsentDeclare_Verdicts(t *testing.T) {
 			if code != http.StatusOK || got.State != tc.want {
 				t.Fatalf("declare(%s) = %d %+v, want %s", tc.birthDate, code, got, tc.want)
 			}
-			// 申报即得判定:declaredAt 同响应下发。
+			// The declaration immediately yields the verdict: declaredAt is delivered in the same response.
 			if got.DeclaredAt == nil || *got.DeclaredAt != "2026-10-08T15:00:00.000Z" {
 				t.Errorf("declaredAt = %v, want 申报时刻", got.DeclaredAt)
 			}
-			// 判定经 200 载荷,零新增错误码。
+			// The verdict arrives in the 200 payload with zero new error codes.
 			if got.GrantedAt != nil || got.RevokedAt != nil || got.RequestExpiresAt != nil {
 				t.Errorf("非本态时间戳不应下发:%+v", got)
 			}
@@ -212,13 +212,13 @@ func TestConsentDeclare_Verdicts(t *testing.T) {
 }
 
 func TestConsentDeclare_MinimumAgeDenied(t *testing.T) {
-	// minimumAge 归 Provider 配置(契约 v1.1「法域中立」):低于下限恒 DENIED。
+	// minimumAge belongs to provider config (contract v1.1 "jurisdiction-neutral"): below the lower bound is always DENIED.
 	w := newConsentWarden(newConsentClock(consentNow).Now, &ConsentConfig{MinimumAge: 8}, &consentProbe{})
-	code, got := declare(t, w, "2022-01-01") // 4 岁
+	code, got := declare(t, w, "2022-01-01") // 4 years old
 	if code != http.StatusOK || got.State != "DENIED" {
 		t.Fatalf("4 岁(min 8)= %d %s, want DENIED", code, got.State)
 	}
-	// 边界:恰好下限生日当天不算「低于」→ 走正常分档(8 岁 <13 → PENDING_PARENT)。
+	// Boundary: the lower bound's birthday itself does not count as "below" → the normal banding applies (8 years old <13 → PENDING_PARENT).
 	w2 := newConsentWarden(newConsentClock(consentNow).Now, &ConsentConfig{MinimumAge: 8}, &consentProbe{})
 	code, got = declare(t, w2, "2018-10-08")
 	if code != http.StatusOK || got.State != "PENDING_PARENT" {
@@ -228,7 +228,7 @@ func TestConsentDeclare_MinimumAgeDenied(t *testing.T) {
 
 func TestConsentDeclare_BirthDateEdges(t *testing.T) {
 	w := newConsentWarden(newConsentClock(consentNow).Now, &ConsentConfig{}, &consentProbe{})
-	for _, bad := range []string{``, `2016/03/01`, `not-a-date`, `2027-01-01` /*未来*/} {
+	for _, bad := range []string{``, `2016/03/01`, `not-a-date`, `2027-01-01` /* future */} {
 		body := `{"birthDate":"` + bad + `"}`
 		code, env := cpost(t, w, "/v1/realname/consent/declare-age", "player", body)
 		if code != http.StatusBadRequest || env.Error == nil ||
@@ -236,12 +236,12 @@ func TestConsentDeclare_BirthDateEdges(t *testing.T) {
 			t.Errorf("birthDate %q = %d, want 400 COMMON_INVALID_ARGUMENT", bad, code)
 		}
 	}
-	// 匿名 401 由真实认证栈承载(e2e conformance consent 场景断言);
-	// 本文件测试中间件恒注入身份,走不到 401。
+	// Anonymous 401 is carried by the real auth stack (asserted by the e2e conformance consent scenarios);
+	// this file's test middleware always injects an identity, so 401 is unreachable here.
 }
 
-// TestConsentDeclare_RatchetOnlyTightens 防回拨(契约 v1.1:成年→未成年可,反向
-// 不行;纠错走运维面)。场景链在同一 warden 内按趋严方向推进。
+// TestConsentDeclare_RatchetOnlyTightens anti-rollback (contract v1.1: adult→minor is allowed, the reverse
+// is not; corrections go through the ops face). The scenario chain advances in the tightening direction within one warden.
 func TestConsentDeclare_RatchetOnlyTightens(t *testing.T) {
 	t.Run("ADULT→未成年生效,回申报成年不生效", func(t *testing.T) {
 		cc := newConsentClock(consentNow)
@@ -250,15 +250,15 @@ func TestConsentDeclare_RatchetOnlyTightens(t *testing.T) {
 		if code, got := declare(t, w, "1990-01-01"); code != 200 || got.State != "ADULT" {
 			t.Fatalf("declare adult = %d %s", code, got.State)
 		}
-		code, got := declare(t, w, "2016-03-01") // 趋严:ADULT(0)→PENDING_PARENT(2)
+		code, got := declare(t, w, "2016-03-01") // tightening: ADULT(0) → PENDING_PARENT(2)
 		if code != 200 || got.State != "PENDING_PARENT" {
 			t.Fatalf("declare minor after adult = %d %s, want 生效", code, got.State)
 		}
-		code, got = declare(t, w, "1990-01-01") // 放宽:不生效
+		code, got = declare(t, w, "1990-01-01") // loosening: no effect
 		if code != 200 || got.State != "PENDING_PARENT" {
 			t.Fatalf("declare adult after pending = %d %s, want 不生效", code, got.State)
 		}
-		// declaredAt 保持首次申报时刻(放宽申报不留痕)。
+		// declaredAt keeps the first declaration time (a loosening declaration leaves no trace).
 		if got.DeclaredAt == nil || *got.DeclaredAt != "2026-10-08T15:00:00.000Z" {
 			t.Errorf("declaredAt = %v, want 首次申报时刻", got.DeclaredAt)
 		}
@@ -290,7 +290,7 @@ func TestConsentDeclare_RatchetOnlyTightens(t *testing.T) {
 		if code, got := declare(t, w, "2016-03-01"); code != 200 || got.State != "PENDING_PARENT" {
 			t.Fatalf("declare 10 岁 = %d %s", code, got.State)
 		}
-		code, got := declare(t, w, "2022-01-01") // 4 岁:DENIED 更严
+		code, got := declare(t, w, "2022-01-01") // 4 years old: DENIED is stricter
 		if code != 200 || got.State != "DENIED" {
 			t.Fatalf("declare 4 岁 after pending = %d %s, want DENIED", code, got.State)
 		}
@@ -341,7 +341,7 @@ func TestConsentRequest_IdempotentWithinTTL(t *testing.T) {
 	if r1.RequestID == "" {
 		t.Fatal("requestId 为空")
 	}
-	// TTL 缺省 72h:到期点 = 申报后 72 小时。
+	// TTL defaults to 72h: the expiry point = 72 hours after the declaration.
 	if r1.RequestExpiresAt != "2026-10-11T15:00:00.000Z" {
 		t.Errorf("requestExpiresAt = %q, want 2026-10-11T15:00:00.000Z", r1.RequestExpiresAt)
 	}
@@ -350,11 +350,11 @@ func TestConsentRequest_IdempotentWithinTTL(t *testing.T) {
 		r2.RequestExpiresAt != r1.RequestExpiresAt {
 		t.Errorf("未过期重发 = %+v, want 幂等同请求 %+v", r2, r1)
 	}
-	cc.Advance(70 * time.Hour) // 71h < 72h,仍幂等
+	cc.Advance(70 * time.Hour) // 71h < 72h, still idempotent
 	if r3 := requestOnce(t); r3.RequestID != r1.RequestID {
 		t.Errorf("71h 重发 = %+v, want 同 requestId", r3)
 	}
-	cc.Advance(2 * time.Hour) // 73h > 72h,过期换新
+	cc.Advance(2 * time.Hour) // 73h > 72h, expired and renewed
 	r4 := requestOnce(t)
 	if r4.RequestID == "" || r4.RequestID == r1.RequestID {
 		t.Errorf("过期后 = %+v, want 新 requestId(≠%s)", r4, r1.RequestID)
@@ -364,8 +364,8 @@ func TestConsentRequest_IdempotentWithinTTL(t *testing.T) {
 	}
 }
 
-// TestConsentRequest_OnlyFromPendingParent 非 PENDING_PARENT 一律 400
-// (现有码 COMMON_INVALID_ARGUMENT,零新增错误码)。
+// TestConsentRequest_OnlyFromPendingParent non-PENDING_PARENT is always 400
+// (existing code COMMON_INVALID_ARGUMENT, zero new error codes).
 func TestConsentRequest_OnlyFromPendingParent(t *testing.T) {
 	mk := func(t *testing.T, setup func(*Warden)) *Warden {
 		t.Helper()
@@ -403,7 +403,7 @@ func TestConsentVerdict_S2SLifecycle(t *testing.T) {
 		probe := &consentProbe{}
 		w := newConsentWarden(cc.Now, &ConsentConfig{}, probe)
 		declare(t, w, "2016-03-01")
-		// 先有在途请求:grant 后应清(PENDING_PARENT 之外不下发 requestExpiresAt)。
+		// An in-flight request first: it should be cleared after grant (requestExpiresAt is delivered only while PENDING_PARENT).
 		if code, env := cpost(t, w, "/v1/realname/consent/parent-consent/request", "player", "{}"); code != 200 {
 			t.Fatalf("request = %d %v", code, env.Error)
 		}
@@ -417,7 +417,7 @@ func TestConsentVerdict_S2SLifecycle(t *testing.T) {
 		if got.RequestExpiresAt != nil {
 			t.Errorf("GRANTED 下不应有 requestExpiresAt:%+v", got)
 		}
-		// 幂等:重复 grant 不迁移不覆盖 grantedAt。
+		// Idempotent: a repeated grant neither transitions nor overwrites grantedAt.
 		code, got2 := verdict(t, w, "grant", consentAcc)
 		if code != 200 || got2.State != "GRANTED" || got2.GrantedAt == nil ||
 			*got2.GrantedAt != *got.GrantedAt {
@@ -434,7 +434,7 @@ func TestConsentVerdict_S2SLifecycle(t *testing.T) {
 	})
 	t.Run("GRANTED → revoke → REVOKED", func(t *testing.T) {
 		w := newConsentWarden(newConsentClock(consentNow).Now, &ConsentConfig{}, &consentProbe{})
-		declare(t, w, "2011-06-15") // 15 岁 → GRANTED
+		declare(t, w, "2011-06-15") // 15 years old → GRANTED
 		code, got := verdict(t, w, "revoke", consentAcc)
 		if code != 200 || got.State != "REVOKED" {
 			t.Fatalf("revoke = %d %+v", code, got)
@@ -453,7 +453,7 @@ func TestConsentVerdict_S2SLifecycle(t *testing.T) {
 		}
 	})
 	t.Run("适用性边界", func(t *testing.T) {
-		// grant:DENIED 可翻案(运维面);UNDECLARED/ADULT 不可。
+		// grant: DENIED can be reversed (ops face); UNDECLARED/ADULT cannot.
 		w := newConsentWarden(newConsentClock(consentNow).Now,
 			&ConsentConfig{MinimumAge: 8}, &consentProbe{})
 		declare(t, w, "2022-01-01") // DENIED
@@ -468,7 +468,7 @@ func TestConsentVerdict_S2SLifecycle(t *testing.T) {
 		if code := verdictCode(t, w2, "grant", consentAcc); code != http.StatusBadRequest {
 			t.Errorf("grant on ADULT = %d, want 400", code)
 		}
-		// deny:GRANTED 下应走 revoke;DENIED 幂等。
+		// deny: under GRANTED revoke should be used; DENIED is idempotent.
 		w3 := newConsentWarden(newConsentClock(consentNow).Now, &ConsentConfig{}, &consentProbe{})
 		declare(t, w3, "2011-06-15") // GRANTED
 		if code := verdictCode(t, w3, "deny", consentAcc); code != http.StatusBadRequest {
@@ -480,7 +480,7 @@ func TestConsentVerdict_S2SLifecycle(t *testing.T) {
 		if code, got := verdict(t, w4, "deny", consentAcc); code != 200 || got.State != "DENIED" {
 			t.Errorf("deny on DENIED = %d %s, want 幂等", code, got.State)
 		}
-		// revoke:UNDECLARED/ADULT/DENIED 不可;REVOKED 幂等。
+		// revoke: UNDECLARED/ADULT/DENIED cannot; REVOKED is idempotent.
 		w5 := newConsentWarden(newConsentClock(consentNow).Now,
 			&ConsentConfig{MinimumAge: 8}, &consentProbe{})
 		if code := verdictCode(t, w5, "revoke", consentAcc); code != http.StatusBadRequest {
@@ -490,7 +490,7 @@ func TestConsentVerdict_S2SLifecycle(t *testing.T) {
 		if code := verdictCode(t, w5, "revoke", consentAcc); code != http.StatusBadRequest {
 			t.Errorf("revoke on ADULT = %d, want 400", code)
 		}
-		declare(t, w5, "2016-03-01") // ADULT→趋严 PENDING_PARENT
+		declare(t, w5, "2016-03-01") // ADULT→tightening to PENDING_PARENT
 		verdict(t, w5, "deny", consentAcc)
 		if code := verdictCode(t, w5, "revoke", consentAcc); code != http.StatusBadRequest {
 			t.Errorf("revoke on DENIED = %d, want 400", code)
@@ -523,7 +523,7 @@ func TestConsentS2S_Auth(t *testing.T) {
 			}
 		})
 	}
-	// accountId 缺失 → 400。
+	// Missing accountId → 400.
 	code, env := cpost(t, w, "/v1/realname/consent/s2s/grant", "s2s-secret", `{}`)
 	if code != http.StatusBadRequest || env.Error == nil ||
 		env.Error.Code != "COMMON_INVALID_ARGUMENT" {
@@ -536,11 +536,11 @@ func TestConsentNotify_OnTransitions(t *testing.T) {
 	probe := &consentProbe{}
 	w := newConsentWarden(cc.Now, &ConsentConfig{}, probe)
 	declare(t, w, "2016-03-01")                                                // → PENDING_PARENT
-	declare(t, w, "2016-03-01")                                                // 同态重申报:无
-	declare(t, w, "1990-01-01")                                                // 放宽不生效:无
-	cpost(t, w, "/v1/realname/consent/parent-consent/request", "player", "{}") // 请求非状态迁移:无
+	declare(t, w, "2016-03-01")                                                // same-state re-declaration: none
+	declare(t, w, "1990-01-01")                                                // loosening has no effect: none
+	cpost(t, w, "/v1/realname/consent/parent-consent/request", "player", "{}") // initiating a request is not a transition: none
 	verdict(t, w, "grant", consentAcc)                                         // → GRANTED
-	verdict(t, w, "grant", consentAcc)                                         // 幂等:无
+	verdict(t, w, "grant", consentAcc)                                         // idempotent: none
 	verdict(t, w, "revoke", consentAcc)                                        // → REVOKED
 	want := []string{
 		"realname.consent.updated|PENDING_PARENT",
@@ -582,8 +582,8 @@ func TestConsentAudit_AccountDimensionOnly(t *testing.T) {
 		if e.AccountID != consentAcc {
 			t.Errorf("events[%d].AccountID = %q, want %q", i, e.AccountID, consentAcc)
 		}
-		// 出生日期永不进事件(结构上 AuditEvent 无该字段;此处守护口径不被旁路
-		// 成自由文本 outcome)。
+		// The birth date never enters events (structurally AuditEvent has no such field; this guards the semantics against being bypassed
+		// into a free-text outcome).
 		if strings.Contains(e.Outcome, "2016") || strings.Contains(e.Outcome, "birth") {
 			t.Errorf("events[%d].Outcome 疑似携带出生信息:%q", i, e.Outcome)
 		}
@@ -598,12 +598,12 @@ func actions(events []audit.AuditEvent) []string {
 	return out
 }
 
-// TestConsent_IndependentOfIdentityStorage consent 与实名核验分存储(契约 v1.1
-// 「同意记录与身份数据分存储」):未核验账号可独立走 consent 全流程,
-// consent 状态不反向污染实名状态。
+// TestConsent_IndependentOfIdentityStorage consent is stored separately from real-name verification (contract v1.1
+// "consent records and identity data are stored separately"): an unverified account can run the full consent flow independently,
+// and the consent state never pollutes the real-name state in reverse.
 func TestConsent_IndependentOfIdentityStorage(t *testing.T) {
 	w := newConsentWarden(newConsentClock(consentNow).Now, &ConsentConfig{}, &consentProbe{})
-	// 实名侧未提交:UNVERIFIED。
+	// The real-name side has not submitted: UNVERIFIED.
 	code, env := cget(t, w, "/v1/realname/status", "player")
 	if code != 200 {
 		t.Fatalf("status = %d", code)
@@ -614,14 +614,14 @@ func TestConsent_IndependentOfIdentityStorage(t *testing.T) {
 	if err := json.Unmarshal(env.Data, &rn); err != nil || rn.State != "UNVERIFIED" {
 		t.Fatalf("实名初始 = %s, want UNVERIFIED", rn.State)
 	}
-	// consent 侧独立走通:申报 → 请求 → 判定。
+	// The consent side runs through on its own: declare → request → verdict.
 	if code, got := declare(t, w, "2016-03-01"); code != 200 || got.State != "PENDING_PARENT" {
 		t.Fatalf("未核验账号申报 = %d %s, want 独立生效", code, got.State)
 	}
 	if code, got := verdict(t, w, "grant", consentAcc); code != 200 || got.State != "GRANTED" {
 		t.Fatalf("未核验账号 grant = %d %s", code, got.State)
 	}
-	// consent 判定不改变实名状态。
+	// A consent verdict does not change the real-name status.
 	_, env = cget(t, w, "/v1/realname/status", "player")
 	_ = json.Unmarshal(env.Data, &rn)
 	if rn.State != "UNVERIFIED" {

@@ -1,6 +1,6 @@
-// L3 平台适配(Layabox):Transport 的 XMLHttpRequest 实现。
-// 请求头透传/响应头小写归一/超时经 xhr.timeout/网络失败归一 TransportError
-// 走 core 既有重试口径——重连策略归 core。
+// L3 platform adaptation (Layabox): XMLHttpRequest implementation of Transport. Request headers pass through, response headers
+// are lowercase-normalized, timeouts go through xhr.timeout, and network failures normalize to TransportError following core's existing
+// retry stance — reconnection policy belongs to core.
 import type { Transport, TransportRequest, TransportResponse } from "../../core/transport.ts";
 import { TransportError } from "../../core/transport.ts";
 import type { XhrFactory } from "./layaApi.ts";
@@ -14,7 +14,7 @@ export function createLayaboxTransport(factory: XhrFactory): Transport {
         for (const name of Object.keys(request.headers)) {
           xhr.setRequestHeader(name, request.headers[name]);
         }
-        xhr.timeout = request.timeoutMs > 0 ? request.timeoutMs : 0; // 0 = 不设超时
+        xhr.timeout = request.timeoutMs > 0 ? request.timeoutMs : 0; // 0 = no timeout
         xhr.onload = () => {
           resolve({
             statusCode: xhr.status,
@@ -30,7 +30,7 @@ export function createLayaboxTransport(factory: XhrFactory): Transport {
   };
 }
 
-/** 原始响应头("\r\n" 分隔的 "name: value")→ 小写键映射。 */
+/** Raw response headers ("\r\n"-separated "name: value") -> lowercase-key mapping. */
 function parseHeaders(raw: string): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const line of raw.split("\r\n")) {

@@ -1,8 +1,8 @@
-// 批次 6 UI 包首发:公告栏面板骨架(todo 批次 6「公告栏」)。
-// 边界:包内只做编排与纯文本产出,控件绑定经 ListRendered 事件交游戏侧,
-// 不绑死特定 UI 框架(UGUI/TMP/FairyGUI 均可挂)。
-// 品牌定制:标题消费 Branding 契约——M3 冻结前用默认标 BrandTitle,
-// Config 通道通后由宿主注入覆盖(参考调研 XDSDK UI 剥离做法)。
+// Batch 6 UI package debut: announcement panel skeleton (todo batch 6 "Announcement Board").
+// Boundary: the package only orchestrates and produces plain text; control binding is handed to the game side via the ListRendered event,
+// without hard-wiring a specific UI framework (UGUI/TMP/FairyGUI can all plug in).
+// Brand customization: the title consumes the Branding contract - the default BrandTitle applies before the M3 freeze,
+// overridden via host injection once the Config channel is live (reference research on the XDSDK UI-stripping approach).
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -14,7 +14,7 @@ namespace Courier.UI
 {
     public sealed class AnnouncementPanel : MonoBehaviour
     {
-        /// <summary>Branding 默认标(M3 Config 通道接通后可被远端覆盖)。</summary>
+        /// <summary>Branding default title (can be overridden remotely once the M3 Config channel is connected).</summary>
         public const string DefaultTitle = "公告";
 
         [Tooltip("宿主装配:与登录后的 CourierClient 同生命周期")]
@@ -23,13 +23,13 @@ namespace Courier.UI
         [Tooltip("首页拉取条数(契约默认 20,最大 100)")]
         public int PageSize = 20;
 
-        /// <summary>渲染出口:游戏侧订阅后把文本投到目标控件。</summary>
+        /// <summary>Render output: the game side subscribes and projects the text onto its target controls.</summary>
         public event Action<string> ListRendered;
 
-        /// <summary>跑马灯出口(F36):refresh 命中 CRITICAL 公告时回调单行滚动文本。</summary>
+        /// <summary>Marquee output (F36): callback with a single-line scrolling text when refresh hits a CRITICAL announcement.</summary>
         public event Action<string> MarqueeRendered;
 
-        /// <summary>打点出口:点开详情时回调公告 id(埋点归游戏)。</summary>
+        /// <summary>Analytics output: callbacks with the announcement id when a detail is opened (tracking belongs to the game).</summary>
         public event Action<string> AnnouncementOpened;
 
         CancellationTokenSource _cts;
@@ -47,12 +47,12 @@ namespace Courier.UI
             _cts = null;
         }
 
-        /// <summary>拉取可见公告并渲染(下拉刷新也走这里)。</summary>
+        /// <summary>Fetch visible announcements and render (pull-to-refresh also goes through here).</summary>
         public async Task RefreshAsync(CancellationToken ct)
         {
             if (Services == null)
             {
-                return; // 未装配:面板静默,不抛——UI 骨架允许先挂场景后接服务
+                return; // not wired: the panel stays silent, no throw - the UI skeleton may mount in a scene before services connect
             }
             var page = await Services.Announcements.ListAsync(PageSize, null, ct);
             ListRendered?.Invoke(Format(page.Items));
@@ -63,7 +63,7 @@ namespace Courier.UI
             }
         }
 
-        /// <summary>查看详情:渲染单条全文并回调 id。</summary>
+        /// <summary>View a detail: render one item's full text and callback its id.</summary>
         public async Task OpenAsync(string announcementId, CancellationToken ct)
         {
             if (Services == null)
@@ -75,8 +75,8 @@ namespace Courier.UI
             ListRendered?.Invoke(ResolveTitle() + "\n" + Format(new List<AnnouncementDto> { dto }));
         }
 
-        /// <summary>品牌兜底链:远端 productName → 宿主 BrandTitle → 内置默认
-        /// (契约 branding.md「兜底规则」;消费点在 UI 包)。</summary>
+        /// <summary>Brand fallback chain: remote productName → host BrandTitle → built-in default
+        /// (contract branding.md "fallback rules"; the consumption point is the UI package).</summary>
         string ResolveTitle()
         {
             string remote;

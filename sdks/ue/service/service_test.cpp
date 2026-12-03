@@ -1,5 +1,5 @@
-// L2 Service 单测(cocos service.test.ts 同构):SSE 帧解析 + 公告/客服 wire 形状与
-// typed 错误。运行:
+// L2 Service unit tests (isomorphic to cocos service.test.ts): SSE frame parsing + announcement/support wire shapes and
+// typed errors. Run:
 //   cd sdks/ue/service
 //   g++ -std=c++17 -Wall -Wextra -I. -I../core -I../contract -o /tmp/courier_ue_service_test service_test.cpp && /tmp/courier_ue_service_test
 #include <deque>
@@ -83,7 +83,7 @@ struct Harness {
         client = std::make_unique<CourierClient>(std::move(options));
     }
 
-    /// 登录(游客)到已认证态。
+    /// Sign in (guest) to the authenticated state.
     void sign_in() {
         transport.enqueue(200, data_envelope(kSessionJson));
         client->init();
@@ -92,7 +92,7 @@ struct Harness {
 };
 
 int main() {
-    // ---- SSE 帧解析(契约 messages.md) ----
+    // ---- SSE frame parsing (contract messages.md) ----
     {
         SseParser p;
         CHECK(!p.feed_line(": connected"), "comment ignored");
@@ -112,7 +112,7 @@ int main() {
         CHECK(!p.feed_line(""), "empty after ping: no frame");
     }
     {
-        // 多行 data 按规范 \n 连接;冒号无空格也解析
+        // Multi-line data is joined with \n per the spec; a colon without a space also parses
         SseParser p;
         p.feed_line("event: x.y");
         p.feed_line("data:line1");
@@ -122,7 +122,7 @@ int main() {
         CHECK(evt->data == "line1\nline2", "multi-line data joined with newline");
     }
     {
-        // 未知字段容忍;reset 断线重连复用
+        // Unknown fields tolerated; reset allows reuse after a reconnect
         SseParser p;
         p.feed_line("event: a.b");
         p.feed_line("retry: 3000");
@@ -136,7 +136,7 @@ int main() {
         CHECK(evt->data == "leftover-from-old-frame", "data after reset");
     }
 
-    // ---- 公告域(契约 announcement.md) ----
+    // ---- Announcement domain (contract announcement.md) ----
     {
         Harness h;
         h.sign_in();
@@ -161,7 +161,7 @@ int main() {
         CHECK(page.data.nextCursor == "cur-2", "announcement nextCursor");
     }
     {
-        // 公告详情:typed ANNOUNCEMENT_NOT_FOUND(404,不重试)
+        // Announcement detail: typed ANNOUNCEMENT_NOT_FOUND (404, no retry)
         Harness h;
         h.sign_in();
         h.transport.enqueue(404, error_envelope("ANNOUNCEMENT_NOT_FOUND", "不可见"));
@@ -176,9 +176,9 @@ int main() {
         CHECK(h.transport.requests.size() == 2, "no retry on 404");
     }
 
-    // ---- 客服域(契约 support.md) ----
+    // ---- Support domain (contract support.md) ----
     {
-        // 提单:wire 形状(category 缺省不下发)+ 工单解析
+        // Create ticket: wire shape (category omitted when unset) + ticket parsing
         Harness h;
         h.sign_in();
         h.transport.enqueue(200, data_envelope(
@@ -198,7 +198,7 @@ int main() {
               "create ticket body with category");
         CHECK(ticket.data.status == "OPEN", "ticket status OPEN");
 
-        // category 缺省:键不下发
+        // category unset: the key is not sent
         h.transport.enqueue(200, data_envelope(
             "{\"id\":\"tkt_2\",\"title\":\"t\",\"status\":\"OPEN\",\"createdAt\":\"t\",\"updatedAt\":\"t\"}"));
         const ServiceOutcome<TicketDto> t2 =
@@ -208,7 +208,7 @@ int main() {
               "category omitted when empty");
     }
     {
-        // 工单详情:ticket + messages 解析;追加消息 CLOSED → typed 409 不重试
+        // Ticket detail: ticket + messages parsing; appending to a CLOSED ticket → typed 409, no retry
         Harness h;
         h.sign_in();
         h.transport.enqueue(200, data_envelope(
@@ -228,7 +228,7 @@ int main() {
         CHECK(detail.data.messages.size() == 2, "messages count");
         CHECK(detail.data.messages[1].senderType == "AGENT", "second message sender");
 
-        // CLOSED → 409 不重试
+        // CLOSED → 409, no retry
         h.transport.enqueue(409, error_envelope("SUPPORT_TICKET_CLOSED", "已关单"));
         const ServiceOutcome<TicketMessageDto> append = svc.append_message("tkt_1", "再问一句");
         CHECK(!append.ok, "append message fails");
@@ -242,7 +242,7 @@ int main() {
         CHECK(h.transport.requests[2].json_body == "{\"body\":\"再问一句\"}", "append message body");
     }
     {
-        // 附件直传(v1.1):申请响应 wire 形状 + 详情 attachments 加法字段 + 413 typed
+        // Attachment direct upload (v1.1): request response wire shape + the additive detail attachments field + typed 413
         Harness h;
         h.sign_in();
         h.transport.enqueue(200, data_envelope(
@@ -267,7 +267,7 @@ int main() {
         CHECK(up.data.headers.at("X-Storage-Signature") == "sig-acc_1/att_1", "upload headers");
         CHECK(up.data.expiresAt == "2026-10-12T00:10:00.000Z", "expiresAt");
 
-        // kind 非缺省:键下发
+        // kind not unset: the key is sent
         h.transport.enqueue(200, data_envelope(
             "{\"attachmentId\":\"att_2\",\"uploadUrl\":\"u\",\"method\":\"PUT\",\"headers\":{},"
             "\"expiresAt\":\"t\"}"));
@@ -278,7 +278,7 @@ int main() {
                   "{\"fileName\":\"a.png\",\"contentType\":\"image/png\",\"sizeBytes\":100,\"kind\":\"IMAGE\"}",
               "attachment upload body with kind");
 
-        // 详情 attachments[] 加法字段
+        // The additive detail attachments[] field
         h.transport.enqueue(200, data_envelope(
             "{\"ticket\":{\"id\":\"tkt_1\",\"title\":\"问题\",\"status\":\"OPEN\",\"createdAt\":\"t\","
             "\"updatedAt\":\"t\"},\"messages\":[],\"attachments\":[{\"id\":\"att_1\","
@@ -295,7 +295,7 @@ int main() {
                   *detail.data.attachments[0].downloadUrl == "https://storage.local/d",
               "attachment downloadUrl");
 
-        // 超限 → 413 不重试
+        // Over the limit → 413, no retry
         h.transport.enqueue(413, error_envelope("SUPPORT_ATTACHMENT_TOO_LARGE", "超限"));
         const ServiceOutcome<AttachmentUploadResult> big = svc.request_attachment_upload(
             "tkt_1", AttachmentUploadRequest{"big.zip", "application/zip", 10485761, std::nullopt});
@@ -306,7 +306,7 @@ int main() {
         CHECK(h.transport.requests.size() == 5, "no retry on 413");
     }
     {
-        // FAQ 检索:关键词 URL 编码;空关键词不带参数
+        // FAQ lookup: the keyword is URL-encoded; an empty keyword carries no parameter
         Harness h;
         h.sign_in();
         h.transport.enqueue(200, data_envelope(
@@ -324,7 +324,7 @@ int main() {
         CHECK(page.data.items.size() == 1, "faq items count");
         CHECK(page.data.items[0].id == "faq_1", "faq item id");
 
-        // 空关键词不带参数
+        // An empty keyword carries no parameter
         h.transport.enqueue(200, data_envelope("{\"items\":[],\"nextCursor\":\"\"}"));
         const ServiceOutcome<Page<FaqDto>> empty = svc.faq("", 20);
         CHECK(empty.ok, "faq empty keyword ok");
@@ -332,9 +332,9 @@ int main() {
               "faq empty keyword no param");
     }
 
-    // ---- v1.1 F45:举报与处罚申诉 ----
+    // ---- v1.1 F45: reports and penalty appeals ----
     {
-        // 举报:受理返回 rpt_ id;detail 缺省键不下发
+        // Report: acceptance returns a rpt_ id; an unset detail key is not sent
         Harness h;
         h.sign_in();
         h.transport.enqueue(200, data_envelope("{\"id\":\"rpt_1\"}"));
@@ -369,7 +369,7 @@ int main() {
               "detail omitted when empty");
     }
     {
-        // 处罚:列表分页 + 详情申诉字段 + 申诉 409/404 typed 不重试
+        // Penalties: list paging + detail appeal field + appeal 409/404 typed, no retry
         Harness h;
         h.sign_in();
         h.transport.enqueue(200, data_envelope(
@@ -430,9 +430,9 @@ int main() {
         CHECK(h.transport.requests.size() == 6, "no retry on 409/404");
     }
 
-    // ---- v1.1:公告定向过滤 + 工单上下文 ----
+    // ---- v1.1: announcement targeted filtering + ticket context ----
     {
-        // 定向参数进查询串;缺省维度不带参数
+        // Targeting parameters join the query string; unset dimensions carry no parameters
         Harness h;
         h.sign_in();
         h.transport.enqueue(200, data_envelope("{\"items\":[],\"nextCursor\":\"\"}"));
@@ -455,7 +455,7 @@ int main() {
               "announcement list default no filter params");
     }
     {
-        // 响应 filters 解码为 维度 → 值集合
+        // The response filters decode to dimension → set of values
         Harness h;
         h.sign_in();
         h.transport.enqueue(200, data_envelope(
@@ -473,7 +473,7 @@ int main() {
         CHECK(page.data.items[0].filters->at("region").at(0) == "CN", "filters region value");
     }
     {
-        // F76 多语内容:配置 locale 自动附带 language(仅列表);显式 query.language 覆写
+        // F76 multilingual content: the configured locale auto-attaches language (list only); an explicit query.language overrides it
         Harness h("zh-CN");
         h.sign_in();
         h.transport.enqueue(200, data_envelope("{\"items\":[],\"nextCursor\":\"\"}"));
@@ -495,7 +495,7 @@ int main() {
               "f76 explicit query language wins");
     }
     {
-        // F76:行内 language/groupKey 语种声明元数据,只读回显
+        // F76: inline language/groupKey language-declaration metadata, read-only echo
         Harness h;
         h.sign_in();
         h.transport.enqueue(200, data_envelope(
@@ -511,7 +511,7 @@ int main() {
         CHECK(out.data.groupKey.has_value() && *out.data.groupKey == "maint", "f76 groupKey meta");
     }
     {
-        // 工单 context 编码下发 + 回显零解释透传
+        // Ticket context encoded into the request + echoed back with zero-interpretation passthrough
         Harness h;
         h.sign_in();
         h.transport.enqueue(200, data_envelope(
@@ -528,7 +528,7 @@ int main() {
         const ServiceOutcome<TicketDto> ticket = svc.create_ticket(req);
 
         CHECK(ticket.ok, "v1.1 create ticket context ok");
-        // map 序按键字典序(level < orderId < vip);零解释 = 原样下发。
+        // map ordering is lexicographic by key (level < orderId < vip); zero-interpretation = sent as-is.
         CHECK(h.transport.requests[1].json_body.find(
                   "\"context\":{\"level\":42,\"orderId\":\"o-1\",\"vip\":true}") != std::string::npos,
               "context encoded in body");
@@ -538,7 +538,7 @@ int main() {
         CHECK(ticket.data.context->find("level")->as_int() == 42, "context level echoed");
     }
 
-    // ---- 各端点错误面:typed 码原样上抛,SDK 不本地改写/不重试 ----
+    // ---- Error surface per endpoint: typed codes surface as-is, the SDK neither rewrites locally nor retries ----
     {
         Harness h;
         h.sign_in();
@@ -582,7 +582,7 @@ int main() {
               "support attachment typed wire");
     }
 
-    // ---- 处罚/举报/附件成功解码 ----
+    // ---- Penalty/report/attachment successful decode ----
     {
         Harness h;
         h.sign_in();
@@ -625,7 +625,7 @@ int main() {
         CHECK(upload.data.headers.at("X-Tick") == "1", "attachment headers echoed");
     }
 
-    // ---- FAQ keywords 解码(非字符串元素跳过)+ 公告 filters 非数组成员跳过 ----
+    // ---- FAQ keywords decode (non-string elements skipped) + announcement filters skips non-array members ----
     {
         Harness h;
         h.sign_in();
@@ -657,7 +657,7 @@ int main() {
         CHECK(list.data.items[0].filters->count("platform") == 1, "array filter member kept");
     }
 
-    // ---- 工单列表(带游标)/玩家追加消息成功解码 + 列表与处罚列表错误面 ----
+    // ---- Ticket list (with cursor) / player append message successful decode + list and penalty-list error surfaces ----
     {
         Harness h;
         h.sign_in();

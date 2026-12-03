@@ -1,16 +1,16 @@
-// UI 包公告栏面板骨架(unity AnnouncementPanel 同构;todo「公告栏」)。
-// 边界:包内只做编排与纯文本产出,渲染经 onListRendered 回调交游戏侧,
-// 不绑死特定 UI 框架(Cocos Creator UIRichText/Label/自绘均可挂)。
-// 品牌定制:标题走兜底链 远端 productName → 宿主 brandTitle → 内置默认。
+// UI package announcement-panel skeleton (isomorphic with the unity AnnouncementPanel; todo "announcements panel").
+// Boundary: the package only orchestrates and produces plain text; rendering goes out via the onListRendered
+// callback to the game side, not tied to any specific UI framework (Cocos Creator UIRichText/Label/custom drawing can all attach).
+// Branding customization: the title follows the fallback chain remote productName -> host brandTitle -> built-in default.
 import type { AnnouncementDto } from "../service/serviceDto.ts";
 import type { CourierServices } from "../service/courierServices.ts";
 import { getProductTitle, tryGetString } from "./brandingCatalog.ts";
 
-/** 面板默认标(远端 productName 可覆盖)。 */
+/** Panel default label (overridable by the remote productName). */
 export const AnnouncementPanelDefaultTitle = "公告";
 
-/** 跑马灯文本(F36,零新契约):severity=CRITICAL 公告逐条 `title: body`,
- *  以 "  |  " 连接为单行滚动文本;无 CRITICAL 返回 null(调用方不闪空跑马灯)。 */
+/** Marquee text (F36, zero new contracts): for each severity=CRITICAL announcement, `title: body`,
+ *  joined with "  |  " into a single scrolling line; returns null when there are none (callers do not flash an empty marquee). */
 export function formatMarquee(items: readonly AnnouncementDto[]): string | null {
   const rows: string[] = [];
   for (const item of items) {
@@ -22,16 +22,16 @@ export function formatMarquee(items: readonly AnnouncementDto[]): string | null 
 }
 
 export class AnnouncementPanel {
-  /** 渲染出口:游戏侧设置后把文本投到目标控件。 */
+  /** Render outlet: the game side sets this, then the text is pushed onto the target control. */
   onListRendered: ((text: string) => void) | null = null;
-  /** 跑马灯出口(F36):refresh 命中 CRITICAL 公告时回调滚动文本。 */
+  /** Marquee outlet (F36): invoked with the scrolling text when refresh hits a CRITICAL announcement. */
   onMarqueeRendered: ((text: string) => void) | null = null;
-  /** 打点出口:点开详情时回调公告 id(埋点归游戏)。 */
+  /** Analytics outlet: invokes the announcement id when the detail is opened (telemetry belongs to the game). */
   onAnnouncementOpened: ((id: string) => void) | null = null;
-  /** 错误出口:typed wire code 交游戏侧提示。 */
+  /** Error outlet: a typed wire code is handed to the game side for messaging. */
   onError: ((wireCode: string) => void) | null = null;
 
-  /** 首页拉取条数(契约默认 20,最大 100)。 */
+  /** Homepage fetch size (contract default 20, max 100). */
   pageSize = 20;
 
   brandTitle: string = AnnouncementPanelDefaultTitle;
@@ -45,10 +45,10 @@ export class AnnouncementPanel {
     }
   }
 
-  /** 拉取可见公告并渲染(下拉刷新也走这里);未装配:面板静默不抛。 */
+  /** Fetch visible announcements and render (pull-to-refresh also comes through here); not wired up: the panel stays silent and does not throw. */
   async refreshAsync(): Promise<void> {
     if (this.services == null) {
-      return; // UI 骨架允许先挂场景后接服务
+      return; // the UI skeleton allows mounting the scene before wiring services
     }
     try {
       const page = await this.services.announcements.listAsync(this.pageSize);
@@ -62,7 +62,7 @@ export class AnnouncementPanel {
     }
   }
 
-  /** 查看详情:渲染单条全文并回调 id。 */
+  /** View detail: render the full text of a single item and invoke the id. */
   async openAsync(announcementId: string): Promise<void> {
     if (this.services == null) {
       return;
@@ -76,13 +76,13 @@ export class AnnouncementPanel {
     }
   }
 
-  /** 品牌兜底链:远端 productName → 宿主 brandTitle → 内置默认。 */
+  /** Brand fallback chain: remote productName -> host brandTitle -> built-in default. */
   resolveTitle(): string {
     const remote = tryGetString("productName");
     return remote != null && remote !== "" ? remote : this.brandTitle;
   }
 
-  /** 列表渲染带标题头;详情渲染(详情=全文视图)不带,避免标题重复。 */
+  /** List rendering carries a title header; detail rendering (detail = full-text view) does not, to avoid duplicating the title. */
   private format(items: readonly AnnouncementDto[], withTitle = true): string {
     if (items.length === 0) {
       return withTitle ? this.resolveTitle() + "\n(暂无公告)" : "(暂无公告)";
@@ -95,7 +95,7 @@ export class AnnouncementPanel {
   }
 }
 
-/** typed 错误的 wire code(非 Courier 错误落 UNKNOWN)。 */
+/** Wire code for a typed error (non-Courier errors fall back to UNKNOWN). */
 export function wireOf(e: unknown): string {
   return e instanceof Error && "wire" in e ? String((e as { wire: unknown }).wire) : "UNKNOWN";
 }

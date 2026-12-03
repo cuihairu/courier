@@ -1,7 +1,7 @@
-// 审计留痕(F33)wardenalt 侧验收:与 warden 同形状留痕(共享 gateway/audit 接缝)——
-// 关键动作产出事件、nil sink 零产出、S2S 鉴权失败与入参非法不留痕、红线(事件
-// 永不携带姓名/证件号明文或指纹)、sink 失败不反向打断合规动作。
-// 与 warden/audit_test.go 同构:两实现事件面一致是「同契约可换」的行为面之一。
+// Audit trail (F33) wardenalt-side acceptance: trails in the same shape as warden (sharing the gateway/audit seam) —
+// key actions produce events, a nil sink produces nothing, S2S auth failures and invalid inputs leave no trail, the red line (events
+// never carry name/ID-number plaintext or fingerprints), and a sink failure does not break the compliance action in reverse.
+// Isomorphic to warden/audit_test.go: identical event surfaces across both implementations are one of the behavioral faces of "same contract, swappable".
 package wardenalt
 
 import (
@@ -14,7 +14,7 @@ import (
 	"github.com/cuihairu/courier/gateway/audit"
 )
 
-// captureSink 捕获事件留断言用。
+// captureSink captures events for assertions.
 type captureSink struct{ events []audit.AuditEvent }
 
 func (s *captureSink) Record(e audit.AuditEvent) { s.events = append(s.events, e) }
@@ -24,7 +24,7 @@ func newProviderWithSink(sink audit.AuditSink) *Provider {
 		Cloud: scriptedVerdicts(), S2SToken: "s2s-secret", AuditSink: sink})
 }
 
-// hitAll 走一遍四个留痕端点(verify 用未成年证件触发 curfew/charge 的 denied 面)。
+// hitAll walks the four audited endpoints (verify uses a minor's ID to trigger the denied side of curfew/charge).
 func hitAll(t *testing.T, p *Provider) {
 	t.Helper()
 	code, _ := post(t, p, "/v1/realname/verify", "tok", verifyBody(minorID))
@@ -50,7 +50,7 @@ func TestAudit_KeyActionsEmitted(t *testing.T) {
 
 	want := []struct{ action, outcome string }{
 		{audit.AuditActionVerify, stateVerified},
-		{audit.AuditActionCurfew, audit.AuditOutcomeDenied}, // 未成年 @周四 15:00 → 不可玩
+		{audit.AuditActionCurfew, audit.AuditOutcomeDenied}, // minor @ Thursday 15:00 → not playable
 		{audit.AuditActionChargeCheck, audit.AuditOutcomeAllowed},
 		{audit.AuditActionPlaytimeReport, audit.AuditOutcomeOK},
 	}
@@ -86,18 +86,18 @@ func TestAudit_StatusIsPureRead_NoEvent(t *testing.T) {
 
 func TestAudit_NilSink_NoPanicNoEvents(t *testing.T) {
 	p := newProviderWithSink(nil)
-	hitAll(t, p) // nil sink:不产出也不 panic
+	hitAll(t, p) // nil sink: no output and no panic
 }
 
 func TestAudit_AuthFailureAndInvalidInput_NoEvent(t *testing.T) {
 	sink := &captureSink{}
 	p := newProviderWithSink(sink)
-	// S2S 凭证错误 → 401,动作未发生,不留痕。
+	// Wrong S2S credential → 401, the action never happened, no trail.
 	if code, _ := post(t, p, "/v1/realname/playtime-report", "wrong",
 		`{"accountId":"acc_1","date":"2026-10-08","playMinutes":1}`); code != 401 {
 		t.Fatalf("s2s 401: %d", code)
 	}
-	// 入参非法挡在边缘(400):不产生审计事件。
+	// Invalid input is stopped at the edge (400): no audit event is produced.
 	if code, _ := post(t, p, "/v1/realname/verify", "tok", `{"name":"","idNumber":"x"}`); code != 400 {
 		t.Fatalf("verify 400: %d", code)
 	}
@@ -109,8 +109,8 @@ func TestAudit_AuthFailureAndInvalidInput_NoEvent(t *testing.T) {
 	}
 }
 
-// 红线(realname.md):审计事件只含账号维度元数据——姓名/证件号明文不得出现在
-// 事件及其序列化形状里。
+// Red line (realname.md): audit events carry only account-level metadata — name/ID-number plaintext must not appear in
+// the event or its serialized shape.
 func TestAudit_RedLine_NeverCarriesIdentityInput(t *testing.T) {
 	sink := &captureSink{}
 	p := newProviderWithSink(sink)
@@ -132,7 +132,7 @@ func TestAudit_RedLine_NeverCarriesIdentityInput(t *testing.T) {
 	}
 }
 
-// sink 失败不得反向打断合规动作:verify 在 sink 报错时仍 200。
+// A sink failure must not break the compliance action in reverse: verify still returns 200 when the sink errors.
 func TestAudit_FailingSink_DoesNotBreakVerifyPath(t *testing.T) {
 	p := New(Options{
 		Clock: fixedClock(nowThursday), RequireAuth: newAuth, Cloud: scriptedVerdicts(),

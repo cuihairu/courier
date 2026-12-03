@@ -1,5 +1,5 @@
-# 会话令牌存储抽象(unity ITokenStore / cocos TokenStore 同构):接入方按平台
-# 隔离实现(Godot 平台存储;禁止明文全局缓存)。空字典 = 未认证。
+# Session token storage abstraction (isomorphic to unity ITokenStore / cocos TokenStore): integrators
+# implement it per platform (Godot platform storage; plaintext global caching is forbidden). Empty dictionary = not authenticated.
 
 class_name CourierTokenStore
 
@@ -17,7 +17,7 @@ func clear() -> void:
 
 
 class MemoryTokenStore extends CourierTokenStore:
-	## 内存实现(测试与不落盘场景默认;进程结束即失效)。
+	## In-memory implementation (the default for tests and non-persistent scenarios; lost when the process ends).
 	var session: Dictionary = {}
 
 	func load() -> Dictionary:

@@ -1,9 +1,9 @@
-// Package herald 公告默认 Provider(M2,契约 docs/contract/announcement.md)。
+// Package herald default announcements provider (M2, contract docs/contract/announcement.md).
 //
-// 能力域 announcements(/v1/announcements/*),玩家侧只读投影:
-// 列表(可见期过滤,publishedAt 倒序,limit/cursor 分页)+ 详情。
-// 发布走管理面(接入方运营系统)——本包 Publish 即管理面入口,发布成功后经
-// Notify 钩子广播 announcement.published(接 chirp.Hub;nil = 不推送)。
+// Capability domain announcements (/v1/announcements/*), player-side read-only projection:
+// list (visibility-window filtering, publishedAt descending, limit/cursor pagination) + detail.
+// Publishing goes through the admin face (integrator ops system) — this package's Publish is the admin entry point; after a successful publish it is
+// broadcast via the Notify hook as announcement.published (wired to chirp.Hub; nil = no push).
 package herald
 
 import (
@@ -20,28 +20,28 @@ import (
 	"github.com/cuihairu/courier/gateway/providers"
 )
 
-// DefaultName 注册名(main.go 默认路由表指向它)。
+// DefaultName registration name (the main.go default routing table points at it).
 const DefaultName = "herald"
 
-// EventPublished 推送事件 type(契约 messages.md 事件登记)。
+// EventPublished push event type (contract messages.md event registry).
 const EventPublished = "announcement.published"
 
 const prefixAnnouncements = "/v1/announcements/"
 
-// Options 构造参数。
+// Options constructor parameters.
 type Options struct {
-	// Name 供应商标识(默认 DefaultName)。
+	// Name provider identifier (default DefaultName).
 	Name string
-	// Clock 当前时间(可见期判定与发布时间;默认 time.Now)。
+	// Clock current time (visibility-window checks and publish time; default time.Now).
 	Clock func() time.Time
-	// RequireAuth 认证中间件(main 注入 auth.RequireAuth(verifier));
-	// nil = fail-closed(一律 401):忘注入不能变成裸奔。
+	// RequireAuth auth middleware (main injects auth.RequireAuth(verifier));
+	// nil = fail-closed (always 401): forgetting to inject it must not turn into free access.
 	RequireAuth func(http.Handler) http.Handler
-	// Notify 推送钩子(announcement.published,参数为 announcementDTO);nil = 不推送。
+	// Notify push hook (announcement.published, argument is announcementDTO); nil = no push.
 	Notify func(eventType string, data any)
 }
 
-// Announcement 管理面实体(运营侧)。
+// Announcement admin-face entity (ops side).
 type Announcement struct {
 	ID          string
 	Title       string
@@ -50,16 +50,16 @@ type Announcement struct {
 	StartAt     *time.Time
 	EndAt       *time.Time
 	PublishedAt time.Time
-	// Filters 定向过滤维度(v1.1):维度 → 值集合 开集 map;nil = 无过滤全量可见。
-	// 服务端匹配依据 + 只读回显,SDK 不解释内容(契约 announcement.md)。
+	// Filters targeted filter dimensions (v1.1): dimension → value-set open map; nil = no filtering, fully visible.
+	// Server-side matching basis + read-only echo; SDKs do not interpret the content (contract announcement.md).
 	Filters map[string][]string
-	// Language 语种声明(F76,RFC 5646 标签;空 = 不限定语种全量可见);
-	// GroupKey 管理面关联同内容多语条目(客户端不解释)。均元数据,不参与匹配。
+	// Language language declaration (F76, RFC 5646 tag; empty = no language restriction, fully visible);
+	// GroupKey admin-face link between multi-language entries of the same content (clients do not interpret). Both are metadata and do not participate in matching.
 	Language string
 	GroupKey string
 }
 
-// announcementDTO wire 形状(契约数据模型,camelCase;缺省边界输出 null)。
+// announcementDTO wire shape (contract data model, camelCase; default boundary outputs null).
 type announcementDTO struct {
 	ID          string              `json:"id"`
 	Title       string              `json:"title"`
@@ -69,8 +69,8 @@ type announcementDTO struct {
 	EndAt       *string             `json:"endAt"`
 	PublishedAt string              `json:"publishedAt"`
 	Filters     map[string][]string `json:"filters,omitempty"`
-	Language    string              `json:"language,omitempty"` // F76,语种声明元数据
-	GroupKey    string              `json:"groupKey,omitempty"` // F76,多语条目关联(客户端不解释)
+	Language    string              `json:"language,omitempty"` // F76, language declaration metadata
+	GroupKey    string              `json:"groupKey,omitempty"` // F76, multi-language entry link (clients do not interpret)
 }
 
 type pageDTO struct {
@@ -78,7 +78,7 @@ type pageDTO struct {
 	NextCursor string            `json:"nextCursor"`
 }
 
-// AnnouncementProvider 公告只读投影。
+// AnnouncementProvider read-only announcements projection.
 type AnnouncementProvider struct {
 	name   string
 	clock  func() time.Time
@@ -87,10 +87,10 @@ type AnnouncementProvider struct {
 
 	mu     sync.RWMutex
 	nextID int
-	items  []Announcement // 发布序(升序);读取时排序
+	items  []Announcement // publish order (ascending); sorted at read time
 }
 
-// New 构造公告 Provider。
+// New builds the announcements provider.
 func New(opts Options) *AnnouncementProvider {
 	if opts.Name == "" {
 		opts.Name = DefaultName
@@ -99,7 +99,7 @@ func New(opts Options) *AnnouncementProvider {
 		opts.Clock = time.Now
 	}
 	authMW := func(next http.Handler) http.Handler {
-		// fail-closed:未注入认证中间件时拒绝一切(契约:本域全部要求 Bearer)。
+		// fail-closed: reject everything when the auth middleware is not injected (contract: this whole domain requires Bearer).
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			aggregation.WriteError(w, middleware.TraceID(r.Context()),
 				aggregation.CodeUnauthenticated, "not authenticated")
@@ -117,18 +117,18 @@ func New(opts Options) *AnnouncementProvider {
 	}
 }
 
-// Name 供应商标识。
+// Name provider identifier.
 func (p *AnnouncementProvider) Name() string { return p.name }
 
-// Capability 能力域:announcements。
+// Capability capability domain: announcements.
 func (p *AnnouncementProvider) Capability() providers.Capability { return providers.CapAnnouncements }
 
-// HealthCheck 内存存储常驻可用。
+// HealthCheck in-memory storage is always available.
 func (p *AnnouncementProvider) HealthCheck(_ context.Context) error { return nil }
 
-// Publish 管理面发布(运营侧):校验、分配 ann_ ID、入列、广播。
-// filters 为定向过滤维度(v1.1,开集 map,nil = 无过滤);条件 DSL 不进玩家契约。
-// language/groupKey 为多语声明字段(F76,可空;language 建议 RFC 5646,不参与匹配)。
+// Publish admin-face publish (ops side): validate, assign ann_ ID, enqueue, broadcast.
+// filters holds the targeted filter dimensions (v1.1, open map, nil = no filtering); the condition DSL does not enter the player contract.
+// language/groupKey are multi-language declaration fields (F76, optional; language should be an RFC 5646 tag and does not participate in matching).
 func (p *AnnouncementProvider) Publish(title, body, severity string, startAt, endAt *time.Time,
 	filters map[string][]string, language, groupKey string) (Announcement, error) {
 	if title == "" || len([]rune(title)) > 120 {
@@ -169,7 +169,7 @@ func (p *AnnouncementProvider) Publish(title, body, severity string, startAt, en
 	return a, nil
 }
 
-// ServeHTTP 分发 /v1/announcements/*(只读,全部要求 Bearer)。
+// ServeHTTP dispatches /v1/announcements/* (read-only, all require Bearer).
 func (p *AnnouncementProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.auth(http.HandlerFunc(p.route)).ServeHTTP(w, r)
 }
@@ -213,7 +213,7 @@ func (p *AnnouncementProvider) handleList(w http.ResponseWriter, r *http.Request
 	}
 	p.mu.RUnlock()
 
-	// publishedAt 倒序;同刻按 ID 稳定排序。
+	// publishedAt descending; ties broken stably by ID.
 	sort.Slice(visible, func(i, j int) bool {
 		if !visible[i].PublishedAt.Equal(visible[j].PublishedAt) {
 			return visible[i].PublishedAt.After(visible[j].PublishedAt)
@@ -250,7 +250,7 @@ func (p *AnnouncementProvider) handleDetail(w http.ResponseWriter, r *http.Reque
 	}
 	p.mu.RUnlock()
 
-	// 不存在/过期/未到 startAt/被定向过滤排除 一律同码:不泄露存在性(契约)。
+	// missing/expired/startAt not yet reached/excluded by targeting all return the same code: no existence leak (contract).
 	if found == nil || !found.visible(now) || !found.visibleTo(dims) {
 		aggregation.WriteError(w, middleware.TraceID(r.Context()),
 			aggregation.CodeAnnouncementNotFound, "announcement not found")
@@ -277,8 +277,8 @@ func (a Announcement) visible(now time.Time) bool {
 	return true
 }
 
-// filterDims 请求携带的定向维度(契约 v1.1:platform/appVersion/region/language;
-// 未知查询参数容忍忽略,未知维度 key 是管理面开集,匹配走同一规则)。
+// filterDims targeted dimensions carried by the request (contract v1.1: platform/appVersion/region/language;
+// unknown query parameters are tolerated and ignored; unknown dimension keys are an admin-face open set, matching follows the same rule).
 func filterDims(r *http.Request) map[string]string {
 	q := r.URL.Query()
 	dims := make(map[string]string, 4)
@@ -290,12 +290,12 @@ func filterDims(r *http.Request) map[string]string {
 	return dims
 }
 
-// visibleTo 定向匹配(契约 v1.1):filters 中出现的每个维度,若请求携带对应
-// 参数且值不在集合内 → 不可见;请求缺该维度参数 → 该维度不排除(缺省跳过)。
+// visibleTo targeted matching (contract v1.1): for every dimension present in filters, if the request carries the
+// corresponding parameter and its value is not in the set → invisible; if the request lacks that dimension → the dimension does not exclude (default skip).
 func (a Announcement) visibleTo(dims map[string]string) bool {
 	for dim, allowed := range a.Filters {
 		if len(allowed) == 0 {
-			continue // 空集合 = 维度未生效(缺省跳过语义)
+			continue // empty set = dimension not active (default-skip semantics)
 		}
 		if v, ok := dims[dim]; ok && !containsStr(allowed, v) {
 			return false
@@ -328,7 +328,7 @@ func (p *AnnouncementProvider) dto(a Announcement) announcementDTO {
 	}
 }
 
-// pageParams 解析 limit(默认 20,最大 100)与 cursor(offset 序号;空 = 0)。
+// pageParams parses limit (default 20, max 100) and cursor (offset index; empty = 0).
 func pageParams(r *http.Request) (limit, cursor int, err error) {
 	limit = 20
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -346,7 +346,7 @@ func pageParams(r *http.Request) (limit, cursor int, err error) {
 	return limit, cursor, nil
 }
 
-// errInvalid 参数类错误(信封 COMMON_INVALID_ARGUMENT)。
+// errInvalid parameter-class error (envelope COMMON_INVALID_ARGUMENT).
 type invalidError string
 
 func (e invalidError) Error() string { return string(e) }

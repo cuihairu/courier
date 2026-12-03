@@ -1,10 +1,10 @@
-// M5 支付域 DTO(契约 payment.md Frozen v1)。状态机 CREATED→PAID→DELIVERED
-// / CREATED|PAID→CLOSED;金额原样渲染(amountCents/currency),客户端不做金额计算。
+// M5 payment domain DTO (contract payment.md Frozen v1). State machine CREATED→PAID→DELIVERED
+// / CREATED|PAID→CLOSED; amounts render as-is (amountCents/currency), the client does no amount math.
 using System.Collections.Generic;
 
 namespace Courier.Service
 {
-    /// <summary>可购 SKU(服务端价格表投影;金额是服务端定价事实,展示原样)。</summary>
+    /// <summary>Purchasable SKU (projection of the server price table; amount is the server's pricing fact, rendered as-is).</summary>
     public sealed class PaymentSkuDto
     {
         public string Id { get; set; }
@@ -20,8 +20,8 @@ namespace Courier.Service
         public string NextCursor { get; set; }
     }
 
-    /// <summary>订单快照。PayToken 仅下单响应出现一次(消费归渠道 SDK,SDK 不解释);
-    /// 详情/列表不下发。发货感知 = 轮询本对象 Status 到 DELIVERED。</summary>
+    /// <summary>Order snapshot. PayToken appears only once, in the create-order response (consumption belongs to the channel SDK, this SDK does not interpret it);
+    /// not returned by detail/list. Delivery awareness = poll this object's Status until DELIVERED.</summary>
     public sealed class PaymentOrderDto
     {
         public string Id { get; set; }

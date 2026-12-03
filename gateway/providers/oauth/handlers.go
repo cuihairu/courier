@@ -1,12 +1,12 @@
-// handlers.go oauth 域共享端点处理(契约 oauth.md「端点契约」)。
+// handlers.go shared oauth-domain endpoint handling (contract oauth.md "Endpoint Contract").
 //
-// account 与 accountalt 双实现共用本层,保证同一 wire 口径(一致性 e2e 覆盖);
-// 认证(Bearer)与敏感限流由宿主 Provider 包裹,本层只管域语义:
+// Both the account and accountalt implementations share this layer, guaranteeing the same wire behavior (consistency covered by e2e);
+// auth (Bearer) and sensitive rate limiting are wrapped by the host provider; this layer only handles domain semantics:
 //
-//	POST   /v1/identity/oauth/exchange           匿名,第三方凭证换会话
-//	POST   /v1/identity/oauth/bind               Bearer,绑定第三方身份
-//	DELETE /v1/identity/oauth/bindings/{provider} Bearer,解绑(幂等)
-//	GET    /v1/identity/oauth/bindings            Bearer,已绑定列表
+//	POST   /v1/identity/oauth/exchange           anonymous, third-party credential for a session
+//	POST   /v1/identity/oauth/bind               Bearer, bind a third-party identity
+//	DELETE /v1/identity/oauth/bindings/{provider} Bearer, unbind (idempotent)
+//	GET    /v1/identity/oauth/bindings            Bearer, list of bound identities
 package oauth
 
 import (
@@ -23,7 +23,7 @@ import (
 	"github.com/cuihairu/courier/gateway/scope"
 )
 
-// Account 账号投影(oauth 域只读字段;exchange 可命中已绑定的 GUEST/EMAIL 账号)。
+// Account account projection (oauth-domain read-only fields; exchange can hit an already-bound GUEST/EMAIL account).
 type Account struct {
 	ID        string
 	Type      string
@@ -32,7 +32,7 @@ type Account struct {
 	CreatedAt time.Time
 }
 
-// Session 会话签发结果(exchange 响应与 auth 域 POST /login 同构)。
+// Session session issuance result (the exchange response is isomorphic to the auth domain's POST /login).
 type Session struct {
 	Account          Account
 	AccessToken      string
@@ -42,35 +42,35 @@ type Session struct {
 	DeviceID         string
 }
 
-// Store oauth 域后端接口:账号存储实现(account/accountalt)各自适配,
-// 哨兵错误用本包 Err*(errors.Is 分派)。
+// Store oauth-domain backend interface: each account storage implementation (account/accountalt) adapts to it;
+// sentinel errors are this package's Err* values (dispatched via errors.Is).
 type Store interface {
-	// FindOAuth 按 (provider, subject) 查已绑定账号(不含已匿名化——映射行
-	// 随匿名化清理,查不到即未绑定)。
+	// FindOAuth looks up the bound account by (provider, subject) (anonymized ones are not included — mapping rows
+	// are cleaned up together with anonymization, so a miss means unbound).
 	FindOAuth(provider, subject string) (Account, bool)
-	// CreateOAuth 注册 type=OAUTH 账号并写入映射;可选绑定设备
-	//(超限 → ErrDeviceLimit,注册回滚)。
+	// CreateOAuth registers a type=OAUTH account and writes the mapping; optionally binds a device
+	// (over the limit → ErrDeviceLimit, registration rolled back).
 	CreateOAuth(provider, subject, deviceID, platform string) (Account, error)
-	// EnsureBindDevice 登录路径设备绑定(幂等;超限 → ErrDeviceLimit)。
+	// EnsureBindDevice device binding on the login path (idempotent; over the limit → ErrDeviceLimit).
 	EnsureBindDevice(accountID, deviceID, platform string) error
-	// FinalizeIfExpired 宽限期满惰性终态化(auth.md v1.1 同一口径)。
+	// FinalizeIfExpired lazily finalizes accounts whose grace period has expired (same semantics as auth.md v1.1).
 	FinalizeIfExpired(accountID string) bool
-	// BindOAuth 绑定第三方身份到账号;重复绑定同 provider → ErrProviderBound,
-	// subject 已属其他账号 → ErrIdentityTaken,宽限期账号 → ErrPendingDelete。
+	// BindOAuth binds a third-party identity to an account; rebinding the same provider → ErrProviderBound,
+	// subject already owned by another account → ErrIdentityTaken, account in grace period → ErrPendingDelete.
 	BindOAuth(accountID, provider, subject string) (IdentityRow, error)
-	// UnbindOAuth 解绑并删除映射行(幂等);返回是否删除了行。
+	// UnbindOAuth unbinds and deletes the mapping row (idempotent); returns whether a row was deleted.
 	UnbindOAuth(accountID, provider string) bool
-	// ListBindings 已绑定列表,createdAt 升序(不返回 subject,防客户端侧泄露)。
+	// ListBindings list of bound identities, createdAt ascending (subject is not returned, to prevent client-side leaks).
 	ListBindings(accountID string) []IdentityRow
-	// CreateOAuthSession 签发会话(与 auth 域 login 同构;账号非 ACTIVE → ErrDisabled)。
+	// CreateOAuthSession issues a session (isomorphic to the auth domain's login; account not ACTIVE → ErrDisabled).
 	CreateOAuthSession(accountID, gameID, env, deviceID string) (Session, error)
 }
 
-// Handlers oauth 域端点处理。
+// Handlers oauth-domain endpoint handling.
 type Handlers struct {
 	Store Store
-	// Disabled 能力关闭(管理面可关,契约 oauth.md「能力与范围」可换可关);
-	// true → 全部端点 501 COMMON_CAPABILITY_DISABLED。nil = 开启。
+	// Disabled capability switch (the admin face can turn it off; contract oauth.md "Capabilities and Scope" allows swapping and disabling);
+	// true → all endpoints return 501 COMMON_CAPABILITY_DISABLED. nil = enabled.
 	Disabled func() bool
 }
 
@@ -83,7 +83,7 @@ func (h *Handlers) guardDisabled(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// --- 请求/响应 DTO(字段 camelCase,契约 primitives.md) ---
+// --- request/response DTOs (fields camelCase, contract primitives.md) ---
 
 type exchangeReq struct {
 	Provider  string `json:"provider"`
@@ -115,7 +115,7 @@ type sessionDTO struct {
 	DeviceID         string     `json:"deviceId,omitempty"`
 }
 
-// bindingDTO 列表项:不返回 subject(契约 GET bindings,避免客户端侧泄露)。
+// bindingDTO list item: subject is not returned (contract GET bindings, to avoid client-side leaks).
 type bindingDTO struct {
 	Provider  string `json:"provider"`
 	CreatedAt string `json:"createdAt"`
@@ -144,7 +144,7 @@ func toSessionDTO(s Session) sessionDTO {
 	}
 }
 
-// decode 严格只校验类型,容忍未知字段(契约 versioning:未知字段必须容忍)。
+// decode strictly validates types only and tolerates unknown fields (contract versioning: unknown fields must be tolerated).
 func decode[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 	var req T
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -163,7 +163,7 @@ func validDeviceID(s string) bool {
 	return utf8.RuneCountInString(s) >= 1 && utf8.RuneCountInString(s) <= 128
 }
 
-// writeStoreError 存储哨兵 → 冻结错误码(契约 oauth.md「错误码」)。
+// writeStoreError storage sentinel → frozen error code (contract oauth.md "Error Codes").
 func (h *Handlers) writeStoreError(w http.ResponseWriter, r *http.Request, err error) {
 	tid := middleware.TraceID(r.Context())
 	switch {
@@ -182,7 +182,7 @@ func (h *Handlers) writeStoreError(w http.ResponseWriter, r *http.Request, err e
 	}
 }
 
-// writeSession 签发会话并写成功信封(exchange 响应 = auth 域 login 同构)。
+// writeSession issues a session and writes the success envelope (the exchange response is isomorphic to the auth domain's login).
 func (h *Handlers) writeSession(w http.ResponseWriter, r *http.Request, acc Account, deviceID string) {
 	sc, ok := scope.FromContext(r.Context())
 	if !ok {
@@ -198,7 +198,7 @@ func (h *Handlers) writeSession(w http.ResponseWriter, r *http.Request, acc Acco
 	aggregation.WriteData(w, toSessionDTO(sess))
 }
 
-// verify 验证第三方凭证 → 归一 subject;失败一律 OAUTH_IDENTITY_INVALID(防枚举)。
+// verify validates a third-party credential → normalized subject; any failure is OAUTH_IDENTITY_INVALID (anti-enumeration).
 func (h *Handlers) verify(w http.ResponseWriter, r *http.Request, provider, token, tokenType string) (string, bool) {
 	v, ok := Lookup(provider)
 	if !ok {
@@ -215,8 +215,8 @@ func (h *Handlers) verify(w http.ResponseWriter, r *http.Request, provider, toke
 	return subject, true
 }
 
-// Exchange POST /v1/identity/oauth/exchange(匿名):第三方凭证换 Courier 会话
-// (无匹配即创建 type=OAUTH 账号;命中即登录,每次签发新会话)。
+// Exchange POST /v1/identity/oauth/exchange (anonymous): a third-party credential for a Courier session
+// (no match creates a type=OAUTH account; a hit is a login, and a new session is issued each time).
 func (h *Handlers) Exchange(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		badRequest(w, r, "use POST")
@@ -250,8 +250,8 @@ func (h *Handlers) Exchange(w http.ResponseWriter, r *http.Request) {
 	if found {
 		switch acc.Status {
 		case "PENDING_DELETE":
-			// 宽限期账号:惰性终态化后映射随匿名化清除 → 按未命中注册;
-			// 未满 → 登录被拒(与 auth 域 PENDING 拒登同口径,auth.md v1.1)。
+			// grace-period account: after lazy finalization the mapping is cleared with anonymization → register as a miss;
+			// not expired yet → login rejected (same semantics as the auth domain's PENDING signup rejection, auth.md v1.1).
 			if h.Store.FinalizeIfExpired(acc.ID) {
 				hooks.Emit(hooks.AccountDeleted, acc.ID)
 				found = false
@@ -282,9 +282,9 @@ func (h *Handlers) Exchange(w http.ResponseWriter, r *http.Request) {
 	h.writeSession(w, r, acc, req.DeviceID)
 }
 
-// Bind POST /v1/identity/oauth/bind(Bearer):当前账号绑定第三方身份,
-// 供下次一键登录;重复绑定同 provider → COMMON_INVALID_ARGUMENT,
-// subject 已属其他账号 → OAUTH_IDENTITY_TAKEN。
+// Bind POST /v1/identity/oauth/bind (Bearer): bind a third-party identity to the current account,
+// enabling one-click login next time; rebinding the same provider → COMMON_INVALID_ARGUMENT,
+// subject already owned by another account → OAUTH_IDENTITY_TAKEN.
 func (h *Handlers) Bind(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		badRequest(w, r, "use POST")
@@ -319,8 +319,8 @@ func (h *Handlers) Bind(w http.ResponseWriter, r *http.Request) {
 	aggregation.WriteData(w, bindingDTO{Provider: row.Provider, CreatedAt: fmtTime(row.CreatedAt)})
 }
 
-// Unbind DELETE /v1/identity/oauth/bindings/{provider}(Bearer):解绑并删除
-// 映射行;幂等(不存在再删仍 200);解绑不影响账号本身。
+// Unbind DELETE /v1/identity/oauth/bindings/{provider} (Bearer): unbind and delete the
+// mapping row; idempotent (deleting a non-existent binding still returns 200); unbinding does not affect the account itself.
 func (h *Handlers) Unbind(w http.ResponseWriter, r *http.Request, provider string) {
 	if r.Method != http.MethodDelete {
 		badRequest(w, r, "use DELETE")
@@ -334,8 +334,8 @@ func (h *Handlers) Unbind(w http.ResponseWriter, r *http.Request, provider strin
 	aggregation.WriteData(w, struct{}{})
 }
 
-// ListBindings GET /v1/identity/oauth/bindings(Bearer):已绑定列表,
-// 按 createdAt 升序;不返回 subject(避免客户端侧泄露第三方标识)。
+// ListBindings GET /v1/identity/oauth/bindings (Bearer): list of bound identities,
+// createdAt ascending; subject is not returned (to avoid leaking third-party identifiers to the client).
 func (h *Handlers) ListBindings(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		badRequest(w, r, "use GET")
@@ -350,6 +350,6 @@ func (h *Handlers) ListBindings(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		items = append(items, bindingDTO{Provider: row.Provider, CreatedAt: fmtTime(row.CreatedAt)})
 	}
-	// 列表信封:data.items,nextCursor 缺失即末页(契约 primitives.md)。
+	// List envelope: data.items; a missing nextCursor means the last page (contract primitives.md).
 	aggregation.WriteData(w, map[string]any{"items": items})
 }

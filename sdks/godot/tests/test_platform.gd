@@ -1,14 +1,14 @@
-# L3 平台适配单测(本仓首个真传输面):FileTokenStore user:// 落盘回路 +
-# CourierHTTPTransport(Godot HTTPClient)对本仓 TCPServer mock 的真 HTTP/1.1
-# 往返(头/体逐字节过 socket),含 client→api→transport→store 全链 guest 落库。
-# 运行(从仓库根):
+# L3 platform adapter unit tests (this repo's first real transport surface): the FileTokenStore user:// persist round-trip +
+# CourierHTTPTransport (Godot HTTPClient) doing real HTTP/1.1 round-trips against this repo's TCPServer mock
+# (headers/body byte-for-byte over the socket), covering the full client->api->transport->store chain with a guest session persisted.
+# Run (from the repo root):
 #   godot --headless --path sdks/godot --script tests/test_platform.gd
 extends SceneTree
 
 const MockServer = preload("res://tests/mock_server.gd")
 
 var failed: int = 0
-var _client: CourierClient  # GDScript Callable 弱引用目标:用例帧须持活 client
+var _client: CourierClient  # GDScript Callable weak-reference target: the test-case frame must keep the client alive
 var _send_done: bool = false
 var _last_result: Dictionary = {}
 
@@ -27,12 +27,12 @@ func success(raw: String) -> String:
 	return '{"data":' + raw + "}"
 
 
-## 让出一帧(--script 环境 Engine.get_main_loop() 为 null,须由用例注入)。
+## Yield one frame (in the --script environment Engine.get_main_loop() is null, so the test case must inject it).
 func _yield_frame() -> void:
 	await process_frame
 
 
-## 协程收尾结果到成员(send/request 均 fire-and-forget 起跑,结果经此可断言)。
+## Coroutine landing its final result into members (both send/request are started fire-and-forget; the result is assertable here).
 func _send_async(transport: CourierTransport, req: Dictionary) -> void:
 	_last_result = await transport.send(req)
 	_send_done = true
@@ -43,7 +43,7 @@ func _run_api(client: CourierClient) -> void:
 	_send_done = true
 
 
-## 泵到条件满足或帧数耗尽(耗尽即 FAIL,不悬挂)。
+## Pump until the condition holds or the frame budget runs out (exhaustion FAILs immediately, never hangs).
 func pump_until(mock: MockServer, cond: Callable) -> void:
 	var guard := 0
 	while guard < 900:
@@ -54,7 +54,7 @@ func pump_until(mock: MockServer, cond: Callable) -> void:
 	check(bool(cond.call()), "条件应在 900 帧内满足")
 
 
-# ---- FileTokenStore:user:// 落盘回路 ----
+# ---- FileTokenStore: the user:// persist round-trip ----
 
 func t_token_store_roundtrip() -> void:
 	var store := CourierFileTokenStore.new()
@@ -71,7 +71,7 @@ func t_token_store_roundtrip() -> void:
 	check(store.load().is_empty(), "clear 后应载出空")
 
 
-# ---- HTTP 传输:GET 真往返(自定义头透传 + 响应解析) ----
+# ---- HTTP transport: a real GET round-trip (custom headers passed through + response parsing) ----
 
 func t_http_get() -> void:
 	var mock := MockServer.new()
@@ -98,7 +98,7 @@ func t_http_get() -> void:
 	mock.stop()
 
 
-# ---- HTTP 传输:POST 体 + 501 状态与头 ----
+# ---- HTTP transport: POST body + 501 status and headers ----
 
 func t_http_post() -> void:
 	var mock := MockServer.new()
@@ -122,7 +122,7 @@ func t_http_post() -> void:
 	mock.stop()
 
 
-# ---- 全链:e2e guest 经真传输落库,第二跳带 Bearer ----
+# ---- full chain: e2e guest persisted over the real transport, second hop carrying Bearer ----
 
 func t_http_e2e_guest() -> void:
 	var mock := MockServer.new()
@@ -140,7 +140,7 @@ func t_http_e2e_guest() -> void:
 	}
 	_client = CourierClient.new(options)
 	check(_client.valid, "client 应装配成功")
-	# 协程不能无 await 起跑:call_deferred 点火,泵至会话落库
+	# A coroutine cannot be started without await: kick it off via call_deferred and pump until the session is persisted
 	_client.identity.call_deferred("guest", "device-1", "android")
 	await pump_until(mock, func(): return not _client.session.current().is_empty())
 	check(mock.seen.size() >= 1, "guest 请求应真到 mock")
@@ -151,7 +151,7 @@ func t_http_e2e_guest() -> void:
 				and str(req0["headers"].get("x-courier-env", "")) == "prod", "scope 头应经真传输")
 		check(str(req0["body"]) == '{"deviceId":"device-1","platform":"android"}', "guest body 应真到 socket")
 	check(str(store.load().get("accessToken", "")) == "access-1", "会话应持久化于 user://")
-	# 第二跳:认证请求自动带 Bearer(access 经 token_provider 取自已落库会话)
+	# Second hop: the authenticated request automatically carries Bearer (access fetched from the persisted session via token_provider)
 	_send_done = false
 	_run_api.call_deferred(_client)
 	await pump_until(mock, func(): return _send_done)

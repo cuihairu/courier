@@ -6,11 +6,11 @@ gateway/gateway
 *.test
 *.out
 
-# 依赖与构建
+# Dependencies and build output
 node_modules/
 dist/
 build/
-# pnpm 本地误装产物;锁文件以 npm package-lock.json 为准
+# pnpm accidental local install artifact; the lockfile of record is npm package-lock.json
 pnpm-lock.yaml
 
 # Unity
@@ -35,26 +35,26 @@ DerivedDataCache/
 .DS_Store
 docs/.vitepress/dist
 
-# 契约测试骨架(dotnet 工程需入库,豁免全局 *.csproj 忽略)
+# Contract test skeleton (the dotnet projects must be committed, exempt from the global *.csproj ignore)
 !sdks/unity/ContractTests~/*.csproj
 sdks/unity/ContractTests~/bin/
 sdks/unity/ContractTests~/obj/
-# Unity Core 测试工程(同 ContractTests~ 豁免策略)
+# Unity Core test project (same exemption policy as ContractTests~)
 !sdks/unity/CoreTests~/*.csproj
 sdks/unity/CoreTests~/bin/
 sdks/unity/CoreTests~/obj/
-# Unity Service 测试工程(批次 6,同上豁免策略)
+# Unity Service test project (batch 6, same exemption policy)
 !sdks/unity/ServiceTests~/*.csproj
 sdks/unity/ServiceTests~/bin/
 sdks/unity/ServiceTests~/obj/
-# Unity Diagnostics 测试工程(批次 8,同上豁免策略)
+# Unity Diagnostics test project (batch 8, same exemption policy)
 !sdks/unity/DiagnosticsTests~/*.csproj
 sdks/unity/DiagnosticsTests~/bin/
 sdks/unity/DiagnosticsTests~/obj/
 
-# Godot(生成物:class_name 类缓存等,首次 --import 生成)
+# Godot (generated artifacts: class_name class cache etc., created on first --import)
 sdks/godot/.godot/
 
-# 示例工程(dotnet 直跑 Unity SDK 的宿主工程,同测试工程豁免策略)
+# Example project (dotnet host project running the Unity SDK directly, same test-project exemption policy)
 !examples/unity/Example.csproj
 examples/unity/bin/

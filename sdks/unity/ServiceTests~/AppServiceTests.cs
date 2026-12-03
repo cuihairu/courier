@@ -1,5 +1,5 @@
-// M3 App/Config 域服务测试:config 投影解析/缓存/重拉判据/501 空结果;
-// app 三端点匿名请求与可选字段解析;501 → null;503/426 typed 直抛。
+// M3 App/Config domain-service tests: config projection parsing / caching / refetch criteria / 501 empty result;
+// the three app endpoints' anonymous requests and optional-field parsing; 501 -> null; 503/426 thrown through as typed.
 using System;
 using System.Linq;
 using System.Threading;
@@ -42,20 +42,20 @@ namespace Courier.ServiceTests
             Assert.Equal("GET", req.Method);
             Assert.Equal("https://api.example.com/v1/app/config?platform=ios&appVersion=2.0.0&region=cn",
                 req.Url);
-            Assert.Equal("Bearer access-1", req.Headers["Authorization"]); // 契约:config 要 Bearer
+            Assert.Equal("Bearer access-1", req.Headers["Authorization"]); // contract: config requires Bearer
             Assert.Equal(7, snap.ConfigVersion);
-            Assert.Same(snap, svc.Config.Cached); // 拉取成功即缓存
+            Assert.Same(snap, svc.Config.Cached); // cached as soon as the fetch succeeds
 
-            Assert.True(snap.Items["shop_switch"].ToObject<bool>());   // 原始 JSON 值
+            Assert.True(snap.Items["shop_switch"].ToObject<bool>());   // the raw JSON value
             Assert.Equal(1.5, snap.Items["pvp_ratio"].ToObject<double>());
             Assert.Equal("summer.png", snap.Items["banner"]["img"].ToObject<string>());
 
             Assert.True(svc.Config.TryGet<bool>("shop_switch", out var flag));
             Assert.True(flag);
-            // 键是扁平的([a-zA-Z0-9_.-] 是键名字符集,不是路径):banner 整体是对象值
+            // Keys are flat ([a-zA-Z0-9_.-] is the key character set, not a path): banner is an object value as a whole
             Assert.True(svc.Config.TryGet<JObject>("banner", out var banner));
             Assert.Equal("summer.png", (string)banner["img"]);
-            // 对象值当 bool 取 = 使用方错误(抛,不静默给 false)
+            // Taking an object value as a bool = caller error (throws, never silently returns false)
             Assert.Throws<ArgumentException>(() => svc.Config.TryGet<bool>("banner", out _));
         }
 
@@ -68,7 +68,7 @@ namespace Courier.ServiceTests
 
             await svc.Config.FetchAsync(null, "", null, CancellationToken.None);
 
-            // 全缺省:无 query(缺省维度不参与过滤是服务端语义,客户端只是不带)。
+            // All defaults: no query (omitted dimensions not participating in filtering is server-side semantics; the client just omits them).
             Assert.Equal("https://api.example.com/v1/app/config", transport.Requests.Last().Url);
             Assert.Empty(svc.Config.Cached.Items);
         }
@@ -82,24 +82,24 @@ namespace Courier.ServiceTests
 
             var snap = await svc.Config.FetchAsync("ios", null, null, CancellationToken.None);
 
-            Assert.NotNull(snap); // 契约:空结果,不进报错路径
+            Assert.NotNull(snap); // contract: an empty result, no error path entered
             Assert.Equal(0, snap.ConfigVersion);
             Assert.Empty(snap.Items);
-            Assert.Null(svc.Config.Cached); // 501 不写缓存
+            Assert.Null(svc.Config.Cached); // a 501 is not cached
         }
 
         [Fact]
         public async Task Config_NeedsRefetch_ByEventVersion()
         {
             var (svc, transport) = NewServices();
-            Assert.True(svc.Config.NeedsRefetch(1)); // 从未拉到 → 重拉
+            Assert.True(svc.Config.NeedsRefetch(1)); // never fetched -> refetch
 
             transport.EnqueueJson(200, Fixtures.Success(
                 "{\"configVersion\":7,\"items\":{\"k\":\"v\"}}"));
             await svc.Config.FetchAsync(null, null, null, CancellationToken.None);
 
-            Assert.False(svc.Config.NeedsRefetch(7)); // 事件 version 相同 → 忽略(不重渲染)
-            Assert.True(svc.Config.NeedsRefetch(8));  // 不同 → 重拉热生效
+            Assert.False(svc.Config.NeedsRefetch(7)); // same event version -> ignored (no re-render)
+            Assert.True(svc.Config.NeedsRefetch(8));  // different -> refetch takes effect immediately
         }
 
         [Fact]
@@ -112,7 +112,7 @@ namespace Courier.ServiceTests
 
             Assert.False(svc.Config.TryGet<int>("missing", out var absent));
             Assert.Equal(0, absent);
-            // 值解析失败是使用方错误:SDK 按原始 JSON 返回,不做二次校验
+            // A failed value parse is a caller error: the SDK returns the raw JSON and performs no second validation
             Assert.Throws<FormatException>(
                 () => svc.Config.TryGet<int>("name", out _));
         }
@@ -130,7 +130,7 @@ namespace Courier.ServiceTests
             var req = transport.Requests.Last();
             Assert.Equal("https://api.example.com/v1/app/version?appVersion=1.5.0&platform=ios",
                 req.Url);
-            Assert.False(req.Headers.ContainsKey("Authorization")); // 匿名可(维护中仍需可查)
+            Assert.False(req.Headers.ContainsKey("Authorization")); // anonymous is allowed (must remain queryable during maintenance)
             Assert.True(v.ForceUpdate);
             Assert.Equal("2.1.0", v.LatestVersion);
             Assert.Equal("https://example.com/dl", v.UpdateUrl);
@@ -146,8 +146,8 @@ namespace Courier.ServiceTests
             var v = await svc.App.CheckUpdateAsync(null, null, CancellationToken.None);
 
             Assert.Equal("https://api.example.com/v1/app/version", transport.Requests.Last().Url);
-            Assert.False(v.ForceUpdate); // 缺省不判定
-            Assert.Null(v.UpdateUrl);   // 可选字段缺省 = null
+            Assert.False(v.ForceUpdate); // absent, not decided
+            Assert.Null(v.UpdateUrl);   // absent optional field = null
         }
 
         [Fact]
@@ -169,7 +169,7 @@ namespace Courier.ServiceTests
             transport.EnqueueJson(200, Fixtures.Success("{\"inMaintenance\":false}"));
             var m2 = await svc.App.CheckMaintenanceAsync(CancellationToken.None);
             Assert.False(m2.InMaintenance);
-            Assert.Null(m2.EstimatedRecoveryAt); // 可选字段缺省 = null
+            Assert.Null(m2.EstimatedRecoveryAt); // absent optional field = null
             Assert.Null(m2.Message);
         }
 
@@ -197,7 +197,7 @@ namespace Courier.ServiceTests
             transport.EnqueueJson(501, Fixtures.Failure(
                 "COMMON_CAPABILITY_DISABLED", "capability 'app' not configured", false));
 
-            // 契约:能力未接 → null,跳过版本/维护检查直接登录
+            // Contract: capability not wired -> null, skipping the version/maintenance check and going straight to login
             Assert.Null(await svc.App.CheckUpdateAsync("1.0.0", null, CancellationToken.None));
             Assert.Null(await svc.App.CheckMaintenanceAsync(CancellationToken.None));
             Assert.Null(await svc.App.GetEnvironmentAsync(CancellationToken.None));
@@ -210,11 +210,11 @@ namespace Courier.ServiceTests
             transport.EnqueueJson(503, Fixtures.Failure(
                 "APP_MAINTENANCE", "server under maintenance", false));
 
-            // 维护 503 是 typed 错误(retryable=false,不重试),照常抛给调用方走维护页
+            // The maintenance 503 is a typed error (retryable=false, no retry), thrown through to the caller to drive the maintenance page
             var ex = await Assert.ThrowsAsync<CourierException>(
                 () => svc.App.CheckMaintenanceAsync(CancellationToken.None));
             Assert.Equal("APP_MAINTENANCE", ex.Error.WireCode);
-            Assert.Single(transport.Requests.Skip(1)); // 无重试
+            Assert.Single(transport.Requests.Skip(1)); // no retry
         }
     }
 }

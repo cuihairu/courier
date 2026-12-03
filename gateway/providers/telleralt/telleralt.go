@@ -1,18 +1,18 @@
-// Package telleralt 支付第二实现(批次 72,契约 docs/contract/payment.md)。
+// Package telleralt second payments implementation (batch 72, contract docs/contract/payment.md).
 //
-// 与默认 teller 同一冻结契约,但订单状态表示模型刻意不同——证明契约约束的是
-// 行为而非实现:
-//   - teller(可变状态表):订单存可变记录,状态转移直接改 status/时间戳字段
-//   - 本实现(追加式事件账本):每次状态转移追加不可变事件(created/paid/delivered/
-//     closed),status/createdAt/updatedAt/paidAt/deliveredAt 全部为事件序列的
-//     投影重放;无状态字段可改,历史不可变
+// Same frozen contract as the default teller, but a deliberately different order-status representation model — proof that the contract constrains
+// behavior rather than implementation:
+//   - teller (mutable state table): orders are stored as mutable records; transitions mutate the status/timestamp fields directly
+//   - this implementation (append-only event ledger): each transition appends an immutable event (created/paid/delivered/
+//     closed); status/createdAt/updatedAt/paidAt/deliveredAt are all projections replayed from the event sequence;
+//     no status field is mutable and history is immutable
 //
-// 两模型等价:投影规则与可变字段语义逐条对应(状态=末事件类型、createdAt=首事件、
-// updatedAt=末事件、paidAt/deliveredAt=首个对应事件),同一操作序列产生同一 wire
-// 快照。发布校验/签名 fail-closed/幂等受理/断单停 PAID/对账重发/关单保护/
-// 推送事件逐字同源(契约行为);一致性证明:e2e/payments_conformance_test.go
-// ——两实现同一 wire 场景同断言(批次 18/64/67/68/69/70/71 先例)。接入方切换 =
-// {"payments":{"primary":"teller-alt"}} 一行配置。
+// The two models are equivalent: projection rules map one-to-one onto the mutable-field semantics (status = last event type, createdAt = first event,
+// updatedAt = last event, paidAt/deliveredAt = first matching event), so the same operation sequence produces the same wire
+// snapshot. Publish validation / signature fail-closed / idempotent acceptance / stalled PAID / reconciliation redelivery / close protection /
+// push events are verbatim identical to the source (contract behavior); consistency proof: e2e/payments_conformance_test.go
+// — both implementations, same wire scenarios, same assertions (precedent: batches 18/64/67/68/69/70/71). Integrator switch =
+// the one-line config {"payments":{"primary":"teller-alt"}}.
 package telleralt
 
 import (
@@ -39,12 +39,12 @@ import (
 	"github.com/cuihairu/courier/gateway/scope"
 )
 
-// DefaultName 注册名;路由表 {"payments":{"primary":"teller-alt"}} 即换。
+// DefaultName registration name; the routing table entry {"payments":{"primary":"teller-alt"}} switches to it.
 const DefaultName = "teller-alt"
 
 const prefixPayments = "/v1/payments/"
 
-// 订单状态(契约状态机:CREATED → PAID → DELIVERED;CREATED/PAID → CLOSED)。
+// Order status (contract state machine: CREATED → PAID → DELIVERED; CREATED/PAID → CLOSED).
 const (
 	StatusCreated   = "CREATED"
 	StatusPaid      = "PAID"
@@ -52,7 +52,7 @@ const (
 	StatusClosed    = "CLOSED"
 )
 
-// 事件类型(账本追加单元;投影规则见 projectOrder)。
+// Event type (a ledger append unit; see projectOrder for the projection rules).
 const (
 	evCreated   = "created"
 	evPaid      = "paid"
@@ -60,66 +60,66 @@ const (
 	evClosed    = "closed"
 )
 
-// Options 构造参数(与 teller.Options 同形状)。
+// Options constructor parameters (same shape as teller.Options).
 type Options struct {
-	// Name 供应商标识(默认 DefaultName)。
+	// Name provider identifier (default DefaultName).
 	Name string
-	// Clock 当前时间(订单时间戳);默认 time.Now。
+	// Clock current time (order timestamps); default time.Now.
 	Clock func() time.Time
-	// RequireAuth 认证中间件(main 注入 auth.RequireAuth(verifier));
-	// nil = fail-closed(玩家端点一律 401):忘注入不能变成裸奔。
+	// RequireAuth auth middleware (main injects auth.RequireAuth(verifier));
+	// nil = fail-closed (player endpoints always 401): forgetting to inject it must not turn into free access.
 	RequireAuth func(http.Handler) http.Handler
-	// ChannelSecret 渠道签名密钥(S2S 回调 HMAC-SHA256;部署经环境注入)。
-	// 空 = fail-closed:回调一律 403 PAYMENT_INVALID_SIGNATURE。
+	// ChannelSecret channel signature secret (S2S callback HMAC-SHA256; injected via environment at deployment).
+	// Empty = fail-closed: callbacks always return 403 PAYMENT_INVALID_SIGNATURE.
 	ChannelSecret string
-	// AdminToken 管理面 S2S 凭证(v1.2 管理端点 /v1/payments/admin/*;
-	// 认证 = Authorization: Bearer <token>,与仓内 warden S2S 约定同款)。
-	// 空 = fail-closed:管理端点一律 401——不配置不裸奔(忘注入不能变成开放管理面)。
+	// AdminToken admin-face S2S credential (v1.2 admin endpoints /v1/payments/admin/*;
+	// auth = Authorization: Bearer <token>, same convention as the in-repo warden S2S).
+	// Empty = fail-closed: admin endpoints always 401 — unconfigured means not open (forgetting to inject it must not turn into an open admin face).
 	AdminToken string
-	// Deliver 发货钩子(接入方按订单发货:道具/入账/外部确认;契约要求按订单幂等)。
-	// nil = 记账即发货成功(沙箱裸跑)。
+	// Deliver delivery hook (the integrator fulfills the order: items / credit / external confirmation; the contract requires per-order idempotency).
+	// nil = the order is delivered as soon as it is recorded (bare sandbox run).
 	Deliver func(Delivery) error
-	// RiskCheck 下单风控前置(大额/异常频次;非 nil 且返回 err → 403 PAYMENT_RISK_REJECTED)。
-	// nil = 不拦。
+	// RiskCheck order-time risk check (large amounts / abnormal frequency; non-nil and returning err → 403 PAYMENT_RISK_REJECTED).
+	// nil = no blocking.
 	RiskCheck func(accountID string, amountCents int64) error
-	// Notify 推送钩子(v1.1 推送事件:payment.paid / payment.delivered,接 chirp.Hub)。
-	// 载荷只含 orderId(广播提示,业务字段归拉取端点);nil = 不推送。
+	// Notify push hook (v1.1 push events: payment.paid / payment.delivered, wired to chirp.Hub).
+	// The payload carries only orderId (a broadcast hint; business fields belong to the pull endpoints); nil = no push.
 	Notify func(eventType string, data any)
-	// StateFile 订单事件账本快照路径(可选,空 = 纯内存态,与历史行为一致)。
-	// 设置后:每次账本追加原子写全量快照(临时文件 + rename),构造时文件存在
-	// 即回放投影——重启不再丢未完结订单(审核 2026-10-18 表三 F77 一期,零外部
-	// 依赖;二期改 Options Store 接缝)。快照损坏 → HealthCheck fail-closed,
-	// 不静默从空态启动丢单。SKU 价格表不快照:管理面启动时登记。
+	// StateFile order event-ledger snapshot path (optional; empty = pure in-memory state, matching historical behavior).
+	// When set: every ledger append atomically writes a full snapshot (temp file + rename), and at construction an existing file is
+	// replayed as a projection — restarts no longer lose unfinished orders (audit 2026-10-18 table 3 F77 phase 1, zero external
+	// dependencies; phase 2 moves to the Options Store seam). A corrupted snapshot → HealthCheck fail-closed,
+	// never silently starting from an empty state and losing orders. The SKU price table is not snapshotted: it is registered at admin-face startup.
 	StateFile string
-	// Store 事件账本存储接缝(F77 二期 2026-10-19 代决:字节级全量快照;可选,
-	// nil = 退回 StateFile / 纯内存)。设置后优先生效(与 StateFile 同设时文件
-	// 不读写):每次账本追加经 Save 写全量,构造时 Load 回放投影——接入方按部署
-	// 面接 DB / Redis / 对象存储。返回 ErrSnapshotMissing = 首次启动(等价文件
-	// 不存在);其余读错误与损坏字节同 fail-closed(HealthCheck → 503,不静默
-	// 从空态启动丢单)。接缝只换字节,账本结构留在 Provider 内。
+	// Store event-ledger storage seam (F77 phase 2, decided 2026-10-19: byte-level full snapshot; optional,
+	// nil = fall back to StateFile / pure in-memory). When set it takes precedence (with StateFile also set, the file is
+	// not read or written): every ledger append writes the full state via Save, and construction replays the projection via Load — integrators wire
+	// their deployment to DB / Redis / object storage. Returning ErrSnapshotMissing = first startup (equivalent to the file
+	// not existing); other read errors and corrupted bytes are fail-closed the same way (HealthCheck → 503, never silently
+	// starting from an empty state and losing orders). The seam only swaps bytes; the ledger structure stays inside the provider.
 	Store OrderStore
 }
 
-// OrderStore 事件账本持久化接缝(F77 二期已代决:字节 blob 形状,与 teller
-// 同构)。只交换全量快照字节,账本结构 / 键序 / 归属索引留在 Provider 内
-// (被否选项见 research/decisions.md D-002)。
+// OrderStore event-ledger persistence seam (F77 phase 2, decided: byte blob shape, isomorphic to
+// teller). Only full snapshot bytes are exchanged; the ledger structure / key order / ownership index stay inside the provider
+// (rejected options in research/decisions.md D-002).
 type OrderStore interface {
-	// Load 读回最近一次 Save 的字节;无快照返回 ErrSnapshotMissing。
+	// Load reads back the bytes of the most recent Save; returns ErrSnapshotMissing when there is no snapshot.
 	Load() ([]byte, error)
-	// Save 全量覆盖写;实现方须保证写失败不产生半态(原子 / 事务)。
+	// Save fully overwrites; implementations must guarantee that a failed write leaves no half-state (atomic / transactional).
 	Save(b []byte) error
 }
 
-// ErrSnapshotMissing Store 无快照(首次启动)哨兵;Load 实现按 errors.Is 判定。
+// ErrSnapshotMissing sentinel for a Store without a snapshot (first startup); Load implementations signal it via errors.Is.
 var ErrSnapshotMissing = errors.New("telleralt: order store snapshot missing")
 
-// 推送事件 type(契约 payment.md v1.1「推送事件」;events.md 登记)。
+// Push event type (contract payment.md v1.1 "Push Events"; registered in events.md).
 const (
 	EventPaid      = "payment.paid"
 	EventDelivered = "payment.delivered"
 )
 
-// Delivery 发货指令(管理面钩子入参;AmountCents 为服务端定价事实)。
+// Delivery delivery instruction (admin-face hook argument; AmountCents is the server-side pricing fact).
 type Delivery struct {
 	OrderID     string
 	AccountID   string
@@ -136,29 +136,29 @@ type skuRecord struct {
 	Form        string
 	AmountCents int64
 	Currency    string
-	GameID      string // scope 隔离维度(v1.3;空 = 全局,历史部署行为零变化)
-	Env         string // scope 隔离维度(v1.3;空 = 全局,历史部署行为零变化)
+	GameID      string // scope isolation dimension (v1.3; empty = global, zero change to historical deployment behavior)
+	Env         string // scope isolation dimension (v1.3; empty = global, zero change to historical deployment behavior)
 }
 
-// orderEvent 账本事件(不可变追加单元;异构面)。
+// orderEvent a ledger event (immutable append unit; heterogeneity face).
 type orderEvent struct {
 	Type string
 	At   time.Time
 }
 
-// journalEntry 订单账本(追加式;无状态字段,状态 = 投影重放)。
+// journalEntry the order ledger (append-only; no status fields, status = replayed projection).
 type journalEntry struct {
 	ID      string
 	Owner   string
 	Sku     skuRecord
-	GameID  string // 下单 scope 的 X-Courier-Game-Id(v1.2 管理面全局检索过滤)
+	GameID  string // X-Courier-Game-Id of the order's scope (v1.2 admin-face global search filter)
 	Token   string
 	Events  []orderEvent
-	Refunds []refundRecord // v1.2 管理面退款/冲正登记(与状态机正交,不改状态)
+	Refunds []refundRecord // v1.2 admin-face refund/correction records (orthogonal to the state machine, does not change status)
 }
 
-// refundRecord 退款/冲正登记事实(v1.2 管理面;与订单状态机正交——不改变
-// 投影状态/时间戳,仅登记冲减事实供管理对账;金额不超实付由端点校验)。
+// refundRecord refund/correction registration fact (v1.2 admin face; orthogonal to the order state machine — does not change
+// does not project status/timestamps; it only records the offset fact for admin reconciliation; the amount-not-exceeding-paid is enforced by the endpoint).
 type refundRecord struct {
 	Action      string // REFUND / CORRECTION
 	AmountCents int64
@@ -166,7 +166,7 @@ type refundRecord struct {
 	At          time.Time
 }
 
-// orderView 投影结果(读路径全部经此;与 teller.orderRecord 字段语义一一对应)。
+// orderView projection result (the entire read path goes through it; field semantics map one-to-one onto teller.orderRecord).
 type orderView struct {
 	Status      string
 	CreatedAt   time.Time
@@ -175,8 +175,8 @@ type orderView struct {
 	DeliveredAt *time.Time
 }
 
-// projectOrder 投影重放:状态=末事件类型;createdAt=首事件;updatedAt=末事件;
-// paidAt/deliveredAt=首个对应事件(幂等:重复转移不追加,故「首个」即「唯一」)。
+// projectOrder projection replay: status = last event type; createdAt = first event; updatedAt = last event;
+// paidAt/deliveredAt = first matching event (idempotent: repeated transitions are not appended, so "first" is "the only one").
 func projectOrder(e *journalEntry) orderView {
 	v := orderView{Status: StatusCreated}
 	for i, ev := range e.Events {
@@ -202,7 +202,7 @@ func projectOrder(e *journalEntry) orderView {
 	return v
 }
 
-// PaymentsProvider 订单-发货核心流第二实现(事件账本模型;沙箱渠道同契约)。
+// PaymentsProvider second order-delivery core flow implementation (event-ledger model; sandbox channel, same contract).
 type PaymentsProvider struct {
 	name          string
 	clock         func() time.Time
@@ -214,22 +214,22 @@ type PaymentsProvider struct {
 	notify        func(eventType string, data any)
 
 	mu      sync.Mutex
-	skus    map[string]skuRecord // skuID → 价格表(管理面登记)
-	skuSeq  []string             // 登记序(列表投影序)
+	skus    map[string]skuRecord // skuID → price table (admin-face registration)
+	skuSeq  []string             // registration order (list projection order)
 	orders  map[string]*journalEntry
-	byOwner map[string][]string // accountID → 登记序 orderIDs
+	byOwner map[string][]string // accountID → registration-order orderIDs
 
-	// inflight 按订单登记发货中的信号量:deliver 钩子在锁外执行期间,同订单
-	// CloseOrder 在此等待定局后按终局裁决——防关单意图被锁外发货窗口绕过
-	//(审核 2026-11-12 P1;与原锁内执行的外部可观察行为一致)。
+	// inflight registers per-order in-delivery semaphores: while the deliver hook runs outside the lock, a same-order
+	// CloseOrder waits here for the final outcome and rules on it — preventing the close intent from being bypassed by the out-of-lock delivery window
+	// (audit 2026-11-12 P1; externally observable behavior matches the original in-lock execution).
 	inflight map[string]chan struct{}
 
-	stateFile string     // StateFile 快照路径(空 = 纯内存)
-	store     OrderStore // 二期存储接缝(nil = 未配置;非 nil 时优先于 stateFile)
-	stateErr  error      // 快照回放/写入失败(HealthCheck fail-closed,不静默丢单)
+	stateFile string     // StateFile snapshot path (empty = pure in-memory)
+	store     OrderStore // phase-2 storage seam (nil = unconfigured; when non-nil it takes precedence over stateFile)
+	stateErr  error      // snapshot replay/write failure (HealthCheck fail-closed, never silently loses orders)
 }
 
-// New 构造支付 Provider 第二实现。
+// New builds the second payments provider implementation.
 func New(opts Options) *PaymentsProvider {
 	if opts.Name == "" {
 		opts.Name = DefaultName
@@ -238,7 +238,7 @@ func New(opts Options) *PaymentsProvider {
 		opts.Clock = time.Now
 	}
 	authMW := func(next http.Handler) http.Handler {
-		// fail-closed:未注入认证中间件时拒绝一切(契约:玩家端点全部 Bearer)。
+		// fail-closed: reject everything when the auth middleware is not injected (contract: player endpoints all require Bearer).
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			aggregation.WriteError(w, middleware.TraceID(r.Context()),
 				aggregation.CodeUnauthenticated, "not authenticated")
@@ -248,7 +248,7 @@ func New(opts Options) *PaymentsProvider {
 		authMW = opts.RequireAuth
 	}
 	if opts.Notify == nil {
-		opts.Notify = func(string, any) {} // 默认 no-op:未接通道 = 不推送(拉取兜底)
+		opts.Notify = func(string, any) {} // default no-op: no channel wired = no push (polling fallback)
 	}
 	p := &PaymentsProvider{
 		name:          opts.Name,
@@ -270,20 +270,20 @@ func New(opts Options) *PaymentsProvider {
 	return p
 }
 
-// snapshot 快照形状:事件账本全量(重启回放投影即恢复状态机)。
-// SKU 价格表不快照(管理面启动登记)。
+// snapshot snapshot shape: the full event ledger (a restart replays the projection and restores the state machine).
+// The SKU price table is not snapshotted (registered at admin-face startup).
 type snapshot struct {
 	Orders map[string]*journalEntry `json:"orders"`
 }
 
-// loadState 回放快照(StateFile 配置时)。不存在 = 首次启动;损坏/不可读 =
-// 记 stateErr → HealthCheck fail-closed,不静默从空态启动丢单;运维删文件重启。
+// loadState replays the snapshot (when StateFile is configured). Not existing = first startup; corrupted/unreadable =
+// record stateErr → HealthCheck fail-closed, never silently starting from an empty state and losing orders; ops deletes the file and restarts.
 func (p *PaymentsProvider) loadState() {
 	if p.store != nil {
 		b, err := p.store.Load()
 		if err != nil {
 			if !errors.Is(err, ErrSnapshotMissing) {
-				p.stateErr = err // 存储故障不静默以空态启动
+				p.stateErr = err // a storage fault must not silently start from an empty state
 			}
 			return
 		}
@@ -317,7 +317,7 @@ func (p *PaymentsProvider) loadState() {
 	p.restoreLocked(s.Orders)
 }
 
-// restoreLocked 用快照重建账本与归属索引(须持 p.mu)。
+// restoreLocked rebuilds the ledger and ownership index from a snapshot (requires holding p.mu).
 func (p *PaymentsProvider) restoreLocked(orders map[string]*journalEntry) {
 	p.orders = make(map[string]*journalEntry, len(orders))
 	p.byOwner = make(map[string][]string)
@@ -325,15 +325,15 @@ func (p *PaymentsProvider) restoreLocked(orders map[string]*journalEntry) {
 		if e == nil {
 			continue
 		}
-		e.ID = id // 以快照键为准,防键与账目 ID 不一致
+		e.ID = id // trust the snapshot key to guard against a key/ledger-entry ID mismatch
 		p.orders[id] = e
 		p.byOwner[e.Owner] = append(p.byOwner[e.Owner], id)
 	}
 }
 
-// persistLocked 原子写全量快照(临时文件 + rename;须持 p.mu)。失败记
-// stateErr → HealthCheck fail-closed。stateErr 非 nil 后不再重试(避免反复写坏),
-// 由 HealthCheck 暴露给运维。
+// persistLocked atomically writes the full snapshot (temp file + rename; requires holding p.mu). A failure records
+// stateErr → HealthCheck fail-closed. Once stateErr is non-nil there are no more retries (to avoid repeatedly writing corrupt data);
+// HealthCheck surfaces it to ops.
 func (p *PaymentsProvider) persistLocked() {
 	if p.stateErr != nil || (p.store == nil && p.stateFile == "") {
 		return
@@ -372,13 +372,13 @@ func (p *PaymentsProvider) persistLocked() {
 	}
 }
 
-// Name 供应商标识。
+// Name provider identifier.
 func (p *PaymentsProvider) Name() string { return p.name }
 
-// Capability 能力域:payments。
+// Capability capability domain: payments.
 func (p *PaymentsProvider) Capability() providers.Capability { return providers.CapPayments }
 
-// HealthCheck 内存存储常驻可用;快照不可用 = fail-closed(不静默丢单)。
+// HealthCheck in-memory storage is always available; an unusable snapshot = fail-closed (never silently loses orders).
 func (p *PaymentsProvider) HealthCheck(_ context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -388,15 +388,15 @@ func (p *PaymentsProvider) HealthCheck(_ context.Context) error {
 	return nil
 }
 
-// ---- 管理面(价格表登记 / 对账;不经玩家路由) ----
+// ---- admin face (price table registration / reconciliation; not routed through the player face) ----
 
-// AddSku 登记价格表条目(接入方定义 SKU;重复登记覆盖 = 改价,已建订单不受影响)。
-// 空 scope = 全局(历史部署行为零变化)。
+// AddSku registers a price table entry (SKUs are defined by the integrator; re-registering overwrites = a price change, existing orders are unaffected).
+// Empty scope = global (zero change to historical deployment behavior).
 func (p *PaymentsProvider) AddSku(id, productID, form string, amountCents int64, currency string) {
 	p.AddSkuScoped(id, productID, form, amountCents, currency, "", "")
 }
 
-// AddSkuScoped 按 (gameID,env) 登记 SKU(v1.3 加法式隔离;空 gameID = 全局)。
+// AddSkuScoped registers an SKU under (gameID, env) (v1.3 additive isolation; empty gameID = global).
 func (p *PaymentsProvider) AddSkuScoped(id, productID, form string, amountCents int64, currency, gameID, env string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -409,12 +409,12 @@ func (p *PaymentsProvider) AddSkuScoped(id, productID, form string, amountCents 
 	}
 }
 
-// skuVisibleInScope scoped SKU 仅登记时的 (gameID,env) 可见可购;gameId 空 =
-// 全局(历史登记,所有 scope 可见);gameId 非空 + env 空 = 该 game 全域可见。
-// 跨 scope 一律按不存在处理,不泄露 SKU 存在性(与订单归属 404 同口径)。
+// skuVisibleInScope a scoped SKU is visible and purchasable only under its registered (gameID, env); empty gameId =
+// global (historical registration, visible to all scopes); non-empty gameId + empty env = visible across the whole game.
+// Cross-scope is always treated as non-existent, without leaking SKU existence (same semantics as the order-ownership 404).
 func skuVisibleInScope(s skuRecord, gameID, env string) bool {
 	if s.GameID == "" {
-		return s.Env == "" // env-only 登记在管理面即拒收,这里按不可见兜底
+		return s.Env == "" // env-only registrations are rejected at the admin face; treated as invisible here as fallback
 	}
 	if s.GameID != gameID {
 		return false
@@ -422,10 +422,10 @@ func skuVisibleInScope(s skuRecord, gameID, env string) bool {
 	return s.Env == "" || s.Env == env
 }
 
-// Reconcile 对账重发:枚举停 PAID(已付未发)的订单逐个重试发货(发货幂等由
-// 接入方钩子兜底);返回(尝试数, 成功数)。断单可对账恢复的落点。
-// 异构面:teller 全表扫描可变状态找停 PAID;本实现投影重放每个账本取末事件。
-// 发货钩子在锁外执行(审核 2026-11-12 P1),每单发货前锁内复查停 PAID。
+// Reconcile reconciliation redelivery: enumerates orders stalled at PAID (paid but undelivered) and retries delivery one by one (delivery idempotency is
+// guaranteed by the integrator's hook as fallback); returns (attempts, successes). This is where a broken delivery becomes reconciliation-recoverable.
+// Heterogeneity face: teller scans the whole mutable-state table for PAID-stalled orders; this implementation replays each ledger's projection to take the last event.
+// The delivery hook runs outside the lock (audit 2026-11-12 P1); each delivery re-checks the PAID-stalled status inside the lock first.
 func (p *PaymentsProvider) Reconcile() (attempted, delivered int) {
 	p.mu.Lock()
 	var stuck []string
@@ -447,28 +447,28 @@ func (p *PaymentsProvider) Reconcile() (attempted, delivered int) {
 		stillPaid := ok && projectOrder(e).Status == StatusPaid
 		p.mu.Unlock()
 		if !stillPaid {
-			continue // 对账途中已定局(回调先行/关单):不再重发
+			continue // already settled during reconciliation (callback arrived first / order closed): no redelivery
 		}
 		if adv, _ := p.deliverAndAdvance(e, now); adv {
 			delivered++
 			recovered = append(recovered, id)
 		}
 	}
-	// 对账恢复的发货同样推送 delivered(v1.1:含对账恢复的重发)。
+	// Deliveries recovered by reconciliation also push delivered (v1.1: including reconciliation-recovered redeliveries).
 	for _, id := range recovered {
 		p.notify(EventDelivered, orderEventDTO{OrderID: id})
 	}
 	return attempted, delivered
 }
 
-// CodeError 管理面错误:携带契约错误码(调用方据此写响应信封)。
+// CodeError admin-face error: carries the contract error code (the caller uses it to write the response envelope).
 type CodeError struct{ Code string }
 
 func (e *CodeError) Error() string { return e.Code }
 
-// CloseOrder 管理面关单:CREATED/PAID → CLOSED;已发货订单不可关(409 PAYMENT_ORDER_STATE)。
-// 发货在途时等待定局后按终局裁决(审核 2026-11-12 P1:原实现与发货互斥于
-// p.mu,关单意图不会被锁外发货窗口绕过;inflight 等待恢复同一语义)。
+// CloseOrder admin-face order close: CREATED/PAID → CLOSED; delivered orders cannot be closed (409 PAYMENT_ORDER_STATE).
+// While a delivery is in flight, wait for the final outcome and rule on it (audit 2026-11-12 P1: the original implementation was mutually exclusive with delivery on
+// p.mu, so the close intent could not be bypassed by the out-of-lock delivery window; the inflight wait restores that same semantics).
 func (p *PaymentsProvider) CloseOrder(orderID string) error {
 	for {
 		p.mu.Lock()
@@ -482,7 +482,7 @@ func (p *PaymentsProvider) CloseOrder(orderID string) error {
 			return &CodeError{Code: aggregation.CodePaymentOrderState}
 		}
 		if f, busy := p.inflight[orderID]; busy {
-			// 同订单发货进行中:等定局后按终局裁决(发货成功 → 409,失败 → 关得掉)。
+			// Same-order delivery in progress: wait for the final outcome and rule on it (delivery succeeded → 409; failed → the order can be closed).
 			p.mu.Unlock()
 			<-f
 			continue
@@ -494,18 +494,18 @@ func (p *PaymentsProvider) CloseOrder(orderID string) error {
 	}
 }
 
-// ---- HTTP:玩家端点(全 Bearer)+ S2S 回调(渠道签名) ----
+// ---- HTTP: player endpoints (all Bearer) + S2S callback (channel signature) ----
 
-// ServeHTTP 分发 /v1/payments/*;callback 无 Bearer(渠道签名);admin/* 走管理
-// 凭证(Authorization: Bearer <AdminToken>,fail-closed 401),其余 auth 包裹。
+// ServeHTTP dispatches /v1/payments/*; callback carries no Bearer (channel signature); admin/* uses the admin
+// credential (Authorization: Bearer <AdminToken>, fail-closed 401); everything else is wrapped by auth.
 func (p *PaymentsProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, prefixPayments)
 	if path == "callback" {
-		p.handleCallback(w, r) // S2S:签名即认证,不走 Bearer 链
+		p.handleCallback(w, r) // S2S: the signature is the authentication, no Bearer chain
 		return
 	}
 	if path == "admin" || strings.HasPrefix(path, "admin/") {
-		p.serveAdmin(w, r) // S2S 管理面:独立凭证,不走玩家 Bearer 链
+		p.serveAdmin(w, r) // S2S admin face: separate credential, not the player Bearer chain
 		return
 	}
 	p.auth(http.HandlerFunc(p.route)).ServeHTTP(w, r)
@@ -535,7 +535,7 @@ func (p *PaymentsProvider) handleSkus(w http.ResponseWriter, r *http.Request) {
 	for _, id := range p.skuSeq {
 		s := p.skus[id]
 		if !skuVisibleInScope(s, gameID, env) {
-			continue // scoped SKU 不跨 game/env 泄露
+			continue // scoped SKUs must not leak across game/env
 		}
 		items = append(items, skuDTO{
 			ID: s.ID, ProductID: s.ProductID, Form: s.Form,
@@ -562,7 +562,7 @@ func (p *PaymentsProvider) handleCreateOrder(w http.ResponseWriter, r *http.Requ
 			aggregation.CodePaymentSkuNotFound, "sku 不可购: "+req.SkuID)
 		return
 	}
-	// 风控前置在锁内做定价读取、锁外执行?契约语义:拒绝即不下单。取定价事实后执行。
+	// The risk check reads pricing inside the lock and executes outside it? Contract semantics: a rejection means no order. It runs after the pricing facts are taken.
 	amount := sku.AmountCents
 	p.mu.Unlock()
 
@@ -579,13 +579,13 @@ func (p *PaymentsProvider) handleCreateOrder(w http.ResponseWriter, r *http.Requ
 	e := &journalEntry{
 		Owner:  id.AccountID,
 		Sku:    sku,
-		GameID: r.Header.Get("X-Courier-Game-Id"), // 下单 scope 快照(管理面全局检索过滤)
+		GameID: r.Header.Get("X-Courier-Game-Id"), // order-time scope snapshot (admin-face global search filter)
 		Token:  "sbox_" + hexfnv(now, id.AccountID+"|"+req.SkuID),
 		Events: []orderEvent{{Type: evCreated, At: now}},
 	}
 	p.mu.Lock()
-	// ID 在锁内生成并查重,与落库原子(审核 2026-10-18 表一#5:旧 hexfnv 16 hex
-	// 碰撞会覆盖已有订单;UUIDv7 + 查重后不可能覆盖)。
+	// The ID is generated and checked for collision inside the lock, atomic with persistence (audit 2026-10-18 table 1 #5: the old hexfnv 16-hex
+	// could collide and overwrite an existing order; with UUIDv7 + the collision check overwriting is impossible).
 	e.ID = p.nextOrderID(now)
 	p.orders[e.ID] = e
 	p.byOwner[e.Owner] = append(p.byOwner[e.Owner], e.ID)
@@ -612,7 +612,7 @@ func (p *PaymentsProvider) handleGetOrder(w http.ResponseWriter, r *http.Request
 	p.mu.Lock()
 	e, ok := p.orders[orderID]
 	if !ok || e.Owner != id.AccountID {
-		// 归属校验:非本人一律 404,不泄露存在性(契约红线 4)。
+		// Ownership check: anything not owned by the caller is 404, no existence leak (contract red line 4).
 		p.mu.Unlock()
 		aggregation.WriteError(w, middleware.TraceID(r.Context()),
 			aggregation.CodePaymentOrderNotFound, "订单不存在")
@@ -623,8 +623,8 @@ func (p *PaymentsProvider) handleGetOrder(w http.ResponseWriter, r *http.Request
 	aggregation.WriteData(w, dto)
 }
 
-// handleCallback S2S 渠道回调:签名验证先于 body 解析(raw body 参与 HMAC);
-// 密钥未配置/签名缺失或不匹配 = 一律 403 PAYMENT_INVALID_SIGNATURE(伪造全部拒绝)。
+// handleCallback S2S channel callback: signature verification precedes body parsing (the raw body feeds the HMAC);
+// unconfigured secret / missing or mismatched signature = always 403 PAYMENT_INVALID_SIGNATURE (all forgeries rejected).
 func (p *PaymentsProvider) handleCallback(w http.ResponseWriter, r *http.Request) {
 	traceID := middleware.TraceID(r.Context())
 	if r.Method != http.MethodPost {
@@ -660,7 +660,7 @@ func (p *PaymentsProvider) handleCallback(w http.ResponseWriter, r *http.Request
 	view := projectOrder(e)
 	switch view.Status {
 	case StatusPaid, StatusDelivered, StatusClosed:
-		// 幂等受理:重复回调不回退、不二次发货(契约红线 3)。
+		// Idempotent acceptance: repeated callbacks do not roll back and do not deliver twice (contract red line 3).
 		p.mu.Unlock()
 		aggregation.WriteData(w, orderDTOOf(e, view, false))
 		return
@@ -670,26 +670,26 @@ func (p *PaymentsProvider) handleCallback(w http.ResponseWriter, r *http.Request
 		paidAt = t
 	}
 	e.Events = append(e.Events, orderEvent{Type: evPaid, At: paidAt})
-	p.persistLocked() // PAID 先落库:发货中断不丢单,对账恢复(契约红线 6)
+	p.persistLocked() // persist PAID first: an interrupted delivery loses nothing, recovered by reconciliation (contract red line 6)
 	p.mu.Unlock()
 
 	delivered, snap := p.deliverAndAdvance(e, paidAt)
 
-	// 推送只报状态转移,不报受理(幂等重复回调走上面提前返回,不重发事件)。
+	// Pushes report only state transitions, not acceptance (idempotent repeated callbacks take the early return above and do not re-emit the event).
 	p.notify(EventPaid, orderEventDTO{OrderID: e.ID})
 	if delivered {
 		p.notify(EventDelivered, orderEventDTO{OrderID: e.ID})
 	}
 
-	// 回调本身已受理(200);发货进度看订单状态(轮询)。
+	// The callback itself has been accepted (200); delivery progress is observed via the order status (polling).
 	aggregation.WriteData(w, snap)
 }
 
-// deliverAndAdvance 发货并按定局追加 delivered 事件:钩子零锁执行(审核
-// 2026-11-12 P1:原 deliverJournalLocked 持 p.mu 调接入方代码,钩子回调本
-// Provider 即自锁死锁);同订单发货经 inflight 登记,CloseOrder 等待定局。
-// 提交时复查停 PAID(钩子期间被并发定局则不追加);返回(是否转 DELIVERED,
-// 响应快照——锁内投影,锁外组装响应不读共享账本)。
+// deliverAndAdvance delivers and appends the delivered event per the final outcome: the hook runs with zero locks held (audit
+// 2026-11-12 P1: the original deliverJournalLocked called integrator code while holding p.mu, so a hook calling back into this
+// provider self-deadlocked); same-order delivery is registered in inflight and CloseOrder waits for the final outcome.
+// The PAID-stalled status is re-checked on commit (if it was settled concurrently during the hook, nothing is appended); returns (whether it moved to DELIVERED,
+// and the response snapshot — projected inside the lock; assembling the response outside the lock never reads the shared ledger).
 func (p *PaymentsProvider) deliverAndAdvance(e *journalEntry, now time.Time) (bool, orderDTO) {
 	p.mu.Lock()
 	f := make(chan struct{})
@@ -698,7 +698,7 @@ func (p *PaymentsProvider) deliverAndAdvance(e *journalEntry, now time.Time) (bo
 
 	err := error(nil)
 	if p.deliver != nil {
-		err = p.deliver(p.deliveryOf(e)) // 入参为创建期不可变字段的快照
+		err = p.deliver(p.deliveryOf(e)) // the argument is a snapshot of creation-time immutable fields
 	}
 
 	p.mu.Lock()
@@ -716,7 +716,7 @@ func (p *PaymentsProvider) deliverAndAdvance(e *journalEntry, now time.Time) (bo
 	return advanced, snap
 }
 
-// deliveryOf 组装发货出参(仅读创建期不可变字段,免锁)。
+// deliveryOf assembles the delivery argument (reads only creation-time immutable fields, no lock).
 func (p *PaymentsProvider) deliveryOf(e *journalEntry) Delivery {
 	return Delivery{
 		OrderID:     e.ID,
@@ -734,7 +734,7 @@ func (p *PaymentsProvider) writeInvalid(w http.ResponseWriter, r *http.Request, 
 		aggregation.CodeInvalidArgument, msg)
 }
 
-// hmacEqual 恒时比较 hex(HMAC-SHA256(secret, rawBody)) 与请求头签名。
+// hmacEqual constant-time comparison of hex(HMAC-SHA256(secret, rawBody)) against the request-header signature.
 func hmacEqual(secret string, raw []byte, sig string) bool {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(raw)
@@ -755,9 +755,9 @@ func hexfnv(t time.Time, seed string) string {
 	})
 }
 
-// nextOrderID 生成未被占用的订单号(UUIDv7,契约 payment.md「订单 ID」;
-// 审核整改 2026-10-18 表一#5)。须持 p.mu 调用;重试只作兜底,UUIDv7 的
-// 74 位随机下碰撞概率可忽略。
+// nextOrderID generates an unclaimed order ID (UUIDv7, contract payment.md "Order IDs";
+// audit remediation 2026-10-18 table 1 #5). Must be called holding p.mu; the retry is only a fallback — with UUIDv7's
+// 74 random bits, collision probability is negligible.
 func (p *PaymentsProvider) nextOrderID(t time.Time) string {
 	for i := 0; i < 5; i++ {
 		id := "order_" + newUUIDv7(t)
@@ -765,10 +765,10 @@ func (p *PaymentsProvider) nextOrderID(t time.Time) string {
 			return id
 		}
 	}
-	return "order_" + newUUIDv7(t.Add(time.Millisecond)) // 理论不可达;绝不覆盖
+	return "order_" + newUUIDv7(t.Add(time.Millisecond)) // theoretically unreachable; never overwrites
 }
 
-// ---- wire DTO(契约数据模型,camelCase;缺省边界输出 null/不下发) ----
+// ---- wire DTO (contract data model, camelCase; default boundary outputs null / omits the field) ----
 
 type skuDTO struct {
 	ID          string `json:"id"`
@@ -803,13 +803,13 @@ type orderPageDTO struct {
 	NextCursor string     `json:"nextCursor"`
 }
 
-// orderEventDTO 推送事件载荷(v1.1 最小提示:只含 orderId;广播信道无归属,业务字段不下发)。
+// orderEventDTO push event payload (v1.1 minimal hint: orderId only; the broadcast channel has no ownership and business fields are not delivered).
 type orderEventDTO struct {
 	OrderID string `json:"orderId"`
 }
 
-// orderDTOOf 订单快照(账本静态字段 + 投影状态/时间戳);withToken 仅下单响应
-// 回传 payToken(契约:只出现一次)。
+// orderDTOOf order snapshot (static ledger fields + projected status/timestamps); withToken returns payToken only on the create-order
+// response (contract: it appears only once).
 func orderDTOOf(e *journalEntry, v orderView, withToken bool) orderDTO {
 	dto := orderDTO{
 		ID:          e.ID,

@@ -1,7 +1,7 @@
-// 批次 9(M4)网关级验收:助手检索问答——命中返回知识条目原样快照、未命中
-// suggestTransfer 引导转人工;转人工链路端到端:助手未命中 → support 域提单 →
-// 坐席回复(REPLIED)→ 玩家详情可见(复用 M2 链路)。
-// 装配与 cmd/gateway/main.go 同构(account + croupier + sage)。
+// Batch 9 (M4) gateway-level acceptance: assistant lookup Q&A — a hit returns the knowledge entry as an as-is snapshot, a miss
+// guides to a human agent via suggestTransfer; the handoff chain end to end: assistant miss -> file a support ticket ->
+// agent reply (REPLIED) -> visible in the player detail (reusing the M2 chain).
+// Assembly is isomorphic to cmd/gateway/main.go (account + croupier + sage).
 package e2e
 
 import (
@@ -21,7 +21,7 @@ import (
 	"github.com/cuihairu/courier/gateway/routing"
 )
 
-// m4Harness M4 装配:sage(assistant)+ croupier(support)+ account。
+// m4Harness is the M4 assembly: sage (assistant) + croupier (support) + account.
 type m4Harness struct {
 	srv      *httptest.Server
 	sage     *sage.AssistantProvider
@@ -51,7 +51,7 @@ func newM4Harness(t *testing.T) *m4Harness {
 	return &m4Harness{srv: srv, sage: sageP, croupier: croupierP}
 }
 
-// login 游客登录取 token(deviceId 区分客户端)。
+// login logs in as a guest to get a token (deviceId distinguishes clients).
 func (h *m4Harness) login(t *testing.T, deviceId string) string {
 	t.Helper()
 	body := `{"deviceId":"` + deviceId + `","platform":"linux"}`
@@ -78,7 +78,7 @@ func (h *m4Harness) login(t *testing.T, deviceId string) string {
 	return out.Data.AccessToken
 }
 
-// m4Do 带 Bearer + scope 的 JSON 请求。
+// m4Do sends a JSON request with Bearer + scope.
 func (h *m4Harness) m4Do(t *testing.T, token, method, path, body string) (int, string) {
 	t.Helper()
 	req, _ := http.NewRequest(method, h.srv.URL+path, strings.NewReader(body))
@@ -100,10 +100,10 @@ func TestM4AssistantQueryHitAndMiss(t *testing.T) {
 	h := newM4Harness(t)
 	token := h.login(t, "m4-device-1")
 
-	// 管理面登记知识条目(运营登记,契约:sage 自带知识库)。
+	// Register a knowledge entry on the admin plane (operational registration; contract: sage ships its own knowledge base).
 	h.sage.AddEntry("怎么找回账号", "在登录页点击『忘记密码』,按提示验证即可。", []string{"找回", "账号"})
 
-	// 命中:matched=true + answer 原样 + suggestTransfer=false。
+	// hit: matched=true + the answer as-is + suggestTransfer=false.
 	code, body := h.m4Do(t, token, http.MethodPost, "/v1/assistant/query", `{"text":"账号怎么找回"}`)
 	if code != http.StatusOK {
 		t.Fatalf("hit: %d %s", code, body)
@@ -133,7 +133,7 @@ func TestM4AssistantQueryHitAndMiss(t *testing.T) {
 		t.Fatalf("id 前缀: %s", body)
 	}
 
-	// 未命中:200 + matched=false + suggestTransfer=true(不是错误)。
+	// miss: 200 + matched=false + suggestTransfer=true (not an error).
 	code, body = h.m4Do(t, token, http.MethodPost, "/v1/assistant/query", `{"text":"如何下载游戏"}`)
 	if code != http.StatusOK {
 		t.Fatalf("miss: %d %s", code, body)
@@ -142,13 +142,13 @@ func TestM4AssistantQueryHitAndMiss(t *testing.T) {
 		t.Fatalf("miss flags = %s", body)
 	}
 
-	// 校验:空 text → 400 COMMON_INVALID_ARGUMENT(契约零新增错误码)。
+	// validation: empty text -> 400 COMMON_INVALID_ARGUMENT (the contract adds no new error code).
 	code, body = h.m4Do(t, token, http.MethodPost, "/v1/assistant/query", `{"text":"   "}`)
 	if code != http.StatusBadRequest || !strings.Contains(body, "COMMON_INVALID_ARGUMENT") {
 		t.Fatalf("empty text: %d %s", code, body)
 	}
 
-	// 命中率可统计(管理面):2 次有效查询、1 次命中。
+	// hit rate is statable (admin plane): 2 valid queries, 1 hit.
 	queries, hits := h.sage.QueryStats()
 	if queries != 2 || hits != 1 {
 		t.Fatalf("stats = %d/%d, want 2/1", queries, hits)
@@ -159,7 +159,7 @@ func TestM4AssistantTransferToHuman(t *testing.T) {
 	h := newM4Harness(t)
 	token := h.login(t, "m4-device-2")
 
-	// 未命中 → suggestTransfer → 客户端经 support 域提单(转人工复用 M2 链路)。
+	// miss -> suggestTransfer -> the client files a ticket through the support domain (the human handoff reuses the M2 chain).
 	_, body := h.m4Do(t, token, http.MethodPost, "/v1/assistant/query", `{"text":"充值没到账"}`)
 	if !strings.Contains(body, `"suggestTransfer":true`) {
 		t.Fatalf("应引导转人工: %s", body)
@@ -184,12 +184,12 @@ func TestM4AssistantTransferToHuman(t *testing.T) {
 		t.Fatalf("new ticket status = %s", body)
 	}
 
-	// 坐席侧(croupier 管理面)回复 → REPLIED + support.ticket_replied 广播(M2 链路)。
+	// agent side (croupier admin plane) replies -> REPLIED + support.ticket_replied broadcast (M2 chain).
 	if err := h.croupier.AgentReply(ticketID, "您好,已为您补发,请查收。"); err != nil {
 		t.Fatalf("agent reply: %v", err)
 	}
 
-	// 玩家详情可见:状态 REPLIED + 坐席消息在列(转人工链路端到端)。
+	// visible in the player detail: status REPLIED + the agent message listed (the handoff chain end to end).
 	code, body = h.m4Do(t, token, http.MethodGet, "/v1/support/tickets/"+ticketID, "")
 	if code != http.StatusOK {
 		t.Fatalf("detail: %d %s", code, body)

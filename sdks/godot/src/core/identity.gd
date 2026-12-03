@@ -1,7 +1,7 @@
-# L2 Core 身份域(契约 auth.md F1–F4):register/login/guest 匿名,bind 需 Bearer。
-# 成功响应一律是新会话(bind 除外:返回账号)——有 accessToken 即经 on_session 交还
-# 持有方(client 接线为 session.adopt)。refresh/restore/登出归 CourierSessionService。
-# 生命周期触发由 CourierClient.auth_flow 统一发起(与 TS authFlow 同构)。
+# L2 Core identity domain (contract auth.md F1-F4): register/login/guest are anonymous, bind needs Bearer.
+# Every success response is a new session (bind excepted: it returns the account) -- whenever accessToken is present
+# it is handed back through on_session (the client wires it to session.adopt). refresh/restore/logout belong
+# to CourierSessionService. Lifecycle triggers are raised centrally by CourierClient.auth_flow (isomorphic to TS authFlow).
 
 class_name CourierIdentityService
 
@@ -42,24 +42,24 @@ func bind(email: String, password: String) -> Dictionary:
 	return await _send("POST", "bind", {"email": email, "password": password}, true)
 
 
-## 注销账号(v1.1):受理即吊销全部会话。EMAIL 走宽限期(data.status = PENDING_DELETE,
-## 带一次性 cancelToken),GUEST 立即删(data.status = DELETED,带 deletedAt);
-## 宽限期内登录被拒(AUTH_ACCOUNT_PENDING_DELETE)。
+## Delete account (v1.1): acceptance immediately revokes all sessions. EMAIL goes through a grace period
+## (data.status = PENDING_DELETE, with a one-time cancelToken); GUEST is deleted immediately (data.status = DELETED, with deletedAt);
+## Login during the grace period is rejected (AUTH_ACCOUNT_PENDING_DELETE).
 func delete_account() -> Dictionary:
 	return await api.request("POST", PREFIX + "account/delete", null, true)
 
 
-## 宽限期内撤销注销(v1.1,匿名):cancelToken 一次性;已吊销会话不恢复,需重登;
-## 无效/过期 → AUTH_DELETE_TOKEN_INVALID。
+## Undo account deletion within the grace period (v1.1, anonymous): the cancelToken is one-time; already-revoked
+## sessions are not restored, re-login is required; invalid/expired -> AUTH_DELETE_TOKEN_INVALID.
 func cancel_delete(cancel_token: String) -> Dictionary:
 	return await api.request("POST", PREFIX + "account/delete/cancel",
 			{"cancelToken": cancel_token}, false)
 
 
-## 第三方凭证换会话(v1.1 oauth.md):无匹配即创建 type=OAUTH 账号,命中即登录
-## 同账号(每次签发新会话)。OAUTH_IDENTITY_INVALID → 引导重新授权,不自动重试;
-## OAUTH_PROVIDER_UNKNOWN → 该登录方式不可用(可能未配置)。
-## token_type 为空串则不下发(缺省 ID_TOKEN);凭证由接入方自行集成取得。
+## Exchange a third-party credential for a session (v1.1 oauth.md): on no match a type=OAUTH account is created,
+## on a match the same account is logged into (a new session is issued each time). OAUTH_IDENTITY_INVALID ->
+## steer the user to re-authorize, no automatic retry; OAUTH_PROVIDER_UNKNOWN -> that login method is unavailable (possibly unconfigured).
+## An empty token_type is not sent (defaults to ID_TOKEN); the integrator integrates and obtains credentials itself.
 func oauth_exchange(provider: String, token: String, token_type: String = "",
 		device_id: String = "", platform: String = "") -> Dictionary:
 	var body := {"provider": provider, "token": token}
@@ -72,17 +72,17 @@ func oauth_exchange(provider: String, token: String, token_type: String = "",
 	return await _send("POST", "oauth/exchange", body, false)
 
 
-## 绑定第三方身份到当前账号(v1.1 oauth.md;Bearer):供下次一键登录。
-## OAUTH_IDENTITY_TAKEN → 该身份已绑定其他账号,可引导改用该账号登录。
+## Bind a third-party identity to the current account (v1.1 oauth.md; Bearer): enables one-tap login next time.
+## OAUTH_IDENTITY_TAKEN -> the identity is already bound to another account; steer the user to log in with that account.
 func oauth_bind(provider: String, token: String) -> Dictionary:
 	return await _send("POST", "oauth/bind", {"provider": provider, "token": token}, true)
 
 
-## 解绑指定提供方(v1.1 oauth.md;Bearer,幂等;解绑不影响账号本身)。
+## Unbind a given provider (v1.1 oauth.md; Bearer, idempotent; unbinding does not affect the account itself).
 func oauth_unbind(provider: String) -> Dictionary:
 	return await api.request("DELETE", PREFIX + "oauth/bindings/" + provider, null, true)
 
 
-## 当前账号已绑定列表(v1.1 oauth.md;Bearer;按 createdAt 升序,不返回 subject)。
+## List of identities bound to the current account (v1.1 oauth.md; Bearer; ascending by createdAt, subject is not returned).
 func oauth_bindings() -> Dictionary:
 	return await api.request("GET", PREFIX + "oauth/bindings", null, true)

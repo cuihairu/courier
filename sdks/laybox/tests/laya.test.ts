@@ -1,5 +1,5 @@
-// Layabox 平台适配器测试(零依赖):fake 注入工厂;storage 落盘、XHR wire 归一、
-// 可见性/断网信号幂等挂起恢复、与 core 全链组合。
+// Layabox platform adapter tests (zero dependencies): fake injected factories; storage persistence, XHR wire normalization,
+// visibility/offline signals with idempotent suspend/resume, and the full chain composed with core.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CourierClient } from "../src/core/courierClient.ts";
@@ -17,7 +17,7 @@ const sessionDto = {
 };
 const sessionJson = JSON.stringify(sessionDto);
 
-// ---- fake 平台面(结构类型鸭子匹配) ----
+// ---- fake platform face (structural duck matching) ----
 
 class FakeStorage {
   store = new Map<string, string>();
@@ -36,7 +36,7 @@ interface XhrScript {
   status?: number;
   rawHeaders?: string;
   body?: string;
-  errMsg?: string; // 有值 = onerror;errMsg = "timeout" 走 ontimeout
+  errMsg?: string; // set = onerror; errMsg == "timeout" goes through ontimeout
 }
 
 class FakeXhr implements XhrLike {
@@ -89,7 +89,7 @@ function fakeXhrFactory(script: XhrScript[]): { factory: () => FakeXhr; made: Fa
   const made: FakeXhr[] = [];
   const factory = (): FakeXhr => {
     const xhr = new FakeXhr();
-    xhr.script = script; // 实例间共享同一队列,顺序消费
+    xhr.script = script; // the instances share one queue and consume it in order
     made.push(xhr);
     return xhr;
   };
@@ -115,15 +115,15 @@ test("laya tokenStore:save/load 往返;clear 移除;损坏数据清场;自定义
   const storage = new FakeStorage();
   const store = createLayaboxTokenStore(storage);
 
-  assert.equal(store.load(), null); // 空存储
+  assert.equal(store.load(), null); // empty storage
   store.save(sessionDto);
-  assert.equal(storage.store.get("courier.session"), sessionJson); // 落盘为 JSON 字符串
+  assert.equal(storage.store.get("courier.session"), sessionJson); // persisted as a JSON string
   assert.deepEqual(store.load(), sessionDto);
 
   const dev = createLayaboxTokenStore(storage, "courier.session.dev");
   storage.store.set("courier.session.dev", "{not-json");
   assert.equal(dev.load(), null);
-  assert.equal(storage.store.get("courier.session.dev"), undefined); // 已清场
+  assert.equal(storage.store.get("courier.session.dev"), undefined); // cleared
 
   store.clear();
   assert.equal(storage.store.get("courier.session"), undefined);
@@ -134,7 +134,7 @@ test("laya tokenStore:storage 读取异常安全降级返回 null(不反噬)", (
   storage.store.set("courier.session", sessionJson);
   const store = createLayaboxTokenStore(storage);
   storage.getItem = () => { throw new Error("storage broken"); };
-  assert.equal(store.load(), null); // 读取异常:按未认证降级,不抛出
+  assert.equal(store.load(), null); // read failure: degrades to unauthenticated, never throws
 });
 
 test("laya tokenStore:合法 JSON 非会话对象清场返回 null", () => {
@@ -143,7 +143,7 @@ test("laya tokenStore:合法 JSON 非会话对象清场返回 null", () => {
     JSON.stringify(42),
     JSON.stringify([]),
     JSON.stringify({}),
-    JSON.stringify({ accessToken: "x" }), // 缺 refreshToken/expires/deviceId
+    JSON.stringify({ accessToken: "x" }), // missing refreshToken/expires/deviceId
     JSON.stringify({ accessToken: "", refreshToken: "r", accessExpiresAt: "t", refreshExpiresAt: "t", deviceId: "d" }),
     JSON.stringify({ accessToken: "a", refreshToken: "r", accessExpiresAt: "t", refreshExpiresAt: "t", deviceId: 42 }),
   ];
@@ -152,8 +152,8 @@ test("laya tokenStore:合法 JSON 非会话对象清场返回 null", () => {
     const storage = new FakeStorage();
     storage.store.set("courier.session", raw);
     const store = createLayaboxTokenStore(storage);
-    assert.equal(store.load(), null); // 字符串/数字/数组/`{}`/缺字段/空 token 均非会话
-    assert.equal(storage.store.get("courier.session"), undefined); // 已清场
+    assert.equal(store.load(), null); // string/number/array/`{}`/missing fields/empty tokens are all non-sessions
+    assert.equal(storage.store.get("courier.session"), undefined); // cleared
   }
 });
 
@@ -161,24 +161,24 @@ test("laya tokenStore:完整会话通过校验(不误清)", () => {
   const storage = new FakeStorage();
   storage.store.set("courier.session", sessionJson);
   const store = createLayaboxTokenStore(storage);
-  assert.deepEqual(store.load(), sessionDto); // 完整会话原样返回
-  assert.equal(storage.store.get("courier.session"), sessionJson); // 未清场
+  assert.deepEqual(store.load(), sessionDto); // a complete session comes back verbatim
+  assert.equal(storage.store.get("courier.session"), sessionJson); // not cleared
 });
 
 test("laya tokenStore:非会话清理删除失败仍按未认证降级(不抛)", () => {
   const storage = new FakeStorage();
-  storage.store.set("courier.session", JSON.stringify({ accessToken: "x" })); // 缺必填字段 → 非会话
-  storage.removeItem = () => { throw new Error("remove broken"); }; // 删除失败
+  storage.store.set("courier.session", JSON.stringify({ accessToken: "x" })); // missing required fields -> a non-session
+  storage.removeItem = () => { throw new Error("remove broken"); }; // removal fails
   const store = createLayaboxTokenStore(storage);
-  assert.equal(store.load(), null); // 仍按未认证降级,不抛出
+  assert.equal(store.load(), null); // still degrades to unauthenticated, never throws
 });
 
 test("laya tokenStore:损坏数据清理删除失败仍按未认证降级(不抛)", () => {
   const storage = new FakeStorage();
-  storage.store.set("courier.session", "{not-json"); // 损坏数据
-  storage.removeItem = () => { throw new Error("remove broken"); }; // 删除失败
+  storage.store.set("courier.session", "{not-json"); // corrupted data
+  storage.removeItem = () => { throw new Error("remove broken"); }; // removal fails
   const store = createLayaboxTokenStore(storage);
-  assert.equal(store.load(), null); // 仍按未认证降级,不抛出
+  assert.equal(store.load(), null); // still degrades to unauthenticated, never throws
 });
 
 // ---- Transport(XMLHttpRequest) ----
@@ -198,7 +198,7 @@ test("laya transport:wire 形状(method/url/header/body/timeout);响应头小写
   });
 
   assert.equal(resp.statusCode, 200);
-  assert.equal(resp.headers["content-type"], "application/json"); // 小写归一
+  assert.equal(resp.headers["content-type"], "application/json"); // lowercased
   assert.equal(resp.headers["x-trace-id"], "t-1");
   assert.equal(resp.body, '{"data":{"ok":true}}');
 });
@@ -214,9 +214,9 @@ test("laya transport:请求头/体/超时透传 XHR;网络失败与超时归一 
   });
   assert.equal(made[0].method, "GET");
   assert.equal(made[0].url, "https://api.example.com/x");
-  assert.equal(made[0].headers["X-Courier-Env"], "prod"); // 请求头原样透传
-  assert.equal(made[0].sentBody, null); // 无体请求 send(null)
-  assert.equal(made[0].timeout, 8000); // 超时透传
+  assert.equal(made[0].headers["X-Courier-Env"], "prod"); // request headers pass through verbatim
+  assert.equal(made[0].sentBody, null); // a bodyless request sends null
+  assert.equal(made[0].timeout, 8000); // the timeout passes through
 
   await assert.rejects(
     () => transport.send({ method: "GET", url: "https://api.example.com/x", headers: {}, timeoutMs: 10 }),
@@ -229,7 +229,7 @@ test("laya transport:请求头/体/超时透传 XHR;网络失败与超时归一 
 });
 
 test("laya transport:响应体缺失降级空串;timeoutMs 缺省不设超时", async () => {
-  // 防御分支:真实 XHR responseText 恒为字符串,缺省头/体路径兜底
+  // Defensive branch: a real XHR responseText is always a string; the missing header/body paths have fallbacks
   const xhr = {
     open() {}, setRequestHeader() {},
     getAllResponseHeaders() { return ""; },
@@ -241,11 +241,11 @@ test("laya transport:响应体缺失降级空串;timeoutMs 缺省不设超时", 
     method: "GET", url: "https://api.example.com/x", headers: {},
   });
   assert.deepEqual(resp.headers, {});
-  assert.equal(resp.body, ""); // responseText 缺失:?? "" 降级
-  assert.equal(xhr.timeout, 0); // timeoutMs 缺省(>0 为假):归 0 = 不设超时
+  assert.equal(resp.body, ""); // responseText missing: the ?? "" fallback
+  assert.equal(xhr.timeout, 0); // timeoutMs absent (not > 0): normalized to 0 = no timeout set
 });
 
-// ---- LifecycleMonitor(可见性/网络信号) ----
+// ---- LifecycleMonitor (visibility/network signals) ----
 
 function playerReadyMachine(): { machine: LifecycleMachine; events: string[] } {
   const machine = new LifecycleMachine();
@@ -265,15 +265,15 @@ test("laya monitor:隐藏挂起/可见恢复回 PlayerReady;成对信号幂等�
 
   new LayaboxLifecycleMonitor(machine).bind(hooks);
 
-  hooks.handlers.visibility?.(false); // 隐藏
+  hooks.handlers.visibility?.(false); // hidden
   assert.equal(machine.current, LifecycleState.Suspended);
-  hooks.handlers.visibility?.(false); // 重复隐藏:幂等
-  hooks.handlers.net?.(false); // 断网:已挂起,幂等
+  hooks.handlers.visibility?.(false); // repeated hidden: idempotent
+  hooks.handlers.net?.(false); // offline: already suspended, idempotent
 
-  hooks.handlers.visibility?.(true); // 可见
-  assert.equal(machine.current, LifecycleState.PlayerReady); // 回挂起前状态
-  hooks.handlers.visibility?.(true); // 重复可见:幂等
-  hooks.handlers.net?.(true); // 网络恢复:已恢复,幂等
+  hooks.handlers.visibility?.(true); // visible
+  assert.equal(machine.current, LifecycleState.PlayerReady); // back to the pre-suspend state
+  hooks.handlers.visibility?.(true); // repeated visible: idempotent
+  hooks.handlers.net?.(true); // network back: already resumed, idempotent
 
   assert.deepEqual(events, [
     "lifecycle.initialized", "lifecycle.suspended", "lifecycle.resumed",
@@ -286,13 +286,13 @@ test("laya monitor:未认证态(Ready)挂起被状态机否决,不粘死后续�
   const events: string[] = [];
   machine.onEvent((e) => events.push(e.type));
   machine.fire(LifecycleTrigger.InitStarted);
-  machine.fire(LifecycleTrigger.InitCompleted); // Ready:未认证无挂起语义
+  machine.fire(LifecycleTrigger.InitCompleted); // Ready: unauthenticated has no suspend semantics
 
   new LayaboxLifecycleMonitor(machine).bind(hooks);
 
-  hooks.handlers.net?.(false); // 非法,tryFire 否决
+  hooks.handlers.net?.(false); // illegal, vetoed by tryFire
   assert.equal(machine.current, LifecycleState.Ready);
-  hooks.handlers.visibility?.(false); // 仍非法
+  hooks.handlers.visibility?.(false); // still illegal
   assert.equal(machine.current, LifecycleState.Ready);
   assert.deepEqual(events, ["lifecycle.initialized"]);
 
@@ -305,7 +305,7 @@ test("laya monitor:未认证态(Ready)挂起被状态机否决,不粘死后续�
   assert.equal(machine.current, LifecycleState.PlayerReady);
 });
 
-// ---- 全链组合(laya 适配器 × core) ----
+// ---- Full chain composition (laya adapter x core) ----
 
 test("laya 全链:CourierClient(laya store+transport)+ monitor,登录落盘 LocalStorage", async () => {
   const storage = new FakeStorage();
@@ -328,10 +328,10 @@ test("laya 全链:CourierClient(laya store+transport)+ monitor,登录落盘 Loca
 
   assert.equal(session.accessToken, "access-1");
   assert.equal(client.lifecycle.current, LifecycleState.PlayerReady);
-  assert.equal(storage.store.get("courier.session"), sessionJson); // 会话落盘
+  assert.equal(storage.store.get("courier.session"), sessionJson); // the session is persisted
   assert.deepEqual(events, ["lifecycle.initialized"]);
 
-  // 冷启动重开:新 client 从 LocalStorage 恢复会话;状态机不跨进程。
+  // Cold-start reopen: a new client restores the session from LocalStorage; the state machine does not cross processes.
   const reopened = new CourierClient({
     config: { endpoint: "https://api.example.com", gameId: "game_demo", env: "prod" },
     transport: createLayaboxTransport(factory),

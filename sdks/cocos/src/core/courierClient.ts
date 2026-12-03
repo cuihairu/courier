@@ -1,6 +1,6 @@
-// Courier Cocos SDK 门面(unity CourierClient 同构):装配生命周期状态机 +
-// ApiClient + 身份/会话,域服务随批次挂入 services(与 unity CourierServices 门面对齐)。
-// 依赖方向 service→core;core 零平台引用(平台差异收敛在 Transport/TokenStore)。
+// Courier Cocos SDK facade (isomorphic with unity CourierClient): wires the lifecycle state machine +
+// ApiClient + identity/session; domain services attach into services per batch (matching the unity
+// CourierServices facade). Dependency direction service→core; core is platform-free (Transport/TokenStore absorb platform variance).
 import { ApiClient, type ApiClientOptions } from "./apiClient.ts";
 import { IdentityService } from "./identity.ts";
 import { LifecycleMachine, LifecycleTrigger, LifecycleState } from "./lifecycle.ts";
@@ -30,8 +30,8 @@ export class CourierClient {
     this.config = options.config;
     this.lifecycle = new LifecycleMachine();
     const store: TokenStore = options.tokenStore ?? new MemoryTokenStore();
-    // 两段装配:session 先建(api 的 tokenProvider/refreshHook 回调它),
-    // api 建成后回填——环只能延迟接线。
+    // Two-phase wiring: session is constructed first (api's tokenProvider/refreshHook call back into it),
+    // then patched once api exists — the cycle can only be wired lazily.
     this.session = new SessionService(store, this.lifecycle);
     this.api = new ApiClient({
       config: options.config,
@@ -45,7 +45,7 @@ export class CourierClient {
     this.identity = new IdentityService(this.api, (s) => this.session.adopt(s));
   }
 
-  /** 初始化(Uninitialized→Initializing→Ready):校验配置后推进状态机。 */
+  /** Initialize (Uninitialized→Initializing→Ready): validates config, then advances the state machine. */
   init(): this {
     if (!this.config.gameId.trim() || !this.config.env.trim()) {
       throw new Error("courier: gameId/env 必填(scope 头,契约 scope.md)");
@@ -55,23 +55,23 @@ export class CourierClient {
     return this;
   }
 
-  /** 游客登录完整流(Ready/SignedOut → Authenticating → PlayerReady)。 */
+  /** Full guest login flow (Ready/SignedOut → Authenticating → PlayerReady). */
   async guestLoginAsync(request: GuestRequest): Promise<SessionDto> {
     return await this.authFlow(() => this.identity.guest(request));
   }
 
-  /** 邮箱+密码登录完整流。 */
+  /** Full email+password login flow. */
   async loginAsync(request: CredentialsRequest): Promise<SessionDto> {
     return await this.authFlow(() => this.identity.login(request));
   }
 
-  /** 邮箱+密码注册并登录完整流。 */
+  /** Full email+password register-and-login flow. */
   async registerAsync(request: CredentialsRequest): Promise<SessionDto> {
     return await this.authFlow(() => this.identity.register(request));
   }
 
-  // 认证状态流(unity LoginAsync 同构):守卫 Ready/SignedOut 才可发起;
-  // AuthFailed 只在仍处 Authenticating 时回退(成功后失败不存在)。
+  // Auth state flow (isomorphic with unity LoginAsync): only Ready/SignedOut may start it;
+  // AuthFailed is fired only while still in Authenticating (no failure after success).
   private async authFlow(send: () => Promise<SessionDto>): Promise<SessionDto> {
     const state = this.lifecycle.current;
     if (state !== LifecycleState.Ready && state !== LifecycleState.SignedOut) {

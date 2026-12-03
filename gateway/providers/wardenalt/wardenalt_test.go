@@ -1,7 +1,7 @@
-// wardenalt 验收:托管核验语义(判定来自注入服务/幂等/REJECTED 业务结果/
-// 判定非法 fail-closed)、年龄段限额(服务下发口径)、S2S 上报幂等、HTTP 投影、
-// Webhook 适配 wire、红线(错误信息不含输入原文)。
-// 对齐 docs/contract/realname.md Frozen v1;一致性 e2e 见 e2e/realname_conformance_test.go。
+// wardenalt acceptance: managed verification semantics (verdicts from the injected service / idempotency / REJECTED as a business result /
+// illegal verdict fail-closed), per-age-band limits (service-issued semantics), idempotent S2S reporting, the HTTP projection,
+// the Webhook adapter wire, and the red line (error messages never contain the raw input).
+// Aligned with docs/contract/realname.md Frozen v1; the consistency e2e is e2e/realname_conformance_test.go.
 package wardenalt
 
 import (
@@ -23,8 +23,8 @@ import (
 )
 
 const (
-	adultID = "110101199001011234" // 脚本判定:成年
-	minorID = "110101201506201234" // 脚本判定:未成年 8-16
+	adultID = "110101199001011234" // scripted verdict: adult
+	minorID = "110101201506201234" // scripted verdict: minor 8-16
 )
 
 type envelope struct {
@@ -59,7 +59,7 @@ func do(t *testing.T, h http.Handler, req *http.Request) (int, envelope) {
 	return rec.Code, env
 }
 
-// newAuth 测试认证中间件:固定账号 acc_1(模拟 auth.RequireAuth 已完成注入)。
+// newAuth test auth middleware: fixed account acc_1 (simulating auth.RequireAuth having injected).
 func newAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(w, r.WithContext(auth.WithIdentity(r.Context(),
@@ -69,10 +69,10 @@ func newAuth(next http.Handler) http.Handler {
 
 func fixedClock(t time.Time) func() time.Time { return func() time.Time { return t } }
 
-// 2026-10-08 是周四:未成年不可玩,下一窗口周五 20:00。
+// 2026-10-08 is a Thursday: a minor cannot play; the next window is Friday 20:00.
 var nowThursday = time.Date(2026, 10, 8, 15, 0, 0, 0, time.UTC)
 
-// scriptedVerdicts 常规脚本:成人/未成年判定(键 = idNumber,零解析)。
+// scriptedVerdicts the regular script: adult/minor verdicts (keyed by idNumber, zero parsing).
 func scriptedVerdicts() VerifierFunc {
 	return VerifierFunc(func(_, _ string, idNumber string) (Verdict, error) {
 		switch idNumber {
@@ -119,7 +119,7 @@ func TestVerify_ScriptedVerdicts_AdultAndMinor(t *testing.T) {
 		}
 	})
 	t.Run("minor", func(t *testing.T) {
-		// 独立实例:同账号已 VERIFIED 即幂等锁判定(不换人重验,与 warden 同语义)。
+		// Independent instance: an account already VERIFIED locks the verdict idempotently (no re-verification for another person; same semantics as warden).
 		p := newProvider(scriptedVerdicts())
 		code, env := post(t, p, "/v1/realname/verify", "player", verifyBody(minorID))
 		if code != http.StatusOK {
@@ -132,8 +132,8 @@ func TestVerify_ScriptedVerdicts_AdultAndMinor(t *testing.T) {
 	})
 }
 
-// 异构点:证件号格式不在本地校验(自建 18 位口径不复制)——非身份证形态
-// 交由核验服务判定。
+// Heterogeneity point: ID-number format is not validated locally (the self-hosted 18-digit semantics are not copied) — non-ID-card forms
+// are left to the verification service to decide.
 func TestVerify_IDNumberFormatNotValidatedLocally(t *testing.T) {
 	calls := 0
 	p := newProvider(VerifierFunc(func(_, _ string, id string) (Verdict, error) {
@@ -150,8 +150,8 @@ func TestVerify_IDNumberFormatNotValidatedLocally(t *testing.T) {
 	}
 }
 
-// REJECTED 是有效业务结果(非调用失败,不计熔断):落库、status 可见、
-// charge-check 实名前置拦。
+// REJECTED is a valid business result (not a call failure, no breaker counting): persisted, visible in status, and
+// blocked by charge-check's real-name precondition.
 func TestVerify_Rejected_IsBusinessResult(t *testing.T) {
 	p := newProvider(VerifierFunc(func(_, _, _ string) (Verdict, error) {
 		return Verdict{State: stateRejected}, nil
@@ -178,7 +178,7 @@ func TestVerify_Rejected_IsBusinessResult(t *testing.T) {
 	}
 }
 
-// 幂等:已 VERIFIED 的账号重复提交返回既有判定,不再调服务(契约/治理接口双重要求)。
+// Idempotent: resubmitting an already VERIFIED account returns the existing verdict without calling the service (required by both the contract and the governance interface).
 func TestVerify_Idempotent_AfterVerified_NoSecondCall(t *testing.T) {
 	calls := 0
 	p := newProvider(VerifierFunc(func(_, _ string, id string) (Verdict, error) {
@@ -196,7 +196,7 @@ func TestVerify_Idempotent_AfterVerified_NoSecondCall(t *testing.T) {
 	}
 }
 
-// REJECTED 后重验允许再调服务(服务判定可变;VERIFIED 才锁判定)。
+// After REJECTED, re-verification may call the service again (service verdicts can change; only VERIFIED locks the verdict).
 func TestVerify_Rejected_Resubmit_CallsServiceAgain(t *testing.T) {
 	verdict := stateRejected
 	p := newProvider(VerifierFunc(func(_, _, _ string) (Verdict, error) {
@@ -213,7 +213,7 @@ func TestVerify_Rejected_Resubmit_CallsServiceAgain(t *testing.T) {
 	}
 }
 
-// 判定非法 = fail-closed:进治理链按调用失败计,无 fallback → 安全态。
+// An illegal verdict = fail-closed: counted as a call failure by the governance chain; with no fallback → safe state.
 func TestVerify_InvalidVerdictState_SafeState(t *testing.T) {
 	p := newProvider(VerifierFunc(func(_, _, _ string) (Verdict, error) {
 		return Verdict{State: "SURE_OK"}, nil
@@ -227,7 +227,7 @@ func TestVerify_InvalidVerdictState_SafeState(t *testing.T) {
 	}
 }
 
-// 服务调用失败 = 治理链调用失败:fallback 接管(熔断/降级复用批次 7 引擎)。
+// A service call failure = a governance-chain call failure: fallback takes over (breaker/fallback reuse the batch-7 engine).
 func TestVerify_CloudError_FallbackTakesOver(t *testing.T) {
 	p := newProvider(VerifierFunc(func(_, _, _ string) (Verdict, error) {
 		return Verdict{}, errCloudUnavail
@@ -270,7 +270,7 @@ func (s stubFallback) RequestParentConsent(string) (router.ConsentRequestOutcome
 	return router.ConsentRequestOutcome{}, nil
 }
 
-// 未配核验服务 = 未就绪(HealthCheck 不过,路由分发不进)。
+// No verification service configured = not ready (HealthCheck fails; routing dispatch stays out).
 func TestNilCloud_HealthCheckFails(t *testing.T) {
 	p := newProvider(nil)
 	if err := p.HealthCheck(context.Background()); err == nil {
@@ -300,7 +300,7 @@ func TestStatus_UnverifiedThenVerified_WithVerifiedAt(t *testing.T) {
 	}
 }
 
-// F28:未成年周四 15:00 不可玩,下一窗口周五 20:00(与 warden 同窗口缺省)。
+// F28: a minor at Thursday 15:00 cannot play; the next window is Friday 20:00 (same window defaults as warden).
 func TestCurfew_Minor_Blocked_WithNextWindow(t *testing.T) {
 	p := newProvider(scriptedVerdicts())
 	post(t, p, "/v1/realname/verify", "player", verifyBody(minorID))
@@ -318,9 +318,9 @@ func TestCurfew_Minor_Blocked_WithNextWindow(t *testing.T) {
 	}
 }
 
-// 审核回归(2026-11-11 P1):窗口日但窗口未开始时,"下一窗口"必须是当天
-// 起点(原实现从明天起搜,当天未开始的窗口被漏算,"下次可玩时间"最多晚报
-// 一周);当天窗口已过则回到明天窗口,不得把过去时刻当下一窗口。
+// Audit regression (2026-11-11 P1): on a window day before the window has started, "next window" must be that
+// start (the original implementation searched from tomorrow, skipping windows that had not started that day, reporting "next playable time" up to
+// a week late); once the day's window has passed it returns to tomorrow's window, and a past moment must never be the next window.
 func TestCurfew_Minor_SameDayNextWindow(t *testing.T) {
 	cases := []struct {
 		name string
@@ -351,7 +351,7 @@ func TestCurfew_Minor_SameDayNextWindow(t *testing.T) {
 	}
 }
 
-// F29:限额按服务下发的年龄段(非本地解析);单次超限回带限额字段。
+// F29: limits follow the service-issued age band (not local parsing); a per-order over-limit reply carries the limit fields.
 func TestCharge_Minor_SingleLimitByBand(t *testing.T) {
 	p := newProvider(scriptedVerdicts())
 	post(t, p, "/v1/realname/verify", "player", verifyBody(minorID))
@@ -372,7 +372,7 @@ func TestCharge_Minor_SingleLimitByBand(t *testing.T) {
 	}
 }
 
-// 未成年但年龄段未下发 / <8 岁:保守禁充,不带限额字段。
+// A minor with an undelivered age band / under 8: conservatively forbidden, no limit fields.
 func TestCharge_Minor_UnknownOrUnder8Band_BlockedConservative(t *testing.T) {
 	for _, band := range []string{"", BandUnder8} {
 		p := newProvider(VerifierFunc(func(_, _, _ string) (Verdict, error) {
@@ -392,7 +392,7 @@ func TestCharge_Minor_UnknownOrUnder8Band_BlockedConservative(t *testing.T) {
 	}
 }
 
-// F30:玩家 token 走 S2S 401;接入方凭证上报;月累计拦截(幂等键 accountId+date)。
+// F30: a player token gets an S2S 401; the integrator credential reports; month-total blocking (idempotency key accountId+date).
 func TestS2S_Report_MonthlyAccumulation(t *testing.T) {
 	p := newProvider(scriptedVerdicts())
 	post(t, p, "/v1/realname/verify", "player", verifyBody(minorID))
@@ -404,7 +404,7 @@ func TestS2S_Report_MonthlyAccumulation(t *testing.T) {
 	if code, _ := post(t, p, "/v1/realname/playtime-report", "s2s-secret", report); code != http.StatusOK {
 		t.Fatalf("s2s report = %d, want 200", code)
 	}
-	// 同日重报取最新(幂等):金额被覆盖不累计。
+	// A same-day re-report takes the newest (idempotent): the amount is overwritten, not accumulated.
 	if code, _ := post(t, p, "/v1/realname/playtime-report", "s2s-secret", report); code != http.StatusOK {
 		t.Fatalf("s2s re-report = %d, want 200", code)
 	}
@@ -422,7 +422,7 @@ func TestS2S_Report_MonthlyAccumulation(t *testing.T) {
 	}
 }
 
-// Webhook 适配 wire:请求体形状/判定解析/非 2xx/判定非法 = 调用失败。
+// Webhook adapter wire: request body shape / verdict parsing / non-2xx / an illegal verdict = a call failure.
 func TestWebhookVerifier_Wire(t *testing.T) {
 	var mu sync.Mutex
 	var gotBody string
@@ -449,7 +449,7 @@ func TestWebhookVerifier_Wire(t *testing.T) {
 		}
 	}
 
-	// 非 2xx = 调用失败。
+	// Non-2xx = a call failure.
 	srv500 := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -457,7 +457,7 @@ func TestWebhookVerifier_Wire(t *testing.T) {
 	if _, err := (WebhookVerifier{Endpoint: srv500.URL, Client: insecureClient()}).Verify("a", "n", "i"); err == nil {
 		t.Fatal("webhook 500: want error(进治理熔断)")
 	}
-	// 判定非法 = 调用失败(fail-closed,不落库)。
+	// An illegal verdict = a call failure (fail-closed, not persisted).
 	srvBad := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"state":"MAYBE"}`))
 	}))
@@ -465,19 +465,19 @@ func TestWebhookVerifier_Wire(t *testing.T) {
 	if _, err := (WebhookVerifier{Endpoint: srvBad.URL, Client: insecureClient()}).Verify("a", "n", "i"); err == nil {
 		t.Fatal("webhook bad verdict: want error")
 	}
-	// 连接失败 = 调用失败(端口 1 不存在;HTTPS 形状)。
+	// A connection failure = a call failure (port 1 does not exist; HTTPS shape).
 	if _, err := (WebhookVerifier{Endpoint: "https://127.0.0.1:1/nope"}).Verify("a", "n", "i"); err == nil {
 		t.Fatal("webhook unreachable: want error")
 	}
 }
 
-// insecureClient 测试专用:信任 httptest 自签证书;生产不适用(传输安全由
-// WebhookVerifier 的 HTTPS-only 策略与系统证书栈承担)。
+// insecureClient test-only: trusts the httptest self-signed certificate; not for production (transport security is carried by
+// WebhookVerifier's HTTPS-only policy and the system certificate stack).
 func insecureClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 }
 
-// 红线(审核 2026-10-18 表一#1):明文 HTTP 端点 fail-closed 拒绝,不发起任何请求。
+// Red line (audit 2026-10-18 table 1 #1): a plaintext HTTP endpoint is rejected fail-closed with no request sent.
 func TestWebhookVerifier_PlainHTTPRejected(t *testing.T) {
 	_, err := (WebhookVerifier{Endpoint: "http://example.invalid/webhook"}).Verify("a", "n", "i")
 	if err == nil || !strings.Contains(err.Error(), "HTTPS") {
@@ -485,7 +485,7 @@ func TestWebhookVerifier_PlainHTTPRejected(t *testing.T) {
 	}
 }
 
-// 红线:https → http 降级重定向 fail-closed(明文目标零请求)。
+// Red line: an https → http downgrade redirect is fail-closed (zero requests to a plaintext target).
 func TestWebhookVerifier_DowngradeRedirectBlocked(t *testing.T) {
 	var plainHits int32
 	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -507,7 +507,7 @@ func TestWebhookVerifier_DowngradeRedirectBlocked(t *testing.T) {
 	}
 }
 
-// https → https 同协议跳转允许(重定向策略只挡降级与超深)。
+// An https → https same-protocol hop is allowed (the redirect policy only blocks downgrades and excessive depth).
 func TestWebhookVerifier_SameSchemeRedirectAllowed(t *testing.T) {
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/jump" {
@@ -524,7 +524,7 @@ func TestWebhookVerifier_SameSchemeRedirectAllowed(t *testing.T) {
 	}
 }
 
-// 红线:边缘 400 的错误信息不含输入原文(姓名/证件号不进响应/日志面)。
+// Red line: the edge 400's error message contains no raw input (name/ID number never enter the response/log face).
 func TestVerify_RedLine_NoInputEchoInErrors(t *testing.T) {
 	p := newProvider(scriptedVerdicts())
 	for _, body := range []string{
@@ -550,7 +550,7 @@ func TestVerify_RedLine_NoInputEchoInErrors(t *testing.T) {
 	}
 }
 
-// 边界:amountCents ≤ 0 → 400;未知路径 → 404。
+// Boundary: amountCents ≤ 0 → 400; unknown path → 404.
 func TestHTTP_EdgeValidation(t *testing.T) {
 	p := newProvider(scriptedVerdicts())
 	if code, _ := post(t, p, "/v1/realname/charge-check", "player", `{"amountCents":0}`); code != http.StatusBadRequest {
@@ -565,7 +565,7 @@ func TestHTTP_EdgeValidation(t *testing.T) {
 }
 
 func TestWritePathsWithoutIdentity(t *testing.T) {
-	passThrough := func(next http.Handler) http.Handler { return next } // 放行但不注入身份
+	passThrough := func(next http.Handler) http.Handler { return next } // lets requests through but injects no identity
 	p := New(Options{Clock: fixedClock(nowThursday), RequireAuth: passThrough, S2SToken: "s2s-secret"})
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodPost, "/v1/realname/verify"},

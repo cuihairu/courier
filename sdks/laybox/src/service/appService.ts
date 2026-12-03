@@ -1,7 +1,7 @@
-// M3 应用状态客户端(契约 app.md Frozen v1)。三端点匿名可(维护中仍需可查);
-// 501 能力未接 → null(跳过版本/维护检查直接登录,能力安静地不存在)。
-// 503 APP_MAINTENANCE / 426 APP_VERSION_UNSUPPORTED 照常抛 typed 错误(信封已登记),
-// 调用方据此走维护页/更新引导;SDK 不自动跳转商店。
+// M3 application status client (contract app.md Frozen v1). All three endpoints are anonymous-accessible (still queryable during maintenance);
+// 501 capability not wired → null (skip version/maintenance checks and log in directly; the capability quietly does not exist).
+// 503 APP_MAINTENANCE / 426 APP_VERSION_UNSUPPORTED are thrown as typed errors as usual (registered in the envelope),
+// and callers route to the maintenance page / update flow accordingly; the SDK never auto-redirects to the store.
 import type { ApiClient } from "../core/apiClient.ts";
 import { isCapabilityDisabled } from "../core/courierError.ts";
 import type { AppEnvironmentDto, AppMaintenanceDto, AppVersionDto } from "./appDto.ts";
@@ -15,7 +15,7 @@ export class AppService {
     this.api = api;
   }
 
-  /** 版本检查:appVersion 上报参与 forceUpdate 判定(缺省 = 不判定);platform 可选。 */
+  /** Version check: reporting appVersion participates in the forceUpdate decision (omitted = no decision); platform is optional. */
   async checkUpdateAsync(appVersion?: string, platform?: string): Promise<AppVersionDto | null> {
     const params = new URLSearchParams();
     if (appVersion) params.set("appVersion", appVersion);
@@ -25,20 +25,20 @@ export class AppService {
       prefix + "/version" + (q ? "?" + q : ""));
   }
 
-  /** 维护状态查询:维护页数据源;estimatedRecoveryAt 供轮询节奏。 */
+  /** Maintenance status query: the data source for the maintenance page; estimatedRecoveryAt informs the polling cadence. */
   async checkMaintenanceAsync(): Promise<AppMaintenanceDto | null> {
     return await this.sendOrDisabled<AppMaintenanceDto>("GET", prefix + "/maintenance");
   }
 
-  /** 环境回显:初始化后校验 scope 与网关一致(排查接错环境)。 */
+  /** Environment echo: verify after initialization that the scope matches the gateway (to diagnose a wrong-environment wiring). */
   async getEnvironmentAsync(): Promise<AppEnvironmentDto | null> {
     return await this.sendOrDisabled<AppEnvironmentDto>("GET", prefix + "/environment");
   }
 
-  // App 域降级:501 能力关闭 → null(未启用态,跳过检查直接登录)。
+  // App-domain degradation: 501 capability off → null (not-enabled state; skip checks and log in directly).
   private async sendOrDisabled<T>(method: string, path: string): Promise<T | null> {
     try {
-      // 本域匿名(withAuth=false):维护中未登录也要可查。
+      // This domain is anonymous (withAuth=false): it must stay queryable while not logged in during maintenance.
       return await this.api.request<T>(method, path, undefined, false);
     } catch (e) {
       if (isCapabilityDisabled(e)) {

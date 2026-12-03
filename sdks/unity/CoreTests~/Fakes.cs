@@ -1,4 +1,4 @@
-// 纯逻辑单测助手:固定时钟 / 脚本化假传输 / 内存 token 存储。
+// Pure-logic test helpers: fixed clock / scripted fake transport / in-memory token store.
 using System;
 using System.Collections.Generic;
 using Courier.Core;
@@ -22,7 +22,7 @@ namespace Courier.CoreTests
         }
     }
 
-    /// <summary>挂起响应句柄:SetResult 放行挂在传输上的请求(single-flight 等并发重叠场景)。</summary>
+    /// <summary>Pending-response handle: SetResult releases a request parked on the transport (single-flight and other concurrency overlap scenarios).</summary>
     public sealed class PendingResponse
     {
         readonly System.Threading.Tasks.TaskCompletionSource<TransportResponse> _tcs;
@@ -40,7 +40,7 @@ namespace Courier.CoreTests
         public void SetResult() { _tcs.TrySetResult(_response); }
     }
 
-    /// <summary>脚本化传输:按入队顺序响应;耗尽后走 Fallback。</summary>
+    /// <summary>Scripted transport: answers in enqueue order; falls back to Fallback once the script is exhausted.</summary>
     public sealed class FakeTransport : ITransport
     {
         public readonly List<TransportRequest> Requests = new List<TransportRequest>();
@@ -50,7 +50,7 @@ namespace Courier.CoreTests
         readonly object _gate = new object();
 
         public Func<TransportRequest, TransportResponse> Fallback;
-        public bool ThrowOnSend;  // 模拟网络故障(TransportException)
+        public bool ThrowOnSend;  // simulate a network fault (TransportException)
 
         public void Enqueue(Func<TransportRequest, TransportResponse> handler)
         {
@@ -60,8 +60,8 @@ namespace Courier.CoreTests
             }
         }
 
-        /// <summary>入队一个挂起响应:下一个请求拿到未完成任务,SetResult 放行。
-        /// 用于构造真实并发重叠(如 refresh 单飞:第二路在第一路挂起期间进入)。</summary>
+        /// <summary>Enqueues a pending response: the next request gets an unfinished task which SetResult then releases.
+        /// Used to build real concurrency overlap (e.g. refresh single-flight: the second caller enters while the first is parked).</summary>
         public PendingResponse EnqueuePending(TransportResponse response)
         {
             var pending = new PendingResponse(
@@ -75,7 +75,7 @@ namespace Courier.CoreTests
             return pending;
         }
 
-        /// <summary>入队一个 JSON 响应。</summary>
+        /// <summary>Enqueues a JSON response.</summary>
         public void EnqueueJson(int status, string body, string retryAfter = null)
         {
             Enqueue(_ => new TransportResponse
@@ -120,7 +120,7 @@ namespace Courier.CoreTests
         }
     }
 
-    /// <summary>内存 token 存储(记录 Save/Clear 调用供断言)。</summary>
+    /// <summary>In-memory token store (records Save/Clear calls for asserts).</summary>
     public sealed class FakeTokenStore : ITokenStore
     {
         public StoredTokens Saved;
@@ -150,10 +150,10 @@ namespace Courier.CoreTests
         public static readonly DateTimeOffset BaseTime =
             new DateTimeOffset(2026, 10, 8, 0, 0, 0, TimeSpan.Zero);
 
-        public const string AccessExpires = "2026-10-08T00:14:30.000Z";  // 15 分钟,留 30s skew
-        public const string RefreshExpires = "2026-11-07T00:00:00.000Z"; // 30 天
+        public const string AccessExpires = "2026-10-08T00:14:30.000Z";  // 15 minutes, 30s skew
+        public const string RefreshExpires = "2026-11-07T00:00:00.000Z"; // 30 days
 
-        /// <summary>auth.md 会话响应 wire 形状(camelCase,字段逐一对应契约)。</summary>
+        /// <summary>auth.md session-response wire shape (camelCase, fields mapped one-to-one to the contract).</summary>
         public static string SessionJson(string accountType = "GUEST", string accountId = "acc_01J",
             string email = null, string access = "access-1", string refresh = "refresh-1",
             string deviceId = "device-1")

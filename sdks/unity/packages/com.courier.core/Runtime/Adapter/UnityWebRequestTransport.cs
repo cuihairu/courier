@@ -1,6 +1,6 @@
-// L3 Adapter:UnityWebRequest 实现 ITransport(layers.md L3「网络」)。
-// scope 头 / Bearer / 信封解析都归 L2;此处只管发送与超时。
-// 4xx/5xx 有响应,原样返回交给 L2 解信封;仅网络层失败(无响应)抛 TransportException。
+// L3 Adapter: ITransport implemented over UnityWebRequest (layers.md L3 "Network").
+// The scope header / Bearer / envelope parsing all belong to L2; here we only handle sending and timeout.
+// 4xx/5xx carry a response and are returned as-is for L2 to unwrap the envelope; only a network-level failure (no response) throws TransportException.
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -30,10 +30,10 @@ namespace Courier.Adapter
                     webRequest.SetRequestHeader(kv.Key, kv.Value);
                 }
             }
-            // UnityWebRequest 超时单位为秒;不足 1s 按 1s(契约 timeoutMs 为毫秒)。
+            // UnityWebRequest measures timeout in seconds; less than 1s is clamped to 1s (contract timeoutMs is in milliseconds).
             webRequest.timeout = Math.Max(1, request.TimeoutMs / 1000);
 
-            // 取消:Abort 后 SendWebRequest 以 ConnectionError 收场,走 TransportException 归一。
+            // Cancellation: after Abort, SendWebRequest ends as ConnectionError, normalized through TransportException.
             using (cancellationToken.Register(() => webRequest.Abort()))
             {
                 var operation = webRequest.SendWebRequest();

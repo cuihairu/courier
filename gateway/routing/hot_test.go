@@ -8,8 +8,8 @@ import (
 	"github.com/cuihairu/courier/gateway/providers"
 )
 
-// TestHotReload F78 一期验收:SIGHUP 配置热重载接缝——Reload 原子换表,
-// 在途语义同实名域 router.Reload(在途按旧表完成,新请求走新表)。
+// TestHotReload is the F78 phase 1 acceptance: the SIGHUP config hot-reload seam — Reload swaps the table atomically,
+// with the same in-flight semantics as the realname domain's router.Reload (in-flight finishes on the old table, new requests take the new one).
 func TestHotReload(t *testing.T) {
 	reg := providers.NewRegistry()
 	a := &stubHandler{name: "a", cap: providers.CapAnnouncements, healthy: true}
@@ -90,7 +90,7 @@ func TestHotReload(t *testing.T) {
 						return
 					default:
 						rec, _ := do(t, hot, "/v1/announcements/")
-						// 只可能三态:204(链上健康) / 501(关闭) / 503(链全不健康)
+						// only three states are possible: 204 (healthy on the chain) / 501 (disabled) / 503 (whole chain unhealthy)
 						switch rec.Code {
 						case http.StatusNoContent, http.StatusNotImplemented, http.StatusServiceUnavailable:
 						default:

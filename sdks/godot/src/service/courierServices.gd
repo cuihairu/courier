@@ -1,7 +1,7 @@
-# 服务层门面(unity/ts/ue CourierServices 同构):从 CourierClient 取 ApiClient 装配域服务。
-# 依赖方向 service→core,core 不感知本层。
-# GDScript 无异常:各域方法均为协程(await),返回 {ok:true, data} / {ok:true, data:null}
-# (501 能力未接,TS null / UE nullopt 同构)/ {ok:false, error}(typed)。
+# Service-layer facade (isomorphic to unity/ts/ue CourierServices): takes the ApiClient from CourierClient and wires up the domain services.
+# Dependency direction is service -> core; core is unaware of this layer.
+# GDScript has no exceptions: every domain method is a coroutine (await), returning {ok:true, data} / {ok:true, data:null}
+# (501 capability not wired, isomorphic to TS null / UE nullopt) / {ok:false, error} (typed).
 
 class_name CourierServices
 

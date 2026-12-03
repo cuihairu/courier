@@ -1,22 +1,22 @@
-// 诊断可选包配置(契约 diagnostics.md「配置形状」;unity DiagnosticsOptions 同构)。
-// 四类同构:enabled + endpoint;默认全关(零开销哲学:未配置即 no-op)。
-// 资源上下文由宿主注入,不采集则缺省(null/undefined 不下发)。
+// Diagnostics optional-package configuration (contract diagnostics.md "configuration shape"; isomorphic to unity DiagnosticsOptions).
+// Four categories, same shape: enabled + endpoint; all off by default (zero-overhead philosophy: unconfigured means no-op).
+// Resource context is host-injected; uncollected fields stay unset (null/undefined not sent).
 
-/** 四类诊断能力(契约「四类能力与 Provider 生态」)。 */
+/** The four diagnostic capabilities (contract "four capabilities and the Provider ecosystem"). */
 export type DiagnosticsCategory = "crash" | "trace" | "performance" | "analytics";
 
-/** 全类清单(遍历用)。 */
+/** Full category list (for iteration). */
 export const DiagnosticsCategories: readonly DiagnosticsCategory[] = [
   "crash", "trace", "performance", "analytics",
 ];
 
-/** 单类开关:endpoint 为空时按未配置处理(契约:开启必须同时配置端点)。 */
+/** Single-category switch: an empty endpoint is treated as unconfigured (contract: enabling must also configure the endpoint). */
 export interface DiagnosticsCategoryOptions {
   enabled: boolean;
   endpoint: string | null;
 }
 
-/** 四类独立开关,缺省全关。 */
+/** Independent switches for the four categories, all off by default. */
 export interface DiagnosticsOptions {
   crash: DiagnosticsCategoryOptions;
   trace: DiagnosticsCategoryOptions;
@@ -24,7 +24,7 @@ export interface DiagnosticsOptions {
   analytics: DiagnosticsCategoryOptions;
 }
 
-/** 全关缺省配置(显式 new,字段同构)。 */
+/** All-off default configuration (explicit new, fields isomorphic). */
 export function newDiagnosticsOptions(): DiagnosticsOptions {
   const off = (): DiagnosticsCategoryOptions => ({ enabled: false, endpoint: null });
   return { crash: off(), trace: off(), performance: off(), analytics: off() };
@@ -39,7 +39,7 @@ export function categoryOptionsOf(options: DiagnosticsOptions, category: Diagnos
   }
 }
 
-/** 任一类有效开启(开启且配了端点)= 需要建实例;否则全 no-op。 */
+/** Any category effectively enabled (switch on and endpoint configured) = instances needed; otherwise all no-op. */
 export function anyEnabled(options: DiagnosticsOptions): boolean {
   for (const category of DiagnosticsCategories) {
     const o = categoryOptionsOf(options, category);
@@ -50,8 +50,8 @@ export function anyEnabled(options: DiagnosticsOptions): boolean {
   return false;
 }
 
-/** 资源上下文(宿主注入;不采集的字段留 null,序列化时不下发)。
- *  敏感接口报文永不进入诊断采集(契约红线 5,本包无此数据路径)。 */
+/** Resource context (host-injected; uncollected fields stay null and are not sent when serialized).
+ *  Sensitive interface payloads never enter diagnostics collection (contract red line 5, this package has no such data path). */
 export interface DiagnosticsResource {
   gameId?: string | null;
   env?: string | null;

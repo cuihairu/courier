@@ -1,8 +1,8 @@
-// 批次 9 UI 包:小助手面板(M4,契约 assistant.md「客户端要求」)。
-// 问答流:提问 → 命中渲染答案原样快照;未命中(非错误)→ 转人工引导:
-// 一键经 support 域提单(标题带 [助手] 前缀),后续坐席回复走既有客服面板链路
-// (support.ticket_replied 实时 / 拉取兜底)。能力未接(501→null)→ QueryFailed
-// 出口,UI 隐藏入口。
+// Batch 9 UI package: assistant panel (M4, contract assistant.md "client requirements").
+// QA flow: ask -> hit renders the answer as a verbatim snapshot; miss (not an error) -> transfer-to-human guidance:
+// one click files a ticket through the support domain (title carries the [assistant] prefix), later agent replies travel the
+// existing customer-service panel chain (support.ticket_replied realtime / poll fallback). Capability unwired (501->null) ->
+// QueryFailed outlet, and the UI hides the entry point.
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,23 +13,23 @@ namespace Courier.UI
 {
     public sealed class AssistantPanel : MonoBehaviour
     {
-        /// <summary>Branding 默认标(消费点在 UI 包,兜底链同其余面板)。</summary>
+        /// <summary>Branding default label (consumed in the UI package, same fallback chain as the other panels).</summary>
         public const string DefaultTitle = "助手";
 
         [Tooltip("宿主装配:与登录后的 CourierClient 同生命周期")]
         public CourierServices Services;
         public string BrandTitle = DefaultTitle;
 
-        /// <summary>渲染出口:命中时答案条目;未命中时 transferSuggested=true。</summary>
+        /// <summary>Render outlet: the answer entry on a hit; transferSuggested=true on a miss.</summary>
         public event Action<AssistantQueryDto> AnswerRendered;
 
-        /// <summary>转人工完成:新工单 ID(游戏侧可跳转客服面板)。</summary>
+        /// <summary>Transfer-to-human done: new ticket ID (the game side can jump to the customer-service panel).</summary>
         public event Action<string> TicketCreated;
 
-        /// <summary>错误出口:typed 错误码 + 能力未接(null 结果)。</summary>
+        /// <summary>Error outlet: typed error code + capability unwired (null result).</summary>
         public event Action<string> QueryFailed;
 
-        /// <summary>品牌兜底链标题:远端 productName → 宿主 BrandTitle → 内置默认。</summary>
+        /// <summary>Brand fallback-chain title: remote productName -> host BrandTitle -> built-in default.</summary>
         public string ResolveTitle()
         {
             string remote;
@@ -37,8 +37,8 @@ namespace Courier.UI
                 !string.IsNullOrEmpty(remote) ? remote : BrandTitle;
         }
 
-        /// <summary>提问。未命中不进错误路径:渲染 SuggestTransfer=true 的结果
-        /// (契约「未命中不是错误」)。</summary>
+        /// <summary>Ask a question. A miss does not enter the error path: it renders a result with SuggestTransfer=true
+        /// (contract: "a miss is not an error").</summary>
         public async Task AskAsync(string text, CancellationToken ct)
         {
             if (Services == null)
@@ -50,7 +50,7 @@ namespace Courier.UI
                 var result = await Services.Assistant.QueryAsync(text, ct);
                 if (result == null)
                 {
-                    QueryFailed?.Invoke("COMMON_CAPABILITY_DISABLED"); // 契约:隐藏入口
+                    QueryFailed?.Invoke("COMMON_CAPABILITY_DISABLED"); // contract: hide the entry point
                     return;
                 }
                 AnswerRendered?.Invoke(result);
@@ -61,8 +61,8 @@ namespace Courier.UI
             }
         }
 
-        /// <summary>一键转人工(未命中后调用):经 support 域提单,把玩家问题带进工单。
-        /// 提单成功后坐席侧照常回复,实时感知复用既有链路。</summary>
+        /// <summary>One-click transfer to human (call after a miss): files a ticket through the support domain, carrying the player's question into it.
+        /// After the ticket is filed the agent side replies as usual; realtime awareness reuses the existing chain.</summary>
         public async Task TransferToHumanAsync(string question, CancellationToken ct)
         {
             if (Services == null)

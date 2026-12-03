@@ -1,9 +1,9 @@
-// F62 邮件域 DTO(契约 mail.md Frozen v1)。邮件只是附件载体;发放归接入方钩子。
+// F62 mail domain DTO (contract mail.md Frozen v1). Mail is only an attachment carrier; grants belong to the integrator hook.
 using System.Collections.Generic;
 
 namespace Courier.Service
 {
-    /// <summary>附件(不透明物品描述;无第二价值单位)。</summary>
+    /// <summary>Attachment (opaque item description; no second value unit).</summary>
     public sealed class MailAttachmentDto
     {
         public string Id { get; set; }
@@ -12,7 +12,7 @@ namespace Courier.Service
         public string Currency { get; set; }
     }
 
-    /// <summary>邮件(列表/详情;createdAt 倒序)。</summary>
+    /// <summary>Mail (list/detail; createdAt descending).</summary>
     public sealed class MailDto
     {
         public string Id { get; set; }

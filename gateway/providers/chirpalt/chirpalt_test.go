@@ -1,6 +1,6 @@
-// chirpalt 单元测试:wire 面与 chirp 同形状(订阅点后送达、id 连接内单调、
-// 心跳注释帧、认证、路由形状)+ 枢纽模型异构面(环形日志淘汰、慢消费者
-// 跳窗 = at-most-once 缺失段不补发)。
+// chirpalt unit tests: the wire face matches chirp's shape (delivery only after the subscription point, per-connection
+// monotonic id, heartbeat comment frames, auth, routing shape) plus the hub model's heterogeneity face (ring-log eviction,
+// a slow consumer skipping past the window = at-most-once, missing segments not re-sent).
 package chirpalt
 
 import (
@@ -18,7 +18,7 @@ import (
 	"github.com/cuihairu/courier/gateway/scope"
 )
 
-// withAccountScope 测试用认证中间件(与 archivistalt 同构)。
+// withAccountScope test auth middleware (isomorphic to archivistalt).
 func withAccountScope(accountID, gameID, env string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -29,7 +29,7 @@ func withAccountScope(accountID, gameID, env string) func(http.Handler) http.Han
 	}
 }
 
-// sseClient 读 SSE 原始行(空行帧分隔跳过)。
+// sseClient reads raw SSE lines (empty lines are frame separators, skipped).
 type sseClient struct {
 	lines  chan string
 	errs   chan error
@@ -63,14 +63,14 @@ func openSSE(t *testing.T, url string) *sseClient {
 			c.errs <- err
 		}
 	}()
-	// 订阅建立:首个注释行(: connected)。
+	// subscription established: the first comment line (: connected).
 	if line := c.next(t); line != ": connected" {
 		t.Fatalf("起手帧 = %q, want : connected", line)
 	}
 	return c
 }
 
-// next 读下一非空行(空行为帧分隔,跳过)。
+// next reads the next non-empty line (an empty line is a frame separator, skipped).
 func (c *sseClient) next(t *testing.T) string {
 	t.Helper()
 	for {
@@ -102,15 +102,15 @@ func TestCapabilityAndName(t *testing.T) {
 	}
 }
 
-// TestStreamDeliversEventsInOrder 先开流(空日志)再发布:事件按发布序送达,
-// id 连接内单调(空日志订阅点回归:游标 0 起,首条事件序号 1)。
+// TestStreamDeliversEventsInOrder opens the stream (empty log) first, then publishes: events arrive in publish order,
+// id per-connection monotonic (empty-log subscription-point regression: cursor starts at 0, the first event's sequence is 1).
 func TestStreamDeliversEventsInOrder(t *testing.T) {
 	p := New(Options{RequireAuth: withAccountScope("acc_1", "game_demo", "prod"),
 		Heartbeat: time.Second, Poll: 5 * time.Millisecond})
 	srv := httptest.NewServer(p)
 	t.Cleanup(srv.Close)
 
-	c := openSSE(t, srv.URL+"/v1/messages/stream") // 空日志开流(订阅点回归)
+	c := openSSE(t, srv.URL+"/v1/messages/stream") // open the stream with an empty log (subscription-point regression)
 	defer c.close()
 
 	p.Publish("announcement.published", map[string]string{"id": "a1"})
@@ -136,15 +136,15 @@ func TestStreamDeliversEventsInOrder(t *testing.T) {
 	}
 }
 
-// TestSubscribePointSemantics 订阅点前发布的不送(与 chirp 同语义:只送订阅后
-// 发生的事件)。
+// TestSubscribePointSemantics events published before the subscription point are not delivered (same semantics as chirp: only events
+// that happen after the subscription are delivered).
 func TestSubscribePointSemantics(t *testing.T) {
 	p := New(Options{RequireAuth: withAccountScope("acc_1", "game_demo", "prod"),
 		Heartbeat: time.Second, Poll: 5 * time.Millisecond})
 	srv := httptest.NewServer(p)
 	t.Cleanup(srv.Close)
 
-	p.Publish("evt.before", map[string]int{"n": 0}) // 订阅前:不送
+	p.Publish("evt.before", map[string]int{"n": 0}) // before subscribing: not delivered
 	c := openSSE(t, srv.URL+"/v1/messages/stream")
 	defer c.close()
 
@@ -157,9 +157,9 @@ func TestSubscribePointSemantics(t *testing.T) {
 	}
 }
 
-// TestSlowConsumerSkipsGap 异构面:环形日志容量 4,订阅后连发 10 条(拉取
-// 间隔内发布完毕)→ 环里只剩最后 4 条;游标落后出窗 = 跳过缺失段,送达的是
-// 窗口内 4 条、顺序不乱、id 连续(at-most-once,不补发)。
+// TestSlowConsumerSkipsGap heterogeneity face: ring-log capacity 4; after subscribing, 10 events are published in a burst
+// (all within one pull interval) → only the last 4 remain in the ring; a cursor left behind the window = skipping the missing
+// segment: the 4 in-window entries arrive, order preserved, ids consecutive (at-most-once, no re-send).
 func TestSlowConsumerSkipsGap(t *testing.T) {
 	p := New(Options{RequireAuth: withAccountScope("acc_1", "game_demo", "prod"),
 		Heartbeat: time.Second, Poll: 200 * time.Millisecond, RingSize: 4})
@@ -169,7 +169,7 @@ func TestSlowConsumerSkipsGap(t *testing.T) {
 	c := openSSE(t, srv.URL+"/v1/messages/stream")
 	defer c.close()
 
-	for i := 1; i <= 10; i++ { // 200ms 拉取间隔内发完:首拍只剩窗口 4 条
+	for i := 1; i <= 10; i++ { // all published within the 200ms pull interval: the first tick sees only the 4 in-window entries
 		p.Publish("evt.n", map[string]int{"n": i})
 	}
 
@@ -184,7 +184,7 @@ func TestSlowConsumerSkipsGap(t *testing.T) {
 			t.Fatalf("应送达窗口内 n=%d, got %q", want, data)
 		}
 	}
-	// 窗口外不应再有事件帧(缺失段不补发)。
+	// no more event frames outside the window (missing segments are not re-sent).
 	deadline := time.After(600 * time.Millisecond)
 	extra := 0
 loop:
@@ -203,7 +203,7 @@ loop:
 	}
 }
 
-// TestHeartbeatCommentFrame 心跳为注释行 `: ping`(契约 25s;测试调短验证)。
+// TestHeartbeatCommentFrame the heartbeat is the comment line `: ping` (contract 25s; verified with a shortened test value).
 func TestHeartbeatCommentFrame(t *testing.T) {
 	p := New(Options{RequireAuth: withAccountScope("acc_1", "game_demo", "prod"),
 		Heartbeat: 30 * time.Millisecond, Poll: time.Second})
@@ -220,7 +220,7 @@ func TestHeartbeatCommentFrame(t *testing.T) {
 }
 
 func TestFailClosedWithoutAuth(t *testing.T) {
-	p := New(Options{}) // 未注入 RequireAuth:fail-closed
+	p := New(Options{}) // RequireAuth not injected: fail-closed
 	req, _ := http.NewRequest(http.MethodGet, "/v1/messages/stream", nil)
 	rec := httptest.NewRecorder()
 	p.ServeHTTP(rec, req)

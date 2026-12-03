@@ -1,35 +1,35 @@
-// L3 Adapter:前后台信号 → 状态机事件的归一化(引擎无关部分)。
-// ApplicationLifecycleMonitor(MonoBehaviour)只做引擎回调转发,全部归一化在此件,
-// 故纯 dotnet 工程可覆盖(CoreTests~/LifecycleSignalRelayTests.cs);
-// 与 godot src/platform/lifecycleMonitor.gd、cocos lifecycleMonitor 同构。
-// 语义:移动端 OnApplicationPause 与桌面端 OnApplicationFocus 成对触发 → 幂等去重;
-// 恢复成对发 ResumeStarted+ResumeCompleted(转移表归 L2);转移被拒不更新基线,
-// 下一条信号重试(隐藏启动不丢挂起);非法转移走 TryFire(不抛,平台消息处理器不许崩);
-// 未绑定全 no-op(信号早于 Bind 到达的安全面)。
+// L3 Adapter: normalization of foreground/background signals → state machine events (engine-agnostic part).
+// ApplicationLifecycleMonitor (MonoBehaviour) only forwards engine callbacks; all normalization lives in this piece,
+// so it is covered from a pure dotnet project (CoreTests~/LifecycleSignalRelayTests.cs);
+// isomorphic to godot src/platform/lifecycleMonitor.gd and cocos lifecycleMonitor.
+// Semantics: mobile OnApplicationPause and desktop OnApplicationFocus fire in pairs → idempotent dedup;
+// resume fires the pair ResumeStarted+ResumeCompleted (transition table lives in L2); a rejected transition keeps the baseline unchanged,
+// so the next signal retries (a hidden launch does not lose the suspension); illegal transitions go through TryFire (no throw, platform message handlers must not crash);
+// everything is a no-op when unbound (the safety surface for signals arriving before Bind).
 using Courier.Core;
 
 namespace Courier.Adapter
 {
-    /// <summary>前后台信号归一化件:去重 + 成对转移;零引擎 API 依赖(packcheck 逐文件验收)。</summary>
+    /// <summary>Foreground/background signal normalizer: dedup + paired transitions; zero engine API dependency (packcheck accepts per file).</summary>
     public sealed class LifecycleSignalRelay
     {
         LifecycleMachine _lifecycle;
         bool _suspended;
 
-        /// <summary>去重基线:是否已挂起(转移被拒时保持旧值,以便下一条信号重试)。</summary>
+        /// <summary>Dedup baseline: whether already suspended (kept at its old value when a transition is rejected, so the next signal retries).</summary>
         public bool Suspended
         {
             get { return _suspended; }
         }
 
-        /// <summary>绑定状态机;重绑即重置去重基线(新状态机无旧挂起历史)。</summary>
+        /// <summary>Bind the state machine; rebinding resets the dedup baseline (the new state machine has no prior suspension history).</summary>
         public void Bind(LifecycleMachine lifecycle)
         {
             _lifecycle = lifecycle;
             _suspended = false;
         }
 
-        /// <summary>切后台:已挂起或未绑定为 no-op;返回是否真的挂起。</summary>
+        /// <summary>Switch to background: a no-op when already suspended or unbound; returns whether it really suspended.</summary>
         public bool Suspend()
         {
             if (_suspended || _lifecycle == null)
@@ -44,7 +44,7 @@ namespace Courier.Adapter
             return true;
         }
 
-        /// <summary>回前台:未挂起或未绑定为 no-op;成对发恢复触发,返回是否真的恢复。</summary>
+        /// <summary>Return to foreground: a no-op when not suspended or unbound; fires the resume pair and returns whether it really resumed.</summary>
         public bool Resume()
         {
             if (!_suspended || _lifecycle == null)

@@ -1,9 +1,9 @@
-// 契约测试骨架:UE 端错误枚举/信封 DTO 与 fixture 对齐断言(独立编译,无引擎依赖)。
-// 运行:
+// Contract test skeleton: assertions that the UE-side error enum / envelope DTOs match the fixtures (standalone compilation, no engine dependencies).
+// Run:
 //   cd sdks/ue/contract
 //   g++ -std=c++17 -Wall -Wextra -o /tmp/courier_ue_contract_test contract_test.cpp && /tmp/courier_ue_contract_test
-// 注:本文件硬编码期望值 = fixture 快照;docs↔fixture↔生成物的一致性由 tools/contractgen
-//     校验,此处是 UE 端的人工评审卡点——新增冻结码时更新 kExpectedCount 与抽查值。
+// Note: the hardcoded expected values in this file = the fixture snapshot; docs↔fixture↔generated consistency is checked by tools/contractgen,
+//     and this file is the UE-side manual review gate — when adding a frozen code, update kExpectedCount and the spot-check values.
 #include "errors.hpp"
 #include "envelope.hpp"
 
@@ -24,10 +24,10 @@ static int gFailed = 0;
 int main() {
     using namespace courier;
 
-    // 冻结码数量(docs/contract/fixtures/errors.json v9 = 45)。
+    // Frozen code count (docs/contract/fixtures/errors.json v9 = 45).
     CHECK(static_cast<int>(ErrorCode::kCount) == 45, "kCount == 45");
 
-    // 抽查冻结映射(wire / HTTP / retryable)。
+    // Spot-check the frozen mappings (wire / HTTP / retryable).
     CHECK(std::strcmp(error_spec(ErrorCode::CommonInternal).wire, "COMMON_INTERNAL") == 0,
           "COMMON_INTERNAL wire");
     CHECK(error_spec(ErrorCode::CommonInternal).http == 500 &&
@@ -89,7 +89,7 @@ int main() {
               error_spec(ErrorCode::CommonUnavailable).retryable,
           "COMMON_UNAVAILABLE 503 retryable");
 
-    // 全码 parse 往返。
+    // Parse round-trip over all codes.
     for (int i = 0; i < static_cast<int>(ErrorCode::kCount); i++) {
         const ErrorCode code = static_cast<ErrorCode>(i);
         ErrorCode out;
@@ -101,7 +101,7 @@ int main() {
     ErrorCode junk;
     CHECK(!parse_error_code("NOT_A_CODE", junk), "未知 wire code 返回 false");
 
-    // 域前缀注册表。
+    // Domain prefix registry.
     std::size_t prefixCount = 0;
     const char* const* prefixes = error_prefixes(prefixCount);
     CHECK(prefixCount == 16, "域前缀 16 个");
@@ -111,7 +111,7 @@ int main() {
     }
     CHECK(hasRate, "域前缀含 RATE");
 
-    // 信封 wire key 常量(primitives.md Frozen v1)。
+    // Envelope wire key constants (primitives.md Frozen v1).
     CHECK(std::strcmp(ApiError::kKeyCode, "code") == 0, "key: code");
     CHECK(std::strcmp(ApiError::kKeyMessage, "message") == 0, "key: message");
     CHECK(std::strcmp(ApiError::kKeyRetryable, "retryable") == 0, "key: retryable");
@@ -121,7 +121,7 @@ int main() {
     CHECK(std::strcmp(Page<int>::kKeyItems, "items") == 0, "key: items");
     CHECK(std::strcmp(Page<int>::kKeyNextCursor, "nextCursor") == 0, "key: nextCursor");
 
-    // DTO 结构往返(手工赋值)。
+    // DTO structure round-trip (manual assignment).
     ErrorEnvelope env;
     env.error.code = "AUTH_TOKEN_EXPIRED";
     env.error.message = "session expired";
@@ -133,7 +133,7 @@ int main() {
 
     Page<int> page;
     page.items = {1, 2};
-    page.nextCursor = "";  // 空串 = 末页
+    page.nextCursor = "";  // empty string = last page
     CHECK(page.items.size() == 2 && page.nextCursor.empty(), "分页往返");
 
     if (gFailed > 0) {

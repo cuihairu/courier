@@ -1,22 +1,22 @@
-// M2 服务域 DTO(契约 announcement.md / support.md Frozen v1.1)。
-// wire camelCase 与字段语义与网关响应逐一对齐;可选 = 契约缺省字段。
-// 分页复用契约信封层 Page<T>(src/contract/envelope.ts)。
+// M2 service-domain DTOs (contracts announcement.md / support.md Frozen v1.1).
+// Wire camelCase and field semantics align one-to-one with gateway responses; optional = field absent in the contract.
+// Pagination reuses the contract envelope layer Page<T> (src/contract/envelope.ts).
 
-/** 公告(契约数据模型;严重度大写枚举字符串)。 */
+/** Announcement (contract data model; severity is an uppercase enum string). */
 export interface AnnouncementDto {
   readonly id: string;
   readonly title: string;
   readonly body: string;
   readonly severity: string;
-  readonly startAt?: string; // 缺省 = 发布即可见(契约 announcement.md)
-  readonly endAt?: string;   // 缺省 = 不过期
+  readonly startAt?: string; // absent = visible as soon as published (contract announcement.md)
+  readonly endAt?: string;   // absent = never expires
   readonly publishedAt: string;
-  readonly filters?: Readonly<Record<string, readonly string[]>>; // 定向过滤(v1.1;缺省 = 全量可见)
-  readonly language?: string; // 语种声明元数据(F76,RFC 5646;不参与匹配,只读回显)
-  readonly groupKey?: string; // 同内容多语关联键(F76;客户端不解释,仅供去重类产品逻辑)
+  readonly filters?: Readonly<Record<string, readonly string[]>>; // targeting filter (v1.1; absent = fully visible)
+  readonly language?: string; // language declaration metadata (F76, RFC 5646; not used in matching, read-only echo)
+  readonly groupKey?: string; // multilingual association key for the same content (F76; not interpreted by clients, only for dedup-style product logic)
 }
 
-/** 列表定向参数(v1.1):缺省维度不过滤;值须与发布 filters 维度值精确匹配。 */
+/** List targeting parameters (v1.1): absent dimensions do not filter; values must exactly match the published filters dimension values. */
 export interface AnnouncementQuery {
   readonly platform?: string;
   readonly appVersion?: string;
@@ -24,7 +24,7 @@ export interface AnnouncementQuery {
   readonly language?: string;
 }
 
-/** 工单(状态 OPEN/REPLIED/CLOSED)。 */
+/** Support ticket (status OPEN/REPLIED/CLOSED). */
 export interface TicketDto {
   readonly id: string;
   readonly title: string;
@@ -32,17 +32,17 @@ export interface TicketDto {
   readonly category?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
-  readonly context?: Readonly<Record<string, string | number | boolean>>; // 服务端零解释透传(v1.1)
+  readonly context?: Readonly<Record<string, string | number | boolean>>; // zero-interpretation pass-through by the server (v1.1)
 }
 
-/** 工单消息(senderType: PLAYER/AGENT/SYSTEM,createdAt 升序)。 */
+/** Ticket message (senderType: PLAYER/AGENT/SYSTEM, createdAt ascending). */
 export interface TicketMessageDto {
   readonly senderType: string;
   readonly body: string;
   readonly createdAt: string;
 }
 
-/** 工单附件(契约 support.md v1.1 详情 attachments[] 项;不返回服务端存储路径)。 */
+/** Ticket attachment (a detail attachments[] item per contract support.md v1.1; the server storage path is not returned). */
 export interface TicketAttachmentDto {
   readonly id: string;
   readonly fileName: string;
@@ -50,17 +50,17 @@ export interface TicketAttachmentDto {
   readonly sizeBytes: number;
   readonly kind?: "IMAGE" | "LOG" | "OTHER";
   readonly createdAt: string;
-  readonly downloadUrl?: string; // 预签名短时效;对象未直传完成前由存储返回 404
+  readonly downloadUrl?: string; // presigned, short-lived; storage returns 404 until the direct upload of the object completes
 }
 
-/** 工单详情(ticket + messages + 附件,附件 createdAt 升序)。 */
+/** Ticket detail (ticket + messages + attachments, attachment createdAt ascending). */
 export interface TicketDetailDto {
   readonly ticket: TicketDto;
   readonly messages: readonly TicketMessageDto[];
-  readonly attachments?: readonly TicketAttachmentDto[]; // v1.1 加法扩展
+  readonly attachments?: readonly TicketAttachmentDto[]; // v1.1 additive extension
 }
 
-/** FAQ 知识条目。 */
+/** FAQ knowledge entry. */
 export interface FaqDto {
   readonly id: string;
   readonly question: string;
@@ -68,16 +68,16 @@ export interface FaqDto {
   readonly keywords?: readonly string[];
 }
 
-/** 提单请求(POST /support/tickets;category 缺省 OTHER)。 */
+/** Create-ticket request (POST /support/tickets; category defaults to OTHER). */
 export interface CreateTicketRequest {
   readonly title: string;
   readonly body: string;
   readonly category?: string;
-  readonly context?: Readonly<Record<string, string | number | boolean>>; // v1.1:键 1–32 位 [a-zA-Z0-9_.],≤10 键,值 ≤256 字符,整体 ≤1KiB
+  readonly context?: Readonly<Record<string, string | number | boolean>>; // v1.1: keys 1-32 chars [a-zA-Z0-9_.], ≤10 keys, values ≤256 chars, ≤1KiB in total
 }
 
-/** 申请附件直传请求(v1.1;fileName 1–255 字符,contentType 须在 allowlist 内,
- *  sizeBytes ≤ 10 MiB)。 */
+/** Attachment direct-upload request (v1.1; fileName 1-255 chars, contentType must be in the allowlist,
+ *  sizeBytes ≤ 10 MiB). */
 export interface AttachmentUploadRequest {
   readonly fileName: string;
   readonly contentType: string;
@@ -85,7 +85,7 @@ export interface AttachmentUploadRequest {
   readonly kind?: "IMAGE" | "LOG" | "OTHER";
 }
 
-/** 申请附件直传响应(v1.1):客户端拿 uploadUrl 直传存储,不经网关。 */
+/** Attachment direct-upload response (v1.1): the client uploads straight to storage with uploadUrl, bypassing the gateway. */
 export interface AttachmentUploadResult {
   readonly attachmentId: string;
   readonly uploadUrl: string;
@@ -94,8 +94,8 @@ export interface AttachmentUploadResult {
   readonly expiresAt: string;
 }
 
-/** 举报请求(F45):targetType PLAYER/MESSAGE/TICKET(开集)、reason
- *  CHEATING/ABUSE/SPAM/INAPPROPRIATE/OTHER;detail ≤1000 字符。 */
+/** Report request (F45): targetType PLAYER/MESSAGE/TICKET (open set), reason
+ *  CHEATING/ABUSE/SPAM/INAPPROPRIATE/OTHER; detail ≤1000 chars. */
 export interface ReportRequest {
   readonly targetType: string;
   readonly targetId: string;
@@ -103,14 +103,14 @@ export interface ReportRequest {
   readonly detail?: string;
 }
 
-/** 申诉状态(F45;判定走管理面,结果以拉取为准)。 */
+/** Appeal status (F45; decisions go through the admin surface, results are authoritative from a fetch). */
 export interface AppealDto {
   readonly state: "PENDING" | "ACCEPTED" | "REJECTED";
   readonly submittedAt: string;
   readonly decidedAt?: string;
 }
 
-/** 处罚投影(F45):type 开集客户端容忍未知;reason 面向玩家,不含内部与坐席信息。 */
+/** Penalty projection (F45): type is an open set, clients tolerate unknown values; reason is player-facing and carries no internal or agent information. */
 export interface PenaltyDto {
   readonly id: string;
   readonly type: string;

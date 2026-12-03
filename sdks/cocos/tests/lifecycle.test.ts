@@ -1,5 +1,5 @@
-// 生命周期状态机全事件单测(批次 4 unity LifecycleMachineTests 同构):
-// 全合法迁移表 + 非法迁移拒绝 + 契约事件面 + 挂起恢复回跳 + 会话域接线。
+// Full event-table unit tests for the lifecycle state machine (isomorphic to batch 4 unity LifecycleMachineTests):
+// all legal transitions + illegal transition rejection + contract event surface + suspend/resume back-jump + session-domain wiring.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CourierClient } from "../src/core/courierClient.ts";
@@ -32,7 +32,7 @@ class Recorder {
   }
 }
 
-// 构造到指定状态(unity MachineAt 同构,合法快路径)。
+// Construct up to a given state (isomorphic to unity MachineAt, legal fast path).
 function machineAt(state: string): LifecycleMachine {
   const m = new LifecycleMachine();
   if (state === "Uninitialized") return m;
@@ -47,7 +47,7 @@ function machineAt(state: string): LifecycleMachine {
   m.fire(LifecycleTrigger.EnterPlayerReady);
   if (state === "PlayerReady") return m;
   if (state === "SignedOut") {
-    m.fire(LifecycleTrigger.SignedOut); // 直接从 PlayerReady 登出
+    m.fire(LifecycleTrigger.SignedOut); // sign out directly from PlayerReady
     return m;
   }
   m.fire(LifecycleTrigger.Suspended);
@@ -57,7 +57,7 @@ function machineAt(state: string): LifecycleMachine {
   throw new Error("未知构造态: " + state);
 }
 
-// ---- 全合法迁移表(architecture.md 状态图) ----
+// ---- the full legal transition table (architecture.md state diagram) ----
 
 const fullTable: Array<[string, LifecycleTrigger, string]> = [
   ["Uninitialized", LifecycleTrigger.InitStarted, "Initializing"],
@@ -71,7 +71,7 @@ const fullTable: Array<[string, LifecycleTrigger, string]> = [
   ["PlayerReady", LifecycleTrigger.SignedOut, "SignedOut"],
   ["PlayerReady", LifecycleTrigger.Suspended, "Suspended"],
   ["Suspended", LifecycleTrigger.ResumeStarted, "Resuming"],
-  ["Resuming", LifecycleTrigger.ResumeCompleted, "PlayerReady"], // 挂起于 PlayerReady
+  ["Resuming", LifecycleTrigger.ResumeCompleted, "PlayerReady"], // suspended from PlayerReady
   ["SignedOut", LifecycleTrigger.AuthStarted, "Authenticating"],
 ];
 
@@ -91,13 +91,13 @@ test("恢复:回到挂起前状态(Authenticated 挂起 → 恢复回 Authentica
   assert.equal(m.current, LifecycleState.Authenticated);
 });
 
-// ---- 非法迁移拒绝(状态不被非法触发破坏) ----
+// ---- illegal transition rejection (the state is not corrupted by an illegal trigger) ----
 
 const invalidTable: Array<[string, LifecycleTrigger]> = [
-  ["Ready", LifecycleTrigger.Suspended], // 未认证无挂起语义
+  ["Ready", LifecycleTrigger.Suspended], // no suspend semantics before authentication
   ["Uninitialized", LifecycleTrigger.AuthStarted],
   ["Uninitialized", LifecycleTrigger.InitCompleted],
-  ["Ready", LifecycleTrigger.EnterPlayerReady], // 必须先认证
+  ["Ready", LifecycleTrigger.EnterPlayerReady], // authentication is required first
   ["PlayerReady", LifecycleTrigger.AuthStarted],
   ["PlayerReady", LifecycleTrigger.InitCompleted],
   ["SignedOut", LifecycleTrigger.Suspended],
@@ -112,7 +112,7 @@ for (const [from, trigger] of invalidTable) {
   });
 }
 
-// ---- 契约事件面 ----
+// ---- contract event surface ----
 
 test("契约事件:仅 init/suspend/resume/signout 对外;auth 三触发不发事件", () => {
   const m = new LifecycleMachine();
@@ -126,7 +126,7 @@ test("契约事件:仅 init/suspend/resume/signout 对外;auth 三触发不发�
   m.fire(LifecycleTrigger.ResumeStarted);
   m.fire(LifecycleTrigger.ResumeCompleted);
   m.fire(LifecycleTrigger.SignedOut);
-  // 契约 events.md:AuthStarted/Succeeded/EnterPlayerReady 不是契约生命周期事件。
+  // contract events.md: AuthStarted/Succeeded/EnterPlayerReady are not contract lifecycle events.
   assert.deepEqual(rec.types, [
     "lifecycle.initialized", "lifecycle.suspended", "lifecycle.resumed", "lifecycle.signed_out",
   ]);
@@ -146,11 +146,11 @@ test("token_expired:事件发出但状态不变", () => {
 test("account_switched:首登不发、切号发、同号重登不发", () => {
   const m = new LifecycleMachine();
   const rec = new Recorder(m);
-  assert.equal(m.reportAccountId("acc_A"), false); // 首次登录不算切换
+  assert.equal(m.reportAccountId("acc_A"), false); // the first login is not a switch
   assert.deepEqual(rec.types, []);
-  assert.equal(m.reportAccountId("acc_B"), true); // 切号
+  assert.equal(m.reportAccountId("acc_B"), true); // switching accounts
   assert.deepEqual(rec.types, ["lifecycle.account_switched"]);
-  assert.equal(m.reportAccountId("acc_B"), false); // 同号重登不算切换
+  assert.equal(m.reportAccountId("acc_B"), false); // re-logging into the same account is not a switch
 });
 
 test("onEvent 退订后不再接收;监听器内新订阅不被当前分发吞掉", () => {
@@ -164,7 +164,7 @@ test("onEvent 退订后不再接收;监听器内新订阅不被当前分发吞�
   assert.deepEqual(seen, ["nested:lifecycle.initialized"]);
 });
 
-// ---- TryFire(Adapter 平台信号幂等,非法转移不抛) ----
+// ---- TryFire (idempotent for adapter platform signals; illegal transitions do not throw) ----
 
 test("tryFire:合法迁移与 fire 等价,恢复回挂起前状态", () => {
   const m = machineAt("PlayerReady");
@@ -172,19 +172,19 @@ test("tryFire:合法迁移与 fire 等价,恢复回挂起前状态", () => {
   assert.equal(m.current, LifecycleState.Suspended);
   assert.equal(m.tryFire(LifecycleTrigger.ResumeStarted), true);
   assert.equal(m.tryFire(LifecycleTrigger.ResumeCompleted), true);
-  assert.equal(m.current, LifecycleState.PlayerReady); // 回挂起前状态
+  assert.equal(m.current, LifecycleState.PlayerReady); // back to the pre-suspend state
 });
 
 test("tryFire:非法迁移返回 false、状态不变、不发事件", () => {
   const m = machineAt("PlayerReady");
   const rec = new Recorder(m);
-  assert.equal(m.tryFire(LifecycleTrigger.AuthStarted), false); // PlayerReady 不可再登录
-  assert.equal(m.tryFire(LifecycleTrigger.ResumeStarted), false); // 未挂起不可恢复
+  assert.equal(m.tryFire(LifecycleTrigger.AuthStarted), false); // PlayerReady cannot log in again
+  assert.equal(m.tryFire(LifecycleTrigger.ResumeStarted), false); // cannot resume while not suspended
   assert.equal(m.current, LifecycleState.PlayerReady);
   assert.deepEqual(rec.types, []);
 });
 
-// ---- CourierClient 接线(init/登录流/会话域事件) ----
+// ---- CourierClient wiring (init / login flow / session-domain events) ----
 
 class FakeTransport implements Transport {
   requests: TransportRequest[] = [];
@@ -225,7 +225,7 @@ test("client:guestLoginAsync 全流 Ready→PlayerReady;未 init 拒绝登录", 
   const client = newClient(transport);
   const rec = new Recorder(client.lifecycle);
 
-  // 未 init:状态守卫拒绝,不发包(登录要求 Ready/SignedOut)。
+  // not initialized: the state guard rejects and no request is sent (login requires Ready/SignedOut).
   await assert.rejects(() => client.guestLoginAsync({ deviceId: "device-1" }),
     /login requires state Ready\/SignedOut/);
   assert.equal(transport.requests.length, 0);
@@ -235,7 +235,7 @@ test("client:guestLoginAsync 全流 Ready→PlayerReady;未 init 拒绝登录", 
   const session = await client.guestLoginAsync({ deviceId: "device-1" });
   assert.equal(session.accessToken, "access-1");
   assert.equal(client.lifecycle.current, LifecycleState.PlayerReady);
-  // 首登只有 initialized(首登不算切号);auth 三触发无契约事件。
+  // the first login emits only initialized (a first login is not an account switch); the three auth triggers have no contract events.
   assert.deepEqual(rec.types, ["lifecycle.initialized"]);
 });
 
@@ -254,7 +254,7 @@ test("client:登出后换账号登录 → account_switched(切号检测)", async
   acc2.account.id = "acc_2";
   acc2.accessToken = "access-9";
   transport.enqueue(200, '{"data":' + JSON.stringify(acc2) + "}");
-  await client.guestLoginAsync({ deviceId: "device-1" }); // SignedOut → 重登
+  await client.guestLoginAsync({ deviceId: "device-1" }); // SignedOut -> re-login
 
   assert.deepEqual(rec.types, [
     "lifecycle.initialized", "lifecycle.signed_out", "lifecycle.account_switched",
@@ -295,8 +295,8 @@ test("client:access 过期自动 refresh 发 token_expired;轮换成功回到 Pl
   transport.enqueue(401, JSON.stringify({
     error: { code: "AUTH_TOKEN_EXPIRED", message: "expired", retryable: false },
   }));
-  transport.enqueue(200, '{"data":' + refreshed + "}"); // 刷新
-  transport.enqueue(200, '{"data":{"ok":true}}'); // 重放原请求
+  transport.enqueue(200, '{"data":' + refreshed + "}"); // the refresh
+  transport.enqueue(200, '{"data":{"ok":true}}'); // replay the original request
 
   await client.session.info();
   assert.deepEqual(rec.types, ["lifecycle.initialized", "lifecycle.token_expired"]);
@@ -318,7 +318,7 @@ test("client:refresh 重放检测 → 清场 + signed_out(PlayerReady→SignedOu
   transport.enqueue(401, JSON.stringify({
     error: { code: "AUTH_REFRESH_REUSED", message: "reused", retryable: false },
   }));
-  // 刷新失败:无重放,原 401 照抛(core 既有口径)。
+  // refresh failed: no replay, the original 401 is thrown as-is (core's existing behaviour).
 
   await client.session.info().catch(() => undefined);
   assert.deepEqual(rec.types, [
@@ -327,7 +327,7 @@ test("client:refresh 重放检测 → 清场 + signed_out(PlayerReady→SignedOu
   assert.equal(client.lifecycle.current, LifecycleState.SignedOut);
   assert.equal(client.session.accessToken(), null);
 
-  // SignedOut 可再登录(回到 PlayerReady)。
+  // SignedOut can log in again (back to PlayerReady).
   transport.enqueue(200, '{"data":' + sessionJson + "}");
   await client.guestLoginAsync({ deviceId: "device-1" });
   assert.equal(client.lifecycle.current, LifecycleState.PlayerReady);
@@ -348,7 +348,7 @@ test("client:logout 尽力而为清场 + signed_out;重复 logout 状态不变",
   assert.equal(client.lifecycle.current, LifecycleState.SignedOut);
   assert.equal(client.session.accessToken(), null);
 
-  // 已 SignedOut:再 logout 不重复发事件(SignedOut--SignedOut--> 非法,tryFire 否决)。
+  // already SignedOut: a second logout does not re-emit the event (SignedOut--SignedOut--> is illegal, tryFire vetoes it).
   transport.enqueue(200, '{"data":null}');
   await client.session.logout();
   assert.deepEqual(rec.types.slice(-1), ["lifecycle.signed_out"]);

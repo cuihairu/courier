@@ -1,23 +1,23 @@
-// L3 平台适配(Layabox):平台面的最小结构类型(零外部依赖,按需面定义)。
-// 接入方把真实平台对象传入工厂;测试注入同构 fake(结构类型,鸭子匹配)。
-// LayaAir 各目标(Web/小游戏壳)普遍可用 XHR 与 LocalStorage 形态,故按此立面;
-// 引擎版本差异收敛在接入方绑定侧,不进 SDK。
+// L3 platform adaptation (Layabox): minimal structural types for the platform faces (zero external dependencies, faces defined as needed). The
+// integrator passes the real platform object into the factory; tests inject an isomorphic fake (structural typing, duck
+// matching). LayaAir targets (Web / mini-game shells) generally offer XHR and LocalStorage shapes, so the facade is built on those; engine version differences are
+// contained on the integrator's binding side and never enter the SDK.
 
-/** 同步存储面(Laya.LocalStorage / window.localStorage 同形;值按字符串存取)。 */
+/** Synchronous storage face (same shape as Laya.LocalStorage / window.localStorage; values stored and read as strings). */
 export interface LayaStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
 }
 
-/** XMLHttpRequest 最小面(只取 SDK 用到的属性与方法;onabort 供流式取消归一)。 */
+/** Minimal XMLHttpRequest face (only the properties and methods the SDK uses; onabort normalizes streaming cancellation). */
 export interface XhrLike {
   open(method: string, url: string): void;
   setRequestHeader(name: string, value: string): void;
   send(body?: string | null): void;
   timeout: number;
   status: number;
-  /** readyState(流式源按 LOADING/DONE 分流;3 = 体已部分可读,4 = 已收尾)。 */
+  /** readyState (the streaming source branches on LOADING/DONE; 3 = body partially readable, 4 = finished). */
   readyState: number;
   responseText: string;
   getAllResponseHeaders(): string;
@@ -25,15 +25,15 @@ export interface XhrLike {
   onerror: (() => void) | null;
   ontimeout: (() => void) | null;
   onabort: (() => void) | null;
-  /** 体增量回调(LOADING 态;responseText 已含全部已收字节,流式源按消费偏移取增量)。 */
+  /** Body increment callback (LOADING state; responseText already holds every received byte, the streaming source takes increments by consumption offset). */
   onprogress: (() => void) | null;
 }
 
-/** XHR 构造面(注入真实 XMLHttpRequest 构造器或测试 fake)。 */
+/** XHR construction face (inject the real XMLHttpRequest constructor or a test fake). */
 export type XhrFactory = () => XhrLike;
 
-/** 前后台/网络信号面(LayaAir 运行时 = 文档可见性 + navigator onLine;
- *  接入方从引擎事件桥接到此面,测试注入 fake)。 */
+/** Foreground/background + network signal face (LayaAir runtime = document visibility +
+ *  navigator onLine; the integrator bridges engine events onto this face, tests inject a fake). */
 export interface LayaboxAppHooks {
   onVisibilityChange(callback: (visible: boolean) => void): void;
   onNetworkStatusChange(callback: (isConnected: boolean) => void): void;

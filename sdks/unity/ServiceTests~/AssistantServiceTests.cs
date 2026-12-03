@@ -1,5 +1,5 @@
-// M4 Assistant 域服务测试:命中解析、未命中语义(非错误)、校验 400 直抛、
-// 501 → null(隐藏入口)。
+// M4 Assistant domain-service tests: hit parsing, miss semantics (not an error), validation 400 thrown through,
+// 501 -> null (hidden entry point).
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -40,7 +40,7 @@ namespace Courier.ServiceTests
             var req = transport.Requests.Last();
             Assert.Equal("POST", req.Method);
             Assert.Equal("https://api.example.com/v1/assistant/query", req.Url);
-            Assert.Equal("Bearer access-1", req.Headers["Authorization"]); // 契约:本域 Bearer
+            Assert.Equal("Bearer access-1", req.Headers["Authorization"]); // contract: this domain uses Bearer
             Assert.Equal("{\"text\":\"账号怎么找回\"}", req.JsonBody);
             Assert.True(r.Matched);
             Assert.False(r.SuggestTransfer);
@@ -59,8 +59,8 @@ namespace Courier.ServiceTests
             var r = await svc.Assistant.QueryAsync("如何下载游戏", CancellationToken.None);
 
             Assert.False(r.Matched);
-            Assert.True(r.SuggestTransfer); // UI 据此展示「转人工」
-            Assert.Null(r.Answer);          // answer 缺省 = null
+            Assert.True(r.SuggestTransfer); // the UI shows "transfer to agent" based on this
+            Assert.Null(r.Answer);          // answer absent = null
         }
 
         [Fact]
@@ -70,7 +70,7 @@ namespace Courier.ServiceTests
             transport.EnqueueJson(501, Fixtures.Failure(
                 "COMMON_CAPABILITY_DISABLED", "capability 'assistant' not configured", false));
 
-            Assert.Null(await svc.Assistant.QueryAsync("q", CancellationToken.None)); // 隐藏入口
+            Assert.Null(await svc.Assistant.QueryAsync("q", CancellationToken.None)); // hidden entry point
         }
 
         [Fact]
@@ -83,7 +83,7 @@ namespace Courier.ServiceTests
             var ex = await Assert.ThrowsAsync<CourierException>(
                 () => svc.Assistant.QueryAsync("   ", CancellationToken.None));
             Assert.Equal("COMMON_INVALID_ARGUMENT", ex.Error.WireCode);
-            Assert.Single(transport.Requests.Skip(1)); // retryable=false,无重试
+            Assert.Single(transport.Requests.Skip(1)); // retryable=false, no retry
         }
     }
 }

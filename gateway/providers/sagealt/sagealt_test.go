@@ -1,6 +1,6 @@
-// sagealt 单元测试:wire 面与 sage 同形状(命中快照、未命中引导、评分、
-// 统计、校验、fail-closed、路由形状)+ 预处理异构面(写时规范化:大小写/
-// 首尾空白条目与 sage 读时规范化逐条等价)。
+// sagealt unit tests: wire face shares sage's shape (hit snapshot, miss guidance, scoring,
+// statistics, validation, fail-closed, routing shape) plus the preprocessing heterogeneity face (write-time normalization: case/
+// surrounding-whitespace entries are entry-for-entry equivalent to sage's read-time normalization).
 package sagealt
 
 import (
@@ -57,7 +57,7 @@ func TestQueryHit_ReturnsSnapshotVerbatim(t *testing.T) {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	// 命中:matched=true + suggestTransfer=false + answer 原样
+	// hit: matched=true + suggestTransfer=false + verbatim answer
 	if !strings.Contains(body, `"matched":true`) || !strings.Contains(body, `"suggestTransfer":false`) {
 		t.Fatalf("hit flags = %s", body)
 	}
@@ -100,9 +100,9 @@ func TestQueryEmptyKB_AlwaysMiss(t *testing.T) {
 
 func TestQueryScoring_QuestionBeatsAnswer(t *testing.T) {
 	p := newP()
-	// 两条都含「活动」;问题命中应优于答案命中(权重 3/2/1 与 sage 同源)。
-	p.AddEntry("活动怎么参加", "见公告", []string{"活动"}) // 问题含活动 → 3 分
-	p.AddEntry("充值比例", "活动期间双倍", nil)           // 答案含活动 → 1 分
+	// Both entries contain the campaign term; a question hit should outrank an answer hit (weights 3/2/1, shared origin with sage).
+	p.AddEntry("活动怎么参加", "见公告", []string{"活动"}) // question contains the campaign term → 3 points
+	p.AddEntry("充值比例", "活动期间双倍", nil)           // answer contains the campaign term → 1 point
 
 	rec := call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"活动"}`)
 	body := rec.Body.String()
@@ -115,10 +115,10 @@ func TestQueryStats_HitRateCountable(t *testing.T) {
 	p := newP()
 	p.AddEntry("怎么充值", "商店-充值页", []string{"充值"})
 
-	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"怎么充值"}`)  // 命中
-	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"怎么充值?"}`) // 命中
-	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"天气如何"}`)  // 未命中
-	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"  "}`)    // 参数错不计
+	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"怎么充值"}`)  // hit
+	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"怎么充值?"}`) // hit
+	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"天气如何"}`)  // miss
+	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"  "}`)    // bad parameter, not counted
 
 	q, h := p.QueryStats()
 	if q != 3 || h != 2 {
@@ -141,20 +141,20 @@ func TestQueryTrimAndValidation(t *testing.T) {
 	bad("超 500 字", `{"text":"`+strings.Repeat("字", 501)+`"}`)
 	bad("非 JSON", `oops`)
 
-	// 修剪首尾:两侧空白不参与判定。
+	// Trim both ends: surrounding whitespace does not participate in matching.
 	rec := call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"  q  "}`)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"matched":true`) {
 		t.Fatalf("trim = %d %s", rec.Code, rec.Body.String())
 	}
-	// 边界 500 字合法。
+	// 500 chars at the boundary is legal.
 	rec = call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"`+strings.Repeat("字", 500)+`"}`)
 	if rec.Code != 200 {
 		t.Fatalf("500 字应合法: %d", rec.Code)
 	}
 }
 
-// TestWriteTimeNormalization 异构面:AddEntry 时预计算规范化字段(大小写/
-// 首尾空白折叠),查询路径读预计算值;匹配行为与 sage 读时规范化逐条等价。
+// TestWriteTimeNormalization heterogeneity face: normalized fields are precomputed at AddEntry (case/
+// surrounding-whitespace folding); the query path reads the precomputed values; matching behavior is entry-for-entry equivalent to sage's read-time normalization.
 func TestWriteTimeNormalization(t *testing.T) {
 	p := newP()
 	p.AddEntry("  How To Refund  ", " CLICK OK Button ", []string{" REFUND ", "", "  "})
@@ -162,7 +162,7 @@ func TestWriteTimeNormalization(t *testing.T) {
 	p.mu.RLock()
 	e := p.entries[0]
 	p.mu.RUnlock()
-	// 写时预计算:规范化字段折叠大小写与首尾空白。
+	// Write-time precomputation: normalized fields fold case and surrounding whitespace.
 	if e.normQuestion != "how to refund" || e.normAnswer != "click ok button" {
 		t.Fatalf("normQuestion/normAnswer = %q/%q", e.normQuestion, e.normAnswer)
 	}
@@ -170,7 +170,7 @@ func TestWriteTimeNormalization(t *testing.T) {
 		e.normKeywords[1] != "" || e.normKeywords[2] != "" {
 		t.Fatalf("normKeywords = %q", e.normKeywords)
 	}
-	// wire 快照仍是原始文本(契约:原样返回,不改写)。
+	// The wire snapshot is still the original text (contract: returned verbatim, never rewritten).
 	rec := call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"how to refund"}`)
 	body := rec.Body.String()
 	if !strings.Contains(body, `"matched":true`) ||
@@ -178,28 +178,28 @@ func TestWriteTimeNormalization(t *testing.T) {
 		t.Fatalf("大小写不敏感命中 + 原样快照: %s", body)
 	}
 
-	// 规范化幂等:对已规范化值再规范化不变(等价性根据)。
+	// Normalization is idempotent: normalizing an already-normalized value is a no-op (the basis of the equivalence).
 	if normalize(normalize("  MiXeD  ")) != normalize("  MiXeD  ") {
 		t.Fatal("normalize 应幂等")
 	}
 }
 
-// TestKeywordEmptySemanticsSameAsSage 空关键词不参与评分:sage 对原值判
-// k != "",本实现对规范化值判 k != ""——纯空白关键词规范化后为空,两边都
-// 不贡献分数(行为等价)。
+// TestKeywordEmptySemanticsSameAsSage empty keywords do not participate in scoring: sage checks k != "" on the original
+// value, this implementation on the normalized value — a whitespace-only keyword normalizes to empty, so neither side
+// contributes points (behaviorally equivalent).
 func TestKeywordEmptySemanticsSameAsSage(t *testing.T) {
 	p := newP()
-	// 唯一可命中路径 = 问题子串;关键词全为空/纯空白。
+	// The only way to hit is the question substring; all keywords are empty/whitespace-only.
 	p.AddEntry("绑定手机", "答案文本", []string{"", "  "})
 	rec := call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"绑定手机"}`)
 	if !strings.Contains(rec.Body.String(), `"matched":true`) {
 		t.Fatalf("问题命中不受空关键词影响: %s", rec.Body.String())
 	}
-	// 反向:只有空白关键词可"命中"时,不应误报。
+	// The reverse: when only whitespace keywords could "match", it must not false-positive.
 	p2 := newP()
 	p2.AddEntry("无关问题", "无关答案", []string{"   "})
 	rec = call(t, p2, http.MethodPost, "/v1/assistant/query", `{"text":"  "}`)
-	if rec.Code != http.StatusBadRequest { // 全空白 text 先被校验拦下
+	if rec.Code != http.StatusBadRequest { // whitespace-only text is rejected by validation first
 		t.Fatalf("空白 text = %d", rec.Code)
 	}
 	rec = call(t, p2, http.MethodPost, "/v1/assistant/query", `{"text":"x"}`)
@@ -209,7 +209,7 @@ func TestKeywordEmptySemanticsSameAsSage(t *testing.T) {
 }
 
 func TestFailClosedWithoutAuth(t *testing.T) {
-	p := New(Options{}) // 未注入 RequireAuth:fail-closed
+	p := New(Options{}) // RequireAuth not injected: fail-closed
 	if rec := call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"q"}`); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401(fail-closed)", rec.Code)
 	}

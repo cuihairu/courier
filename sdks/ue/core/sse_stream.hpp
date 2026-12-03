@@ -1,8 +1,8 @@
-// L2 Core:messages SSE 流式传输接缝(契约 messages.md;unity SseStream.cs /
-// cocos sseStream.ts 同构)。接缝定在 Core(平台接线实现不引 Service),重连编排
-// 在 Service 的 SseStreamClient(依赖 SseParser)。与 UE Transport 同口径:本件只
-// 定接口与退避纯函数,引擎接线(FlowGraph Http / IHttpRequest 分块读)留 L3
-// 集成面;服务端须 chunked 分框(自建网关 Go net/http 缺省满足)。
+// L2 Core: messages SSE streaming seam (contract messages.md; isomorphic to unity SseStream.cs /
+// cocos sseStream.ts). The seam sits in Core (the platform wiring implementation does not reference Service); the reconnection
+// orchestration is in Service's SseStreamClient (which depends on SseParser). Same contract as the UE Transport: this file only
+// defines the interface and the backoff pure functions, and engine wiring (FlowGraph Http / IHttpRequest chunked reads) stays on the L3
+// integration surface; the server must frame with chunked transfer (the in-house Go net/http gateway satisfies this by default).
 #ifndef COURIER_CORE_SSE_STREAM_HPP
 #define COURIER_CORE_SSE_STREAM_HPP
 
@@ -15,48 +15,48 @@
 
 namespace courier {
 
-/// 一次流连接尝试的请求。client 已按每次尝试现取 token 拼入 headers 的
-/// "Authorization"(契约:新连接按当前 token 校验);source 只透传 headers。
+/// The request for one stream connection attempt. The client has already fetched the token fresh per attempt and folded it into
+/// headers' "Authorization" (contract: a new connection is validated against the current token); source only passes headers through.
 struct SseStreamRequest {
     std::string url;
-    std::map<std::string, std::string> headers;      // 基础头,不含 Authorization
-    std::function<std::string()> token_provider;      // 每次连接现取;空 = 匿名
+    std::map<std::string, std::string> headers;      // base headers, excluding Authorization
+    std::function<std::string()> token_provider;      // fetched fresh per connection; empty = anonymous
 };
 
-/// 一行读的结果(ok = 有行;eof = 流尾;均 false = 网络中断)。
+/// The result of reading one line (ok = a line is available; eof = end of stream; both false = network interruption).
 struct SseReadResult {
     bool ok = false;
     bool eof = false;
-    std::string line;             // ok 时:行内容(不含换行)
-    TransportError error;         // 中断时:归一错误信息
+    std::string line;             // when ok: the line content (without the newline)
+    TransportError error;         // when interrupted: the normalized error message
 };
 
-/// 一次已建立的流连接:逐行读(流尾 = eof)。
+/// One established stream connection: read line by line (end of stream = eof).
 class SseStream {
 public:
     int status_code = 0;
-    std::map<std::string, std::string> headers;      // 键已小写(实现侧归一)
+    std::map<std::string, std::string> headers;      // keys are lower-cased (normalized by the implementation)
 
     virtual ~SseStream() = default;
     virtual SseReadResult read_line() = 0;
     virtual void close() = 0;
 };
 
-/// 建连结果(ok = 响应头到,按 status_code 分流;非 ok = 网络失败/取消)。
+/// Connection result (ok = response headers arrived, branch on status_code; not ok = network failure/cancel).
 struct SseConnectResult {
     bool ok = false;
     TransportError error;
     std::unique_ptr<SseStream> stream;
 };
 
-/// 平台接线面:单次连接尝试。
+/// Platform wiring surface: a single connection attempt.
 class SseSource {
 public:
     virtual ~SseSource() = default;
     virtual SseConnectResult connect(const SseStreamRequest& request) = 0;
 };
 
-/// 通道收尾原因(on_closed 收)。
+/// Channel closing reasons (delivered to on_closed).
 namespace sse_close_reasons {
 inline constexpr char kCapabilityDisabled[] = "capability_disabled";
 inline constexpr char kUnauthenticated[] = "unauthenticated";
@@ -64,10 +64,10 @@ inline constexpr char kStopped[] = "stopped";
 inline constexpr char kDisconnected[] = "disconnected";
 }  // namespace sse_close_reasons
 
-/// 重连退避(纯函数):base·2^(attempt-1) 封顶 max;Retry-After(毫秒)优先。
+/// Reconnect backoff (pure function): base·2^(attempt-1) capped at max; Retry-After (milliseconds) takes priority.
 inline int sse_backoff_delay_ms(int attempt, int retry_after_ms, int base_ms, int max_ms) {
     if (retry_after_ms > 0) {
-        return retry_after_ms;  // 契约语义规则 3:Retry-After 头优先
+        return retry_after_ms;  // contract semantic rule 3: the Retry-After header takes priority
     }
     if (attempt < 1) {
         attempt = 1;

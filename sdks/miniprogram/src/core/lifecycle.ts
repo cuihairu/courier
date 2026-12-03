@@ -1,6 +1,6 @@
-// L2 Core:生命周期状态机(architecture.md「SDK 生命周期状态机」;事件面契约
-// events.md Frozen v1)。状态机平台无关:平台差异(前后台/进程信号)由 L3
-// Adapter 注入 Trigger(unity Lifecycle.cs 同构)。
+// L2 Core: lifecycle state machine (architecture.md "SDK lifecycle state machine"; event face
+// contract events.md Frozen v1). The machine is platform-agnostic: platform differences (foreground/
+// background, process signals) enter as Triggers injected by the L3 Adapter (unity Lifecycle.cs isomorphic).
 //
 //   Uninitialized → Initializing → Ready → Authenticating → Authenticated → PlayerReady
 //                                    ▲                        │              │
@@ -21,7 +21,7 @@ export const LifecycleState = {
 } as const;
 export type LifecycleState = (typeof LifecycleState)[keyof typeof LifecycleState];
 
-/** 状态机触发器(平台信号与业务动作的统一入口)。 */
+/** Lifecycle state machine triggers (unified entry point for platform signals and business actions). */
 export const LifecycleTrigger = {
   InitStarted: "InitStarted",
   InitCompleted: "InitCompleted",
@@ -36,8 +36,8 @@ export const LifecycleTrigger = {
 } as const;
 export type LifecycleTrigger = (typeof LifecycleTrigger)[keyof typeof LifecycleTrigger];
 
-/** 契约生命周期事件(events.md「生命周期事件」之五;
- *  token_expired 由 SessionService 在自动 refresh 开始时发出)。 */
+/** Contract lifecycle events (one of the five in events.md "lifecycle events";
+ *  token_expired is emitted by SessionService when automatic refresh starts). */
 export interface LifecycleEvent {
   readonly type: string;
   readonly from: LifecycleState;
@@ -49,7 +49,7 @@ export type LifecycleListener = (event: LifecycleEvent) => void;
 type TransitionTable = Readonly<Record<string, LifecycleState>>;
 const key = (state: LifecycleState, trigger: LifecycleTrigger): string => state + ">" + trigger;
 
-/** 合法迁移表(architecture.md 状态图全表;表外一律非法)。 */
+/** Legal transition table (the full state diagram from architecture.md; anything outside it is illegal). */
 const transitions: TransitionTable = Object.freeze({
   [key(LifecycleState.Uninitialized, LifecycleTrigger.InitStarted)]: LifecycleState.Initializing,
   [key(LifecycleState.Initializing, LifecycleTrigger.InitCompleted)]: LifecycleState.Ready,
@@ -62,39 +62,39 @@ const transitions: TransitionTable = Object.freeze({
   [key(LifecycleState.PlayerReady, LifecycleTrigger.SignedOut)]: LifecycleState.SignedOut,
   [key(LifecycleState.PlayerReady, LifecycleTrigger.Suspended)]: LifecycleState.Suspended,
   [key(LifecycleState.Suspended, LifecycleTrigger.ResumeStarted)]: LifecycleState.Resuming,
-  // Resuming → ResumeCompleted 回挂起前稳定态(表外特判 _preSuspend)。
+  // Resuming → ResumeCompleted returns to the stable pre-suspend state (handled specially outside the table via _preSuspend).
   [key(LifecycleState.SignedOut, LifecycleTrigger.AuthStarted)]: LifecycleState.Authenticating,
 });
 
-/** 状态机触发 → 契约事件 type 映射;非契约触发返回 null(不对外发)。 */
+/** Maps state machine triggers → contract event types; non-contract triggers return null (not emitted outward). */
 function eventOf(trigger: LifecycleTrigger): string | null {
   switch (trigger) {
     case LifecycleTrigger.InitCompleted:
-      return "lifecycle.initialized"; // Init 完成,进入 Ready
+      return "lifecycle.initialized"; // Init completed, entering Ready
     case LifecycleTrigger.SignedOut:
-      return "lifecycle.signed_out"; // 登出/被踢(未认证)
+      return "lifecycle.signed_out"; // logout / kicked out (unauthenticated)
     case LifecycleTrigger.Suspended:
-      return "lifecycle.suspended"; // 切后台/断网
+      return "lifecycle.suspended"; // backgrounded / connection lost
     case LifecycleTrigger.ResumeCompleted:
-      return "lifecycle.resumed"; // 恢复,重新可用
+      return "lifecycle.resumed"; // recovered, available again
     default:
       return null;
   }
 }
 
-/** 生命周期状态机:非法触发 fire 抛错(严格表,全事件单测覆盖);
- *  tryFire 非抛版供 Adapter 平台信号幂等使用(平台消息处理器不许崩)。 */
+/** Lifecycle state machine: fire throws on illegal triggers (strict table, every event covered by unit tests);
+ *  tryFire is the non-throwing variant for Adapter platform-signal idempotency (platform message handlers must not crash). */
 export class LifecycleMachine {
   private state: LifecycleState = LifecycleState.Uninitialized;
-  private preSuspend: LifecycleState = LifecycleState.Uninitialized; // Suspended 前的稳定态
-  private lastAccountId: string | null = null; // 切号检测(契约 events.md account_switched)
+  private preSuspend: LifecycleState = LifecycleState.Uninitialized; // stable state before Suspended
+  private lastAccountId: string | null = null; // account-switch detection (contract events.md account_switched)
   private readonly listeners: LifecycleListener[] = [];
 
   get current(): LifecycleState {
     return this.state;
   }
 
-  /** 订阅契约生命周期事件;返回退订函数。 */
+  /** Subscribes to contract lifecycle events; returns an unsubscribe function. */
   onEvent(listener: LifecycleListener): () => void {
     this.listeners.push(listener);
     return () => {
@@ -105,7 +105,7 @@ export class LifecycleMachine {
     };
   }
 
-  /** 推进状态机;成功时发出对应契约事件。非法转移抛错。 */
+  /** Advances the state machine; emits the corresponding contract event on success. Illegal transitions throw. */
   fire(trigger: LifecycleTrigger): LifecycleState {
     if (!this.tryFire(trigger)) {
       throw new Error("invalid lifecycle transition: " + this.state + " --" + trigger + "--> ?");
@@ -113,7 +113,7 @@ export class LifecycleMachine {
     return this.state;
   }
 
-  /** 非抛版:非法转移返回 false 且状态不变(Adapter 平台信号幂等用)。 */
+  /** Non-throwing variant: an illegal transition returns false and leaves the state unchanged (used by the Adapter for idempotent platform signals). */
   tryFire(trigger: LifecycleTrigger): boolean {
     if (this.state === LifecycleState.Resuming && trigger === LifecycleTrigger.ResumeCompleted) {
       this.transition(trigger, this.preSuspend);
@@ -142,8 +142,8 @@ export class LifecycleMachine {
     }
   }
 
-  /** 切号检测:新账号与上次不同 → account_switched(SessionService 调用)。
-   *  首次登录不算切换;同号重登不算切换。 */
+  /** Account-switch detection: a new account differing from the last one → account_switched (called by SessionService).
+   *  First login is not a switch; re-login with the same account is not a switch. */
   reportAccountId(accountId: string | null): boolean {
     const switched = this.lastAccountId !== null && accountId !== null &&
       this.lastAccountId !== accountId;
@@ -154,7 +154,7 @@ export class LifecycleMachine {
     return switched;
   }
 
-  /** access 过期,自动 refresh 开始(SessionService 调用);状态不变。 */
+  /** Access expired and automatic refresh started (called by SessionService); state unchanged. */
   raiseTokenExpired(): void {
     this.emit("lifecycle.token_expired");
   }

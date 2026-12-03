@@ -10,11 +10,11 @@ import (
 	"github.com/cuihairu/courier/gateway/aggregation"
 )
 
-// RateLimiter 进程内令牌桶限流(单机;多实例协同与基础限流配置随批次 3 联调)。
+// RateLimiter is in-process token-bucket rate limiting (single node; multi-node coordination and the basic rate-limit config are integrated in batch 3).
 type RateLimiter struct {
 	mu      sync.Mutex
-	rate    float64 // 每秒令牌数
-	burst   float64 // 桶容量
+	rate    float64 // tokens per second
+	burst   float64 // bucket capacity
 	buckets map[string]*bucket
 }
 
@@ -23,13 +23,13 @@ type bucket struct {
 	last   time.Time
 }
 
-// maxBuckets 上限:超限清退闲置(>10 分钟)的桶,防内存无界增长。
+// maxBuckets is the upper bound: past the limit idle buckets (>10 minutes) are pruned to prevent unbounded memory growth.
 const maxBuckets = 10000
 
-// NewRateLimiter 令牌桶:每分钟 perMinute 个令牌,桶容量 burst。
+// NewRateLimiter builds a token bucket: perMinute tokens per minute, bucket capacity burst.
 func NewRateLimiter(perMinute, burst int) *RateLimiter {
 	if perMinute <= 0 || burst <= 0 {
-		return nil // 非法参数 = 不限流(与 nil 一致)
+		return nil // invalid parameters = no rate limiting (same as nil)
 	}
 	return &RateLimiter{
 		rate:    float64(perMinute) / 60.0,
@@ -38,7 +38,7 @@ func NewRateLimiter(perMinute, burst int) *RateLimiter {
 	}
 }
 
-// Allow 取一个令牌;返回 (false, retryAfter) 表示应等待的时长。
+// Allow takes one token; (false, retryAfter) reports how long to wait.
 func (l *RateLimiter) Allow(key string) (bool, time.Duration) {
 	now := time.Now()
 	l.mu.Lock()
@@ -48,9 +48,9 @@ func (l *RateLimiter) Allow(key string) (bool, time.Duration) {
 	if !ok {
 		if len(l.buckets) >= maxBuckets {
 			l.prune(now)
-			// prune 后仍满 = 全桶活跃(如万级 IP 并发持续请求),prune 挡不住
-			// 增长;淘汰最久未活跃的桶保上限(审核 2026-10-18 表一#4)。被
-			// 淘汰者下次请求重建满桶,等效一次短暂重置,换取桶数有界。
+			// Still full after pruning = every bucket is active (e.g. tens of thousands of IPs requesting continuously);
+			// pruning cannot stop the growth, so evict the least recently active bucket to hold the cap (audit 2026-10-18 table 1 item #4).
+			// The evicted key rebuilds a full bucket on its next request, which is equivalent to a brief reset and buys a bounded bucket count.
 			if len(l.buckets) >= maxBuckets {
 				l.evictOldest()
 			}
@@ -58,7 +58,7 @@ func (l *RateLimiter) Allow(key string) (bool, time.Duration) {
 		b = &bucket{tokens: l.burst, last: now}
 		l.buckets[key] = b
 	}
-	// 补充流逝时间对应的令牌
+	// refill the tokens corresponding to the elapsed time
 	b.tokens += now.Sub(b.last).Seconds() * l.rate
 	if b.tokens > l.burst {
 		b.tokens = l.burst
@@ -73,7 +73,7 @@ func (l *RateLimiter) Allow(key string) (bool, time.Duration) {
 	return false, time.Duration(need * float64(time.Second))
 }
 
-// prune 清退闲置桶。
+// prune removes idle buckets.
 func (l *RateLimiter) prune(now time.Time) {
 	for k, b := range l.buckets {
 		if now.Sub(b.last) > 10*time.Minute {
@@ -82,8 +82,8 @@ func (l *RateLimiter) prune(now time.Time) {
 	}
 }
 
-// evictOldest 淘汰最久未活跃的一个桶。仅在桶满且无闲置可清时触发,
-// O(n) 扫描换桶数有界,频率极低。
+// evictOldest drops the least recently active bucket. It triggers only when the table is full and nothing idle can be pruned;
+// an O(n) scan in exchange for a bounded bucket count, at very low frequency.
 func (l *RateLimiter) evictOldest() {
 	var oldestKey string
 	var oldest time.Time
@@ -98,8 +98,8 @@ func (l *RateLimiter) evictOldest() {
 	}
 }
 
-// RateLimit 限流中间件:key 取客户端 IP;超出 → 429 RATE_LIMITED + Retry-After
-// (errors.md:retryable=true,遵守 Retry-After)。limiter 为 nil 直接放行。
+// RateLimit is the rate-limit middleware: the key is the client IP; over the limit → 429 RATE_LIMITED + Retry-After
+// (errors.md: retryable=true, the client must honour Retry-After). A nil limiter passes everything through.
 func RateLimit(limiter *RateLimiter) Middleware {
 	if limiter == nil {
 		return func(next http.Handler) http.Handler { return next }
@@ -121,7 +121,7 @@ func RateLimit(limiter *RateLimiter) Middleware {
 	}
 }
 
-// ClientIP 提取客户端 IP(RemoteAddr host 部分;测试环境为 127.0.0.1)。
+// ClientIP extracts the client IP (the host part of RemoteAddr; 127.0.0.1 in test environments).
 func ClientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

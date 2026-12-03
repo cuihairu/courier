@@ -1,6 +1,6 @@
-// L2 Core 身份域(契约 auth.md F1–F4)。register/login/guest 匿名,bind 需 Bearer;
-// 成功响应一律是新会话(bind 除外:返回账号)——经 on_session 交还持有方落库。
-// restore(冷启动恢复)、refresh 轮换、登出吊销归 SessionService。
+// L2 Core identity domain (contract auth.md F1–F4). register/login/guest are anonymous, bind requires Bearer;
+// success responses are always a fresh session (except bind: returns the account) — handed back to the owner via on_session for persistence.
+// restore (cold-start recovery), refresh rotation, and logout revocation belong to SessionService.
 #ifndef COURIER_CORE_IDENTITY_HPP
 #define COURIER_CORE_IDENTITY_HPP
 
@@ -17,69 +17,69 @@ public:
     IdentityService(ApiClient* api, std::function<void(const SessionDto&)> on_session)
         : api_(api), on_session_(std::move(on_session)) {}
 
-    /// 邮箱+密码注册并登录(F1)。
+    /// Email + password register and login (F1).
     RequestOutcome register_account(const CredentialsRequest& request) {
         return send("register", encode_credentials(request));
     }
 
-    /// 邮箱+密码登录(F2)。
+    /// Email + password login (F2).
     RequestOutcome login(const CredentialsRequest& request) {
         return send("login", encode_credentials(request));
     }
 
-    /// 游客登录(F3,按设备幂等:同设备回到同一游客账号)。
+    /// Guest login (F3, idempotent per device: the same device returns to the same guest account).
     RequestOutcome guest(const GuestRequest& request) {
         return send("guest", encode_guest(request));
     }
 
-    /// 游客账号绑定邮箱(转正,F4;Bearer;返回转正后账号,不换会话)。
+    /// Bind an email to a guest account (upgrade, F4; Bearer; returns the upgraded account, session unchanged).
     RequestOutcome bind(const BindRequest& request) {
         json::Value body = encode_bind(request);
         return api_->request("POST", prefix() + "bind", &body, true);
     }
 
-    /// refresh 轮换(F5,匿名;响应为轮换后的新会话)。
+    /// Refresh rotation (F5, anonymous; the response is the rotated fresh session).
     RequestOutcome refresh(const std::string& refresh_token) {
         json::Value body = json::Value::object();
         body.set("refreshToken", json::Value::str(refresh_token));
         return send("refresh", body);
     }
 
-    /// 注销账号(v1.1):受理即吊销全部会话。EMAIL 走宽限期(data 为 DeleteAccountDto,
-    /// decode_delete_account 解析;PENDING_DELETE + 一次性 cancel_token),GUEST 立即删;
-    /// 宽限期内登录被拒(AUTH_ACCOUNT_PENDING_DELETE)。
+    /// Delete account (v1.1): acceptance revokes all sessions immediately. EMAIL goes through a grace period (data is a
+    /// DeleteAccountDto, parsed by decode_delete_account; PENDING_DELETE + one-shot cancel_token), GUEST is deleted at once;
+    /// login during the grace period is rejected (AUTH_ACCOUNT_PENDING_DELETE).
     RequestOutcome delete_account() {
         return api_->request("POST", prefix() + "account/delete", nullptr, true);
     }
 
-    /// 宽限期内撤销注销(v1.1,匿名):token 一次性;已吊销会话不恢复,需重登;
-    /// 无效/过期 → AUTH_DELETE_TOKEN_INVALID。
+    /// Cancel deletion within the grace period (v1.1, anonymous): the token is one-shot; revoked sessions are not restored, re-login required;
+    /// invalid/expired → AUTH_DELETE_TOKEN_INVALID.
     RequestOutcome cancel_delete(const std::string& cancel_token) {
         json::Value body = encode_cancel_delete(cancel_token);
         return api_->request("POST", prefix() + "account/delete/cancel", &body, false);
     }
 
-    /// 第三方凭证换会话(v1.1 oauth.md):无匹配即创建 type=OAUTH 账号,命中即登录
-    /// 同账号(每次签发新会话)。OAUTH_IDENTITY_INVALID → 引导重新授权,不自动重试;
-    /// OAUTH_PROVIDER_UNKNOWN → 该登录方式不可用(可能未配置)。
+    /// Exchange a third-party credential for a session (v1.1 oauth.md): no match creates a type=OAUTH account, a match logs into
+    /// the same account (a fresh session is issued each time). OAUTH_IDENTITY_INVALID → prompt re-authorization, no automatic retry;
+    /// OAUTH_PROVIDER_UNKNOWN → this login method is unavailable (possibly not configured).
     RequestOutcome oauth_exchange(const OAuthExchangeRequest& request) {
         return send("oauth/exchange", encode_oauth_exchange(request));
     }
 
-    /// 绑定第三方身份到当前账号(v1.1 oauth.md;Bearer):供下次一键登录。
-    /// OAUTH_IDENTITY_TAKEN → 该身份已绑定其他账号,可引导改用该账号登录。
+    /// Bind a third-party identity to the current account (v1.1 oauth.md; Bearer): enables one-click login next time.
+    /// OAUTH_IDENTITY_TAKEN → the identity is already bound to another account; the user can be guided to log in with that account instead.
     RequestOutcome oauth_bind(const std::string& provider, const std::string& token) {
         json::Value body = encode_oauth_bind(provider, token);
         return api_->request("POST", prefix() + "oauth/bind", &body, true);
     }
 
-    /// 解绑指定提供方(v1.1 oauth.md;Bearer,幂等;解绑不影响账号本身)。
+    /// Unbind the given provider (v1.1 oauth.md; Bearer, idempotent; unbinding does not affect the account itself).
     RequestOutcome oauth_unbind(const std::string& provider) {
         return api_->request("DELETE", prefix() + "oauth/bindings/" + provider, nullptr, true);
     }
 
-    /// 当前账号已绑定列表(v1.1 oauth.md;Bearer;按 created_at 升序,不返回 subject;
-    /// data 为 OAuthBindingListDto,decode_oauth_bindings 解析)。
+    /// List of identities bound to the current account (v1.1 oauth.md; Bearer; ascending by created_at, subject not returned;
+    /// data is an OAuthBindingListDto, parsed by decode_oauth_bindings).
     RequestOutcome oauth_bindings() {
         return api_->request("GET", prefix() + "oauth/bindings", nullptr, true);
     }

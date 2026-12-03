@@ -1,9 +1,9 @@
-// 诊断门面(契约 diagnostics.md「SDK 侧接口语义」;unity DiagnosticsHub 同构)。
-// 零开销哲学的落点:options 为 null / transport 为 null → 返回共享 Disabled
-// (零实例零线程零队列);全关 options → 轻量枢纽(行为 no-op,reporter 懒建,
-// 为运行时开闸保留端点);某类未开启 → 该类属性返回共享 no-op 实现,不建实例。
-// 运行时 setEnabled:关立即生效(后续调用 no-op,breadcrumb 清空);开需要端点已配,
-// 未配端点保持 no-op(契约:只开开关不配端点 = 关,开启必须同时配置端点)。
+// Diagnostics facade (contract diagnostics.md "SDK-side interface semantics"; isomorphic to unity DiagnosticsHub).
+// Where the zero-overhead philosophy lands: options null / transport null -> shared Disabled
+// (zero instances, zero threads, zero queues); all-disabled options -> lightweight hub (behaves no-op, reporters lazily built,
+// endpoint reserved for runtime enable); a category not enabled -> its property returns a shared no-op impl, no instance built.
+// Runtime setEnabled: disable takes effect immediately (subsequent calls no-op, breadcrumbs cleared); enable requires the endpoint configured,
+// without endpoint it stays no-op (contract: enabling the switch without an endpoint = off, enabling must configure the endpoint too).
 import type { Transport } from "../core/transport.ts";
 import {
   categoryOptionsOf,
@@ -14,32 +14,32 @@ import {
 } from "./diagnosticsTypes.ts";
 import { AnalyticsReporter, CrashReporter, PerformanceReporter, TraceReporter } from "./httpReporters.ts";
 
-// ---- SDK 侧统一接口(契约「SDK 侧接口语义」;全部 fire-and-forget 非阻塞) ----
+// ---- Unified SDK-side interfaces (contract "SDK-side interface semantics"; all fire-and-forget, non-blocking) ----
 
-/** Crash / Error:错误上报 + breadcrumb(为下一次报告附加上下文,环形 20 条)。 */
+/** Crash / Error: error reporting + breadcrumbs (attached as context to the next report, ring of 20). */
 export interface CrashDiagnostics {
   report(message: string, stack: string | null, traceId: string | null): void;
   breadcrumb(text: string): void;
 }
 
-/** Trace:上报已结束的 span;URL 只记 path 不记 query(契约数据范围)。 */
+/** Trace: reports finished spans; URL records only the path, never the query (contract data scope). */
 export interface TraceDiagnostics {
   span(name: string, durationMs: number, path: string): void;
 }
 
-/** Performance:三个注册指标(startup/frame_jank/network_rtt,ms)。 */
+/** Performance: three registered metrics (startup/frame_jank/network_rtt, ms). */
 export interface PerformanceDiagnostics {
   startup(ms: number): void;
   jank(ms: number): void;
   rtt(ms: number): void;
 }
 
-/** Analytics:埋点;props 仅原始类型,单条 ≤1KB(违例抛参数错,使用方错误)。 */
+/** Analytics: event tracking; props are primitives only, ≤1KB per event (violations throw a parameter error, a caller bug). */
 export interface AnalyticsDiagnostics {
   track(eventName: string, props: Record<string, string | number | boolean> | null): void;
 }
 
-// ---- no-op 实现(共享单例;零副作用) ----
+// ---- no-op implementations (shared singletons; zero side effects) ----
 
 const noopCrash: CrashDiagnostics = { report() {}, breadcrumb() {} };
 const noopTrace: TraceDiagnostics = { span() {} };
@@ -58,12 +58,12 @@ function noopOf(category: DiagnosticsCategory): CrashDiagnostics | TraceDiagnost
 type AnyReporter = CrashReporter | TraceReporter | PerformanceReporter | AnalyticsReporter;
 
 export class DiagnosticsHub {
-  /** 全关共享实例:所有属性为 no-op(未配置即零开销)。 */
+  /** All-disabled shared instance: every property is no-op (unconfigured means zero overhead). */
   static readonly Disabled: DiagnosticsHub = new DiagnosticsHub(null, null, null);
 
   private readonly transport: Transport | null;
   private readonly resource: DiagnosticsResource;
-  private readonly options: DiagnosticsOptions; // 拷贝为内部状态(运行时可变)
+  private readonly options: DiagnosticsOptions; // copied as internal state (mutable at runtime)
   private readonly reporters: Record<string, AnyReporter | null> = {};
 
   private constructor(transport: Transport | null, options: DiagnosticsOptions | null, resource: DiagnosticsResource | null) {
@@ -71,8 +71,8 @@ export class DiagnosticsHub {
     this.resource = resource ?? {};
     this.options = newDiagnosticsOptions();
     if (options != null) {
-      // 拷贝为内部状态(运行时 setEnabled 可变),不改调用方配置对象;
-      // 开了开关但没配端点 = 未配置(安全侧归零)。
+      // Copy as internal state (mutable via runtime setEnabled), never mutating the caller's config object;
+      // a switch turned on without an endpoint = unconfigured (fails safe to zero).
       for (const category of Object.keys(this.options) as DiagnosticsCategory[]) {
         const o = categoryOptionsOf(options, category);
         const mine = categoryOptionsOf(this.options, category);
@@ -82,8 +82,8 @@ export class DiagnosticsHub {
     }
   }
 
-  /** 创建诊断门面:未配置(options/transport 为 null)→ Disabled 共享实例;
-   *  其余配置(含全关)建轻量枢纽——行为 no-op,reporter 懒建零实例。 */
+  /** Creates the diagnostics facade: unconfigured (options/transport null) -> shared Disabled instance;
+   *  any other config (including all-disabled) builds a lightweight hub — behaves no-op, reporters lazily built at zero instances. */
   static create(options: DiagnosticsOptions | null, transport: Transport | null,
     resource: DiagnosticsResource | null): DiagnosticsHub {
     if (transport == null || options == null) {
@@ -112,15 +112,15 @@ export class DiagnosticsHub {
     return this.effective(category);
   }
 
-  /** 运行时开关:关闭立即生效(丢弃未发上下文,v1 无未发缓冲);
-   *  开启要求端点已配置,否则维持关闭。 */
+  /** Runtime switch: disabling takes effect immediately (drops unsent context, v1 has no unsent buffer);
+   *  enabling requires the endpoint configured, otherwise it stays off. */
   setEnabled(category: DiagnosticsCategory, enabled: boolean): void {
     const o = categoryOptionsOf(this.options, category);
     if (!enabled) {
       o.enabled = false;
       const reporter = this.reporters[category];
       if (reporter != null) {
-        reporter.onDisabled(); // 清 breadcrumb 等采集上下文(契约:关闭即清空)
+        reporter.onDisabled(); // clears breadcrumbs and other collection context (contract: disabling clears everything)
       }
       return;
     }
@@ -129,7 +129,7 @@ export class DiagnosticsHub {
     }
   }
 
-  // 未开启 → no-op 实现(共享,零实例开销);开启 → 懒建 Http reporter。
+  // Not enabled -> no-op implementation (shared, zero instance overhead); enabled -> lazily build the Http reporter.
   private get(category: DiagnosticsCategory): CrashDiagnostics | TraceDiagnostics | PerformanceDiagnostics | AnalyticsDiagnostics {
     if (!this.effective(category)) {
       return noopOf(category);
@@ -150,7 +150,7 @@ export class DiagnosticsHub {
     }
   }
 
-  // 有效开启 = 开关开 + 端点在(Disabled 枢纽全 false)。
+  // Effectively enabled = switch on + endpoint present (Disabled hub is all false).
   private effective(category: DiagnosticsCategory): boolean {
     const o = categoryOptionsOf(this.options, category);
     return this.transport != null && o.enabled && o.endpoint != null && o.endpoint !== "";

@@ -1,9 +1,9 @@
-# L2 Core 传输抽象(unity ITransport / ue Transport / cocos Transport 同构):
-# 平台各自实现,SDK 其余部分零平台引用。send 为协程(async),调用方用 await。
-# 返回 TransportResult Dictionary:
-#   ok=true  → { ok, status_code, headers, body }  headers 键一律小写归一
-#   ok=false → { ok, message }                      网络失败/超时
-# 网络失败统一走 ok=false,由 ApiClient 映射 COMMON_UNAVAILABLE 重试。
+# L2 Core transport abstraction (isomorphic to unity ITransport / ue Transport / cocos Transport):
+# each platform implements it; the rest of the SDK holds zero platform references. send is a coroutine
+# (async), callers use await. Returns a TransportResult Dictionary:
+#   ok=true  -> { ok, status_code, headers, body }  header keys are always normalized to lowercase
+#   ok=false -> { ok, message }                     network failure / timeout
+# Network failures uniformly go through ok=false and are mapped by ApiClient to COMMON_UNAVAILABLE for retry.
 
 class_name CourierTransport
 

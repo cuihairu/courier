@@ -4,8 +4,8 @@ using Xunit;
 
 namespace Courier.ContractTests;
 
-/// <summary>信封 DTO wire key 对齐断言(primitives.md Frozen v1)。
-/// 序列化键以契约为准;测试用 System.Text.Json camelCase 策略往返验证。</summary>
+/// <summary>Envelope DTO wire key alignment asserts (primitives.md Frozen v1).
+/// Serialization keys follow the contract; the tests round-trip verify with the System.Text.Json camelCase policy.</summary>
 public class EnvelopeTests
 {
     static readonly JsonSerializerOptions Camel = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -28,7 +28,7 @@ public class EnvelopeTests
         Assert.Contains("\"code\"", back);
         Assert.Contains("\"traceId\"", back);
         Assert.Contains("\"retryable\":false", back);
-        Assert.DoesNotContain("\"data\"", back);  // 失败信封无 data,互斥
+        Assert.DoesNotContain("\"data\"", back);  // a failure envelope carries no data; the two are mutually exclusive
     }
 
     [Fact]
@@ -39,7 +39,7 @@ public class EnvelopeTests
 
         var back = JsonSerializer.Serialize(env, Camel);
         Assert.Contains("\"data\"", back);
-        Assert.DoesNotContain("\"traceId\"", back);  // 成功响应不携带 traceId
+        Assert.DoesNotContain("\"traceId\"", back);  // a success response carries no traceId
     }
 
     [Fact]
@@ -47,9 +47,9 @@ public class EnvelopeTests
     {
         var page = JsonSerializer.Deserialize<Page<JsonElement>>("{\"items\":[],\"nextCursor\":\"\"}", Camel);
         Assert.Empty(page.Items);
-        Assert.Equal("", page.NextCursor);  // 空串 = 末页
+        Assert.Equal("", page.NextCursor);  // empty string = last page
 
-        // nextCursor 缺失 = 末页(可选字段容忍)。
+        // a missing nextCursor = last page (optional field tolerated).
         var noCursor = JsonSerializer.Deserialize<Page<JsonElement>>("{\"items\":[]}", Camel);
         Assert.Null(noCursor.NextCursor);
     }

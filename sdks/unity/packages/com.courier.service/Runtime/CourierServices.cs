@@ -1,6 +1,6 @@
-// 服务包门面:从 CourierClient 取 L2 通道,装配域服务(公告/客服/实名/应用状态)。
-// 依赖方向 service→core(asmdef/package.json 双约束);core 不感知本包。
-// 推送通道帧解析见 SseParser;SSE 流式传输本身归 L3 Adapter(引擎卡点)。
+// Service package facade: takes the L2 channel from CourierClient and assembles the domain services (announcement/support/real-name/app status).
+// Dependency direction service→core (enforced by both asmdef and package.json); core is unaware of this package.
+// Push-channel frame parsing lives in SseParser; the SSE streaming itself belongs to the L3 adapter (engine choke point).
 using Courier;
 using Courier.Core;
 

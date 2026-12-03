@@ -1,4 +1,4 @@
-// L2 Core:时钟注入(纯逻辑单测用 FixedClock;平台无需真实时间源时由 Adapter 覆盖)。
+// L2 Core: clock injection (pure-logic unit tests use FixedClock; Adapter overrides when the platform needs no real time source).
 using System;
 
 namespace Courier.Core
@@ -8,7 +8,7 @@ namespace Courier.Core
         DateTimeOffset UtcNow { get; }
     }
 
-    /// <summary>默认系统时钟(UTC)。</summary>
+    /// <summary>Default system clock (UTC).</summary>
     public sealed class SystemClock : IClock
     {
         public static readonly SystemClock Instance = new SystemClock();

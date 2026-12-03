@@ -1,21 +1,21 @@
-// Package croupieralt 客服第二实现(批次 73,契约 docs/contract/support.md)。
+// Package croupieralt the support second implementation (batch 73, contract docs/contract/support.md).
 //
-// 与默认 croupier 同一冻结契约,但列表组织与分页模型刻意不同——证明契约约束的
-// 是行为而非实现:
-//   - croupier(读时组织):列表读时全表扫描 → 属主过滤 → 读时排序;游标 =
-//     偏移序号(nextCursor = 窗口末尾序号,客户端原样回传)
-//   - 本实现(写时组织 + 键集游标):每属主一张按 (updatedAt 毫秒倒序, id 升序)
-//     全序维护的工单 ID 索引,写路径(建单/追加/回复/关单/附件登记)即时重排;
-//     游标 = 不透明键集锚点 `<updatedAt 毫秒>|<工单 ID>`,页 = 严格排在锚点之后
-//     的窗口——并发插入下不漂移(偏移游标的经典缺陷),契约只要求 cursor 不透明
-//     (primitives.md:55)与非法 → COMMON_INVALID_ARGUMENT(announcement.md:50)
+// The same frozen contract as the default croupier, but the list organization and paging model are deliberately different — proving the
+// contract constrains behavior, not implementation:
+//   - croupier (organize at read time): a list read scans the whole table → filters by owner → sorts at read time; the cursor =
+//     an offset index (nextCursor = the window's last index, echoed back verbatim by the client)
+//   - this implementation (organize at write time + keyset cursor): each owner keeps a ticket-ID index maintained in the
+//     total order (updatedAt ms descending, id ascending), re-ordered in place by the write paths (create/append/reply/close/
+//     attachment registration); the cursor = an opaque keyset anchor `<updatedAt ms>|<ticket ID>`, a page = the window strictly
+//     after the anchor — it does not drift under concurrent inserts (the classic flaw of offset cursors); the contract only requires
+//     cursor opacity (primitives.md:55) and illegal → COMMON_INVALID_ARGUMENT (announcement.md:50)
 //
-// 两模型等价:同一数据集、同序键(updatedAt 倒序;毫秒精度与 wire 时间戳一致,
-// 同毫秒内次序为契约未指定行为)下产出相同页内容与相同末页语义(nextCursor 空 =
-// 末页;越界/失效锚点 = 空页)。契约面(校验/状态机/归属 404/FAQ/附件/举报/申诉/
-// 推送事件)逐字同源;一致性证明:e2e/support_conformance_test.go——两实现同一
-// wire 场景同断言(批次 18/64/67/68/69/70/71/72 先例)。接入方切换 =
-// {"support":{"primary":"croupier-alt"}} 一行配置。
+// The two models are equivalent: over the same dataset and the same sort keys (updatedAt descending; millisecond precision matches the wire
+// timestamps; the within-millisecond order is contract-unspecified behavior) they produce the same page content and the same last-page semantics
+// (empty nextCursor = last page; an out-of-range/invalidated anchor = an empty page). The contract face (validation/state machine/ownership 404/
+// FAQ/attachments/reports/appeals/push events) is verbatim-identical; conformance proof: e2e/support_conformance_test.go — the two
+// implementations, same wire scenarios, same assertions (batch 18/64/67/68/69/70/71/72 precedents). An integrator switch =
+// {"support":{"primary":"croupier-alt"}}, a one-line config change.
 package croupieralt
 
 import (
@@ -35,55 +35,55 @@ import (
 	"github.com/cuihairu/courier/gateway/providers"
 )
 
-// DefaultName 注册名;路由表 {"support":{"primary":"croupier-alt"}} 即换。
+// DefaultName registration name; the route table {"support":{"primary":"croupier-alt"}} swaps it in.
 const DefaultName = "croupier-alt"
 
-// EventTicketReplied 推送事件 type(契约 messages.md 事件登记;回复与关单都发)。
+// EventTicketReplied push event type (contract messages.md event registry; sent on both reply and close).
 const EventTicketReplied = "support.ticket_replied"
 
 const prefixSupport = "/v1/support/"
 
-// Options 构造参数(与 croupier.Options 同形状)。
+// Options construction parameters (same shape as croupier.Options).
 type Options struct {
-	// Name 供应商标识(默认 DefaultName)。
+	// Name provider identifier (default DefaultName).
 	Name string
-	// Clock 当前时间(默认 time.Now)。
+	// Clock current time (default time.Now).
 	Clock func() time.Time
-	// RequireAuth 认证中间件(main 注入;nil = fail-closed 一律 401)。
+	// RequireAuth auth middleware (injected by main; nil = fail-closed, always 401).
 	RequireAuth func(http.Handler) http.Handler
-	// Notify 推送钩子(support.ticket_replied,参数为 replyEventDTO);nil = 不推送。
+	// Notify push hook (support.ticket_replied, carrying replyEventDTO); nil = no push.
 	Notify func(eventType string, data any)
-	// TicketRatePerMinute / TicketRateBurst 提单限流(契约:默认 5/分钟)。
+	// TicketRatePerMinute / TicketRateBurst ticket-creation rate limiting (contract: default 5/minute).
 	TicketRatePerMinute int
 	TicketRateBurst     int
 
-	// AttachmentSigner 附件直传预签名(契约 v1.1 F44;nil = 附件能力 fail-closed 501)。
+	// AttachmentSigner attachment direct-upload presigning (contract v1.1 F44; nil = the attachment capability fails closed with 501).
 	AttachmentSigner Signer
-	// MaxAttachmentsPerTicket 每工单附件上限(契约缺省 3)。
+	// MaxAttachmentsPerTicket per-ticket attachment cap (contract default 3).
 	MaxAttachmentsPerTicket int
-	// MaxAttachmentBytes 单文件上限字节(契约缺省 10 MiB)。
+	// MaxAttachmentBytes per-file cap in bytes (contract default 10 MiB).
 	MaxAttachmentBytes int64
-	// AttachmentTypes 允许 contentType(契约缺省 5 项;nil = 用缺省表)。
+	// AttachmentTypes allowed contentTypes (contract default 5 entries; nil = use the default table).
 	AttachmentTypes map[string]bool
-	// AttachmentTTL 预签名有效期(契约缺省 10 分钟)。
+	// AttachmentTTL presign validity window (contract default 10 minutes).
 	AttachmentTTL time.Duration
 
-	// PenaltyStore 处罚投影源(契约 v1.1 F45;nil = 处罚/申诉能力 fail-closed 501)。
+	// PenaltyStore the penalty projection source (contract v1.1 F45; nil = the penalty/appeal capability fails closed with 501).
 	PenaltyStore PenaltyStore
 }
 
-// replyEventDTO 推送事件 data(契约 messages.md:{ticketId})。
+// replyEventDTO the push event data (contract messages.md: {ticketId}).
 type replyEventDTO struct {
 	TicketID string `json:"ticketId"`
 }
 
-// ticketDTO wire 形状(契约数据模型)。
+// ticketDTO the wire shape (contract data model).
 type ticketDTO struct {
 	ID        string         `json:"id"`
 	Title     string         `json:"title"`
 	Status    string         `json:"status"`
 	Category  string         `json:"category"`
-	Context   map[string]any `json:"context,omitempty"` // v1.1:零解释透传回显
+	Context   map[string]any `json:"context,omitempty"` // v1.1: pass-through echo with zero interpretation
 	CreatedAt string         `json:"createdAt"`
 	UpdatedAt string         `json:"updatedAt"`
 }
@@ -102,7 +102,7 @@ type ticketPageDTO struct {
 type detailDTO struct {
 	Ticket      ticketDTO       `json:"ticket"`
 	Messages    []messageDTO    `json:"messages"`
-	Attachments []attachmentDTO `json:"attachments"` // v1.1:加法扩展,追加序
+	Attachments []attachmentDTO `json:"attachments"` // v1.1: additive extension, append order
 }
 
 type faqDTO struct {
@@ -129,14 +129,14 @@ type ticketRecord struct {
 	title       string
 	status      string
 	category    string
-	context     map[string]any // v1.1:工单上下文(开集,服务端零解释)
+	context     map[string]any // v1.1: ticket context (open set, zero server-side interpretation)
 	messages    []messageRecord
-	attachments []attachmentRecord // v1.1:附件登记行(追加序)
+	attachments []attachmentRecord // v1.1: attachment registration rows (append order)
 	createdAt   time.Time
 	updatedAt   time.Time
 }
 
-// SupportProvider 客服工单与 FAQ 第二实现(写时属主索引 + 键集游标)。
+// SupportProvider the support tickets and FAQ second implementation (write-time owner index + keyset cursor).
 type SupportProvider struct {
 	name    string
 	clock   func() time.Time
@@ -152,10 +152,10 @@ type SupportProvider struct {
 
 	mu        sync.RWMutex
 	tickets   map[string]*ticketRecord
-	byOwner   map[string][]string // 属主有序索引(异构面):(updatedAt 毫秒倒序, id 升序)
+	byOwner   map[string][]string // per-owner ordered index (heterogeneity face): (updatedAt ms descending, id ascending)
 	faqs      []faqRecord
-	reports   []reportRecord // v1.1 F45:举报登记(玩家侧写入,管理面消费)
-	penalties PenaltyStore   // v1.1 F45:处罚投影源(nil = fail-closed 501)
+	reports   []reportRecord // v1.1 F45: report registrations (player-side writes, consumed by the admin plane)
+	penalties PenaltyStore   // v1.1 F45: the penalty projection source (nil = fail-closed 501)
 }
 
 type faqRecord struct {
@@ -165,7 +165,7 @@ type faqRecord struct {
 	keywords []string
 }
 
-// New 构造客服 Provider 第二实现。
+// New builds the support Provider second implementation.
 func New(opts Options) *SupportProvider {
 	if opts.Name == "" {
 		opts.Name = DefaultName
@@ -214,21 +214,21 @@ func New(opts Options) *SupportProvider {
 	}
 }
 
-// Name 供应商标识。
+// Name provider identifier.
 func (p *SupportProvider) Name() string { return p.name }
 
-// Capability 能力域:support。
+// Capability capability domain: support.
 func (p *SupportProvider) Capability() providers.Capability { return providers.CapSupport }
 
-// HealthCheck 内存存储常驻可用。
+// HealthCheck the in-memory store is always available.
 func (p *SupportProvider) HealthCheck(_ context.Context) error { return nil }
 
-// CreateTicket 管理面之外的测试/运维便捷入口(等价 POST /tickets,不占限流)。
+// CreateTicket a test/ops convenience entry outside the admin plane (equivalent to POST /tickets, does not consume rate limit).
 func (p *SupportProvider) CreateTicket(owner, title, body, category string) (Ticket, error) {
 	return p.createTicket(owner, title, body, category, nil)
 }
 
-// Ticket 管理面视角的工单快照。
+// Ticket a ticket snapshot from the admin plane's perspective.
 type Ticket struct {
 	ID        string
 	Status    string
@@ -236,12 +236,12 @@ type Ticket struct {
 	UpdatedAt time.Time
 }
 
-// AgentReply 管理面:坐席回复 → 状态转 REPLIED + 广播 support.ticket_replied。
+// AgentReply admin plane: an agent replies → status flips to REPLIED + broadcasts support.ticket_replied.
 func (p *SupportProvider) AgentReply(ticketID, body string) error {
 	return p.agentAppend(ticketID, "AGENT", body, "REPLIED")
 }
 
-// AgentClose 管理面:关单(CLOSED)+ 广播(客户端需感知不再可回)。
+// AgentClose admin plane: close the ticket (CLOSED) + broadcast (clients must learn it is no longer replyable).
 func (p *SupportProvider) AgentClose(ticketID string) error {
 	p.mu.Lock()
 	rec, ok := p.tickets[ticketID]
@@ -251,7 +251,7 @@ func (p *SupportProvider) AgentClose(ticketID string) error {
 	}
 	rec.status = "CLOSED"
 	rec.updatedAt = p.clock()
-	p.touchLocked(rec) // 异构面:updatedAt 变更 → 属主索引即时重排
+	p.touchLocked(rec) // heterogeneity face: updatedAt changed → the owner index is re-ordered in place
 	p.mu.Unlock()
 	if p.notify != nil {
 		p.notify(EventTicketReplied, replyEventDTO{TicketID: ticketID})
@@ -259,7 +259,7 @@ func (p *SupportProvider) AgentClose(ticketID string) error {
 	return nil
 }
 
-// AddFAQ 管理面:新增知识条目。
+// AddFAQ admin plane: add a knowledge entry.
 func (p *SupportProvider) AddFAQ(question, answer string, keywords []string) faqDTO {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -273,7 +273,7 @@ func (p *SupportProvider) AddFAQ(question, answer string, keywords []string) faq
 	return faqDTO{ID: f.id, Question: f.question, Answer: f.answer, Keywords: f.keywords}
 }
 
-// ServeHTTP 分发 /v1/support/*(全部要求 Bearer)。
+// ServeHTTP dispatches /v1/support/* (all require Bearer).
 func (p *SupportProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.auth(http.HandlerFunc(p.route)).ServeHTTP(w, r)
 }
@@ -312,13 +312,13 @@ func (p *SupportProvider) route(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.writeInvalid(w, r, "ticket detail requires GET")
-	case path == "reports": // v1.1 F45:举报受理
+	case path == "reports": // v1.1 F45: report acceptance
 		if r.Method == http.MethodPost {
 			p.handleReport(w, r)
 			return
 		}
 		p.writeInvalid(w, r, "reports requires POST")
-	case path == "penalties": // v1.1 F45:我的处罚(投影)
+	case path == "penalties": // v1.1 F45: my penalties (projection)
 		if r.Method == http.MethodGet {
 			p.handleListPenalties(w, r)
 			return
@@ -355,7 +355,7 @@ func (p *SupportProvider) handleCreate(w http.ResponseWriter, r *http.Request) {
 		Title    string         `json:"title"`
 		Body     string         `json:"body"`
 		Category string         `json:"category"`
-		Context  map[string]any `json:"context"` // v1.1:可选,扁平开集
+		Context  map[string]any `json:"context"` // v1.1: optional, flat open set
 	}
 	if !p.decode(w, r, &req) {
 		return
@@ -419,15 +419,15 @@ func (p *SupportProvider) handleAppend(w http.ResponseWriter, r *http.Request, t
 	now := p.clock()
 	rec.messages = append(rec.messages, messageRecord{senderType: "PLAYER", body: req.Body, createdAt: now})
 	rec.updatedAt = now
-	// 玩家说话不改变状态(契约:坐席回复才转 REPLIED)。
-	p.touchLocked(rec) // 异构面:updatedAt 变更 → 属主索引即时重排
+	// a player message does not change the status (contract: only an agent reply flips it to REPLIED).
+	p.touchLocked(rec) // heterogeneity face: updatedAt changed → the owner index is re-ordered in place
 	dto := messageDTO{SenderType: "PLAYER", Body: req.Body, CreatedAt: formatMilli(now)}
 	p.mu.Unlock()
 
 	aggregation.WriteData(w, dto)
 }
 
-// handleList 属主有序索引直接取窗(异构面:零扫描零排序)+ 键集游标分页。
+// handleList takes the window directly from the per-owner ordered index (heterogeneity face: zero scans, zero sorts) + keyset-cursor paging.
 func (p *SupportProvider) handleList(w http.ResponseWriter, r *http.Request) {
 	id, ok := auth.FromContext(r.Context())
 	if !ok {
@@ -443,7 +443,7 @@ func (p *SupportProvider) handleList(w http.ResponseWriter, r *http.Request) {
 	lst := p.byOwner[id.AccountID]
 	start := 0
 	if anchor.id != "" {
-		start = len(lst) // 锚点失效 → 空页(与读时偏移越界同形)
+		start = len(lst) // anchor invalidated → empty page (same shape as the read-side offset going out of range)
 		for i, tid := range lst {
 			if tid == anchor.id && p.tickets[tid].updatedAt.UnixMilli() == anchor.ms {
 				start = i + 1
@@ -483,9 +483,9 @@ func (p *SupportProvider) handleDetail(w http.ResponseWriter, r *http.Request, t
 	dto := detailDTO{
 		Ticket:      ticketDTOOf(rec),
 		Messages:    make([]messageDTO, 0, len(rec.messages)),
-		Attachments: p.attachmentsOf(rec), // v1.1:追加序
+		Attachments: p.attachmentsOf(rec), // v1.1: append order
 	}
-	for _, m := range rec.messages { // createdAt 升序(追加序)
+	for _, m := range rec.messages { // createdAt ascending (append order)
 		dto.Messages = append(dto.Messages, messageDTO{
 			SenderType: m.senderType, Body: m.body, CreatedAt: formatMilli(m.createdAt),
 		})
@@ -517,7 +517,7 @@ func (p *SupportProvider) handleFAQ(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	p.mu.RUnlock()
-	// 最多 limit 条(FAQ 全量小,不做跨页;nextCursor 恒空 = 末页)。
+	// at most limit entries (the FAQ corpus is small, no cross-page paging; nextCursor is always empty = last page).
 	if len(items) > limit {
 		items = items[:limit]
 	}
@@ -561,7 +561,7 @@ func (p *SupportProvider) createTicket(owner, title, body, category string, cont
 	}
 	p.mu.Lock()
 	p.tickets[rec.id] = rec
-	p.touchLocked(rec) // 异构面:建单入属主索引
+	p.touchLocked(rec) // heterogeneity face: a created ticket enters the owner index
 	p.mu.Unlock()
 	return Ticket{ID: rec.id, Status: rec.status, CreatedAt: rec.createdAt, UpdatedAt: rec.updatedAt}, nil
 }
@@ -580,7 +580,7 @@ func (p *SupportProvider) agentAppend(ticketID, senderType, body, status string)
 	rec.messages = append(rec.messages, messageRecord{senderType: senderType, body: body, createdAt: now})
 	rec.status = status
 	rec.updatedAt = now
-	p.touchLocked(rec) // 异构面:updatedAt 变更 → 属主索引即时重排
+	p.touchLocked(rec) // heterogeneity face: updatedAt changed → the owner index is re-ordered in place
 	p.mu.Unlock()
 	if p.notify != nil {
 		p.notify(EventTicketReplied, replyEventDTO{TicketID: ticketID})
@@ -588,8 +588,8 @@ func (p *SupportProvider) agentAppend(ticketID, senderType, body, status string)
 	return nil
 }
 
-// touchLocked 属主索引重排(异构面):从旧位摘除,按 (updatedAt 毫秒倒序, id 升序)
-// 二分插入。调用方须持写锁;索引与 tickets 表同锁保护。
+// touchLocked re-orders the owner index (heterogeneity face): removed from its old position, then binary-inserted by
+// (updatedAt ms descending, id ascending). The caller must hold the write lock; the index and the tickets table share one lock.
 func (p *SupportProvider) touchLocked(rec *ticketRecord) {
 	lst := p.byOwner[rec.owner]
 	for i, tid := range lst {
@@ -602,9 +602,9 @@ func (p *SupportProvider) touchLocked(rec *ticketRecord) {
 	pos := sort.Search(len(lst), func(i int) bool {
 		o := p.tickets[lst[i]]
 		if oms := o.updatedAt.UnixMilli(); oms != ms {
-			return oms < ms // 严格更旧 → 排在 rec 之后
+			return oms < ms // strictly older → placed after rec
 		}
-		return lst[i] > rec.id // 同毫秒:id 升序(契约未指定同毫秒次序,取稳定全序)
+		return lst[i] > rec.id // same millisecond: id ascending (within-millisecond order is contract-unspecified; a stable total order is chosen)
 	})
 	lst = append(lst, "")
 	copy(lst[pos+1:], lst[pos:])
@@ -624,9 +624,9 @@ func ticketDTOOf(rec *ticketRecord) ticketDTO {
 	}
 }
 
-// validContext 工单上下文校验(契约 support.md v1.1):扁平开集 map,仅原始值
-// (string/number/boolean);键 1–32 字符 [a-zA-Z0-9_.]、≤10 键、单值 ≤256 字符、
-// 整体 ≤1 KiB;超限 → COMMON_INVALID_ARGUMENT。服务端零解释:不白名单业务含义。
+// validContext ticket-context validation (contract support.md v1.1): a flat open-set map of primitive values only
+// (string/number/boolean); keys 1–32 chars of [a-zA-Z0-9_.], ≤10 keys, single values ≤256 chars,
+// the whole thing ≤1 KiB; over the limit → COMMON_INVALID_ARGUMENT. Server-side zero interpretation: no business-meaning allowlist.
 func validContext(ctx map[string]any) error {
 	if len(ctx) > 10 {
 		return errInvalid("context ≤10 keys")
@@ -681,18 +681,18 @@ func (p *SupportProvider) writeNotFound(w http.ResponseWriter, r *http.Request) 
 		aggregation.CodeSupportTicketNotFound, "ticket not found")
 }
 
-// cursorAnchor 键集游标锚点(异构面):(updatedAt/issuedAt 毫秒, 条目 ID)。
+// cursorAnchor the keyset-cursor anchor (heterogeneity face): (updatedAt/issuedAt ms, the entry ID).
 type cursorAnchor struct {
 	ms int64
 	id string
 }
 
-// encodeCursor 锚点编码:`<毫秒>|<ID>`(wire 不透明,契约 primitives.md:55)。
+// encodeCursor anchor encoding: `<ms>|<ID>` (opaque on the wire, contract primitives.md:55).
 func encodeCursor(rec *ticketRecord) string {
 	return strconv.FormatInt(rec.updatedAt.UnixMilli(), 10) + "|" + rec.id
 }
 
-// decodeCursor 锚点解码:格式非法 → COMMON_INVALID_ARGUMENT(契约 announcement.md:50)。
+// decodeCursor anchor decoding: illegal format → COMMON_INVALID_ARGUMENT (contract announcement.md:50).
 func decodeCursor(v string) (cursorAnchor, error) {
 	i := strings.Index(v, "|")
 	if i <= 0 || i == len(v)-1 {
@@ -705,7 +705,7 @@ func decodeCursor(v string) (cursorAnchor, error) {
 	return cursorAnchor{ms: ms, id: v[i+1:]}, nil
 }
 
-// pageParams 解析 limit(默认 20,最大 100)与键集游标(异构面;空 = 首页)。
+// pageParams parses limit (default 20, max 100) and the keyset cursor (heterogeneity face; empty = first page).
 func pageParams(r *http.Request) (limit int, anchor cursorAnchor, err error) {
 	limit = 20
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -723,7 +723,7 @@ func pageParams(r *http.Request) (limit int, anchor cursorAnchor, err error) {
 	return limit, anchor, nil
 }
 
-// 附件限额访问器(Options 缺省已在 New 归一,这里不再判零)。
+// attachment limit accessors (Options defaults are normalized in New, so no zero checks here).
 func (p *SupportProvider) maxAttachmentLimit() int { return p.maxAttachments }
 
 func (p *SupportProvider) maxAttachmentBytes() int64 { return p.maxAttachmentSize }
@@ -732,7 +732,7 @@ func (p *SupportProvider) attachmentTTL() time.Duration { return p.uploadTTL }
 
 func (p *SupportProvider) allowedAttachmentTypes() map[string]bool { return p.attachmentTypes }
 
-// errInvalid / errNotFound:参数类与不存在(内部哨兵)。
+// errInvalid / errNotFound: argument-class and not-found (internal sentinels).
 type invalidError string
 
 func (e invalidError) Error() string { return string(e) }

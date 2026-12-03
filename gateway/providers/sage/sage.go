@@ -1,14 +1,14 @@
-// Package sage 小助手默认 Provider(M4,契约 docs/contract/assistant.md)。
+// Package sage default assistant provider (M4, contract docs/contract/assistant.md).
 //
-// 能力域 assistant(/v1/assistant/*),玩家侧:
+// Capability domain assistant (/v1/assistant/*), player side:
 //
-//	POST /v1/assistant/query   Bearer;知识库检索问答
+//	POST /v1/assistant/query   Bearer; knowledge-base retrieval Q&A
 //
-// 命中 → 返回知识条目原样快照;未命中 → 200 + matched:false + suggestTransfer:true
-// (未命中不是错误,与 support FAQ 检索空结果同哲学)。
-// 知识库登记走管理面(本包导出 AddEntry),与 herald/croupier 同模式;本域**无推送事件**。
-// LLM 接口预留但默认不依赖:v1 实现为检索(零外部依赖、答案可审计不生成);
-// 接入方按同一 Provider 接口换 LLM 实现,契约语义不变。
+// hit → return a verbatim snapshot of the knowledge entry; miss → 200 + matched:false + suggestTransfer:true
+// (a miss is not an error, same philosophy as an empty support FAQ search result).
+// Knowledge-base registration goes through the admin face (this package exports AddEntry), the same pattern as herald/croupier; this domain has **no push events**.
+// An LLM interface is reserved but not depended on by default: the v1 implementation is retrieval (zero external dependencies, answers are auditable rather than generated);
+// integrators can swap in an LLM implementation behind the same Provider interface without changing contract semantics.
 package sage
 
 import (
@@ -24,24 +24,24 @@ import (
 	"github.com/cuihairu/courier/gateway/providers"
 )
 
-// DefaultName 注册名(main.go 默认路由表指向它)。
+// DefaultName registration name (the main.go default routing table points at it).
 const DefaultName = "sage"
 
 const prefixAssistant = "/v1/assistant/"
 
-// 契约上限(assistant.md「POST /v1/assistant/query」)。
+// Contract limits (assistant.md "POST /v1/assistant/query").
 const maxQueryRunes = 500
 
-// Options 构造参数。
+// Options constructor parameters.
 type Options struct {
-	// Name 供应商标识(默认 DefaultName)。
+	// Name provider identifier (default DefaultName).
 	Name string
-	// RequireAuth 认证中间件(main 注入 auth.RequireAuth(verifier));
-	// nil = fail-closed(一律 401):忘注入不能变成裸奔。
+	// RequireAuth auth middleware (main injects auth.RequireAuth(verifier));
+	// nil = fail-closed (always 401): forgetting to inject it must not turn into free access.
 	RequireAuth func(http.Handler) http.Handler
 }
 
-// entry 知识条目(契约:命中即返回原样快照,不改写)。
+// entry knowledge entry (contract: a hit returns a verbatim snapshot, never rewritten).
 type entry struct {
 	ID       string
 	Question string
@@ -49,24 +49,24 @@ type entry struct {
 	Keywords []string
 }
 
-// AssistantProvider 基于检索的小助手。
+// AssistantProvider retrieval-based assistant.
 type AssistantProvider struct {
 	name string
 	auth func(http.Handler) http.Handler
 
 	mu      sync.RWMutex
-	entries []entry // 登记序;检索按命中强度折算
-	queries int64   // 管理面统计(roadmap M4 验收:命中率可统计);内存计数,重启归零
+	entries []entry // registration order; retrieval ranks by hit strength
+	queries int64   // admin-face statistics (roadmap M4 acceptance: hit rate must be countable); in-memory counter, reset on restart
 	hits    int64
 }
 
-// New 构造小助手 Provider。
+// New builds the assistant provider.
 func New(opts Options) *AssistantProvider {
 	if opts.Name == "" {
 		opts.Name = DefaultName
 	}
 	authMW := func(next http.Handler) http.Handler {
-		// fail-closed:未注入认证中间件时拒绝一切(契约:本域全部要求 Bearer)。
+		// fail-closed: reject everything when the auth middleware is not injected (contract: this whole domain requires Bearer).
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			aggregation.WriteError(w, middleware.TraceID(r.Context()),
 				aggregation.CodeUnauthenticated, "not authenticated")
@@ -81,17 +81,17 @@ func New(opts Options) *AssistantProvider {
 	}
 }
 
-// Name 供应商标识。
+// Name provider identifier.
 func (p *AssistantProvider) Name() string { return p.name }
 
-// Capability 能力域:assistant。
+// Capability capability domain: assistant.
 func (p *AssistantProvider) Capability() providers.Capability { return providers.CapAssistant }
 
-// HealthCheck 内存知识库常驻可用。
+// HealthCheck the in-memory knowledge base is always available.
 func (p *AssistantProvider) HealthCheck(_ context.Context) error { return nil }
 
-// AddEntry 管理面:新增知识条目(登记序即检索序)。
-// 返回条目快照,便于管理面回显。
+// AddEntry admin face: add a knowledge entry (registration order is retrieval order).
+// Returns the entry snapshot for the admin face to echo back.
 func (p *AssistantProvider) AddEntry(question, answer string, keywords []string) entry {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -105,22 +105,22 @@ func (p *AssistantProvider) AddEntry(question, answer string, keywords []string)
 	return e
 }
 
-// EntryCount 管理面:知识库条数(测试/运维)。
+// EntryCount admin face: knowledge-base entry count (tests/ops).
 func (p *AssistantProvider) EntryCount() int {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return len(p.entries)
 }
 
-// QueryStats 管理面:检索量与命中率(roadmap M4「常见问题命中率可统计」;
-// 进程内计数,持久化与跨实例聚合归部署面)。
+// QueryStats admin face: query volume and hit rate (roadmap M4 "FAQ hit rate must be countable";
+// counted in-process; persistence and cross-instance aggregation belong to the deployment face).
 func (p *AssistantProvider) QueryStats() (queries, hits int64) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.queries, p.hits
 }
 
-// ServeHTTP 分发 /v1/assistant/*(全部 Bearer)。
+// ServeHTTP dispatches /v1/assistant/* (all Bearer).
 func (p *AssistantProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.auth(http.HandlerFunc(p.route)).ServeHTTP(w, r)
 }
@@ -158,7 +158,7 @@ func (p *AssistantProvider) handleQuery(w http.ResponseWriter, r *http.Request) 
 	}
 	p.mu.Unlock()
 	if !ok {
-		// 未命中不是错误:200 + matched:false + suggestTransfer:true。
+		// A miss is not an error: 200 + matched:false + suggestTransfer:true.
 		aggregation.WriteData(w, queryDTO{Matched: false, SuggestTransfer: true})
 		return
 	}
@@ -169,8 +169,8 @@ func (p *AssistantProvider) handleQuery(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// bestMatch 检索评分(实现细节,不进契约):命中条目返回最高分;全不命中 = ok=false。
-// 评分:问题子串命中 3 分,关键词命中 2 分,答案子串命中 1 分;同分取登记序靠前者。
+// bestMatch retrieval scoring (implementation detail, not in the contract): returns the highest-scoring entry; no hits at all = ok=false.
+// Scoring: question substring hit 3 points, keyword hit 2 points, answer substring hit 1 point; ties go to the earlier registration order.
 func (p *AssistantProvider) bestMatch(text string) (entry, bool) {
 	q := strings.ToLower(text)
 	p.mu.RLock()
@@ -199,7 +199,7 @@ func (p *AssistantProvider) bestMatch(text string) (entry, bool) {
 	return best, bestScore > 0
 }
 
-// contains 双向包含:查询含条目文本,或条目含查询词(短问长答双向命中)。
+// contains bidirectional containment: the query contains entry text, or the entry contains the query terms (short question, long answer — matched both ways).
 func contains(queryLower, target string) bool {
 	t := strings.ToLower(strings.TrimSpace(target))
 	if t == "" {
@@ -213,7 +213,7 @@ func (p *AssistantProvider) writeInvalid(w http.ResponseWriter, r *http.Request,
 		aggregation.CodeInvalidArgument, msg)
 }
 
-// newID 稳定条目 ID(无外部依赖;登记序 + 问题指纹)。
+// newID stable entry ID (no external dependencies; registration order + question fingerprint).
 func newID(seq int, question string) string {
 	const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
 	h := uint64(1469598103934665603)
@@ -229,7 +229,7 @@ func newID(seq int, question string) string {
 	return string(b[:]) + strconv.Itoa(seq)
 }
 
-// wire DTO(契约数据模型,camelCase;未命中时 answer 缺省不下发)。
+// wire DTO (contract data model, camelCase; on a miss the answer field is omitted by default).
 
 type answerDTO struct {
 	ID       string   `json:"id"`

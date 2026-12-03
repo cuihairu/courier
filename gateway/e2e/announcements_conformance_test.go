@@ -1,8 +1,8 @@
-// 批次 69 公告域第二实现一致性 e2e(批次 18/64/67/68 先例同构):
-// 同一 wire 场景对 herald(读时计算:线性扫描+读时排序)与 herald-alt(写时索引:
-// map 详情 + 发布时维护有序切片)各跑一遍、同一断言——「公告 Provider 可换」
-// 有行为证明而非仅接口冻结。两实现异构面不在本文件断言,由各自单测承载
-// (herald 由 e2e/m2 承载 / providers/heraldalt)。
+// Batch 69: announcement domain second-implementation conformance e2e (isomorphic to the batch 18/64/67/68 precedents):
+// the same wire scenarios run once each against herald (computes at read time: linear scan + read-time sort) and herald-alt (indexes at write time:
+// map for details + an ordered slice maintained on publish), with identical assertions — "the announcement provider is swappable"
+// has behavioural proof, not just a frozen interface. The implementations' divergent faces are not asserted in this file; their unit tests carry them
+// (herald in e2e/m2 / providers/heraldalt).
 package e2e
 
 import (
@@ -24,7 +24,7 @@ import (
 	"github.com/cuihairu/courier/gateway/routing"
 )
 
-// announcementsHarness 装配 account + 一个公告实现(经路由,与 main 同构)。
+// announcementsHarness assembles account + one announcement implementation (through the routes, isomorphic to main).
 type announcementsHarness struct {
 	srv      *httptest.Server
 	announce *herald.AnnouncementProvider
@@ -89,7 +89,7 @@ func (h *announcementsHarness) login(t *testing.T) string {
 	return out.Data.AccessToken
 }
 
-// publish 管理面发布(两实现同签名);alt 实现经 harness 暴露的发布口。
+// publish is the admin-plane publish (same signature for both implementations); the alt implementation goes through the harness's exposed publish port.
 func (h *announcementsHarness) publish(t *testing.T, useAlt bool, title, body, severity string,
 	startAt, endAt *time.Time, filters map[string][]string, language, groupKey string) (id string) {
 	t.Helper()
@@ -139,18 +139,18 @@ func (h *announcementsHarness) post(t *testing.T, path, token string) (int, stri
 	return resp.StatusCode, string(raw)
 }
 
-// runAnnouncementsContract 公告契约链:认证 → 形状 → 定向过滤 → 分页 →
-// 详情同码不泄露 → 多语回显 → 可见期。
+// runAnnouncementsContract is the announcement contract chain: auth → shape → targeted filtering → pagination →
+// detail with the same code and no existence leak → multilingual echo → visibility window.
 func runAnnouncementsContract(t *testing.T, h *announcementsHarness, useAlt bool) {
 	t.Helper()
 	token := h.login(t)
 
-	// 匿名 → 401 COMMON_UNAUTHENTICATED(契约 announcement.md)。
+	// anonymous → 401 COMMON_UNAUTHENTICATED (contract announcement.md).
 	if code, body := h.get(t, "/v1/announcements/", ""); code != http.StatusUnauthorized ||
 		!strings.Contains(body, "COMMON_UNAUTHENTICATED") {
 		t.Fatalf("anon = %d %s, want 401 COMMON_UNAUTHENTICATED", code, body)
 	}
-	// 形状:非 GET → 400;未知路径 → 404。
+	// shape: non-GET → 400; unknown path → 404.
 	if code, _ := h.post(t, "/v1/announcements/", token); code != http.StatusBadRequest {
 		t.Fatalf("POST list = %d, want 400", code)
 	}
@@ -159,7 +159,7 @@ func runAnnouncementsContract(t *testing.T, h *announcementsHarness, useAlt bool
 		t.Fatalf("missing detail = %d %s, want 404 ANNOUNCEMENT_NOT_FOUND", code, body)
 	}
 
-	// v1.1 定向过滤:维度全命中才可见;缺维度不排除;空集合不启用。
+	// v1.1 targeted filtering: visible only when every dimension matches; a missing dimension does not exclude; an empty set disables filtering.
 	targeted := h.publish(t, useAlt, "iOS 专属活动", "仅 iOS 中国区可见", "INFO", nil, nil,
 		map[string][]string{"platform": {"ios"}, "region": {"CN"}}, "", "")
 	open := h.publish(t, useAlt, "全量公告", "所有人均可见", "INFO", nil, nil, nil, "", "")
@@ -200,7 +200,7 @@ func runAnnouncementsContract(t *testing.T, h *announcementsHarness, useAlt bool
 	assertIDs("?platform=android", open, emptyDim)
 	assertIDs("?region=CN", targeted, open, emptyDim)
 
-	// 详情:未命中维度 → 404 同码;命中 → 200。
+	// detail: dimension miss → 404 with the same code; hit → 200.
 	if code, _ := h.get(t, "/v1/announcements/"+targeted+"?platform=android", token); code != http.StatusNotFound {
 		t.Fatalf("未命中详情 = %d, want 404", code)
 	}
@@ -208,8 +208,8 @@ func runAnnouncementsContract(t *testing.T, h *announcementsHarness, useAlt bool
 		t.Fatalf("命中详情 = %d, want 200", code)
 	}
 
-	// 分页:再发 5 条(含前置 3 条共 8 条可见)→ limit=2 翻完;每页 ≤2、
-	// next cursor 连续、末页 next 空、翻页并集 = 全量且不重复。
+	// pagination: publish 5 more (the 3 earlier ones make 8 visible) → walk with limit=2; every page ≤2,
+	// next cursor continuous, last page's next empty, and the union of pages = the full set with no duplicates.
 	for i := 0; i < 5; i++ {
 		h.publish(t, useAlt, fmt.Sprintf("分页%d", i), "b", "INFO", nil, nil, nil, "", "")
 	}
@@ -275,7 +275,7 @@ func runAnnouncementsContract(t *testing.T, h *announcementsHarness, useAlt bool
 		t.Fatalf("翻页并集缺前置公告")
 	}
 
-	// 多语回显(F76):声明 language/groupKey 回显;无声明不出现(omitempty)。
+	// multilingual echo (F76): a declared language/groupKey is echoed back; with no declaration it stays absent (omitempty).
 	zh := h.publish(t, useAlt, "维护公告", "今晚 03:00 停机", "WARNING", nil, nil,
 		map[string][]string{"language": {"zh-CN"}}, "zh-CN", "maint")
 	plain := h.publish(t, useAlt, "全量", "所有语种可见", "INFO", nil, nil, nil, "", "")
@@ -289,7 +289,7 @@ func runAnnouncementsContract(t *testing.T, h *announcementsHarness, useAlt bool
 		t.Fatalf("无声明不应出现: %s", body)
 	}
 
-	// 可见期:startAt 未来 → 列表不含 + 详情 404(不泄露存在性)。
+	// visibility window: startAt in the future → absent from the list + detail 404 (no existence leak).
 	future := time.Now().Add(time.Hour)
 	scheduled := h.publish(t, useAlt, "未开始", "b", "INFO", &future, nil, nil, "", "")
 	status, body = h.get(t, "/v1/announcements/", token)
@@ -301,7 +301,7 @@ func runAnnouncementsContract(t *testing.T, h *announcementsHarness, useAlt bool
 	}
 }
 
-// TestAnnouncementsContractConformance 两实现 × 同一契约,同一断言。
+// TestAnnouncementsContractConformance: two implementations × one contract, identical assertions.
 func TestAnnouncementsContractConformance(t *testing.T) {
 	for _, impl := range []struct {
 		name   string

@@ -1,7 +1,7 @@
-// L2 Service:后段实名域客户端(契约 realname.md Frozen v1;consent 组 v1.1,F31)。
-// 红线落地:姓名/证件号只经 submit 传输一次,SDK 不缓存、不落盘、不进日志;
-// consent 的出生日期同款红线(只经 declare_age 传输一次,UI 展示仅年份);
-// playtime-report 与 consent/s2s/* 是 S2S 端点(F30/v1.1),SDK 不封装——接入方服务端直调。
+// L2 Service: post-auth real-name domain client (contract realname.md Frozen v1; consent group v1.1, F31).
+// Red line: the name and ID number are transmitted only via submit, once; the SDK never caches, persists, or logs them;
+// the consent birthDate carries the same red line (transmitted only via declare_age once, the UI shows only the year);
+// playtime-report and consent/s2s/* are S2S endpoints (F30/v1.1), not wrapped by the SDK — the integrator's server calls them directly.
 #ifndef COURIER_SERVICE_REALNAME_SERVICE_HPP
 #define COURIER_SERVICE_REALNAME_SERVICE_HPP
 
@@ -15,20 +15,20 @@
 
 namespace courier {
 
-/// 实名状态(UNVERIFIED/PENDING_REVIEW/VERIFIED/REJECTED;isMinor 仅 VERIFIED 后下发)。
+/// Real-name status (UNVERIFIED/PENDING_REVIEW/VERIFIED/REJECTED; isMinor is sent only once VERIFIED).
 struct RealNameStatusDto {
     std::string state;
     std::optional<bool> isMinor;
     std::optional<std::string> verifiedAt;
 };
 
-/// 可玩时段查询(F28):playable=false 时 nextWindowAt 给下一窗口。
+/// Playable window query (F28): when playable=false, nextWindowAt carries the next window.
 struct RealNameCurfewDto {
     bool playable = false;
     std::optional<std::string> nextWindowAt;
 };
 
-/// 充值额度校验(F29):限额字段 0 = 未下发。
+/// Charge limit check (F29): a limit field of 0 means not sent.
 struct RealNameChargeDto {
     bool allowed = false;
     std::optional<std::int64_t> singleLimitCents;
@@ -68,8 +68,8 @@ inline RealNameChargeDto decode_realname_charge(const json::Value& v) {
     return d;
 }
 
-/// 同意状态(consent v1.1 六态:UNDECLARED/ADULT/PENDING_PARENT/GRANTED/DENIED/REVOKED;
-/// 时间戳字段只在对应态下发,判定由服务端下发,客户端不得自行推断)。
+/// Consent status (consent v1.1 six states: UNDECLARED/ADULT/PENDING_PARENT/GRANTED/DENIED/REVOKED;
+/// timestamp fields are sent only in the corresponding state; the verdict is delivered by the server, and the client must not infer it on its own).
 struct ConsentStatusDto {
     std::string state;
     std::optional<std::string> declaredAt;
@@ -78,7 +78,7 @@ struct ConsentStatusDto {
     std::optional<std::string> requestExpiresAt;
 };
 
-/// VPC 家长验证请求回执(PENDING_PARENT 期间幂等:未过期返回同一 requestId)。
+/// VPC parent-verification request receipt (idempotent during PENDING_PARENT: returns the same requestId while not expired).
 struct ConsentRequestDto {
     std::string requestId;
     std::string requestExpiresAt;
@@ -102,8 +102,8 @@ inline ConsentRequestDto decode_consent_request(const json::Value& v) {
     return d;
 }
 
-/// consent 域专用降级:501 能力关闭按契约转「未启用」(nullopt),不走报错路径;
-/// 其余错误(参数/限流/网络)照常随 result.error 返回,调用方分支(零新增错误码)。
+/// Consent-domain-specific degradation: a 501 capability-off maps to the contract's "not enabled" (nullopt) and does not take the error path;
+/// other errors (arguments/rate-limit/network) return with result.error as usual, and the caller branches (no new error codes).
 template <typename T>
 inline ServiceOutcome<std::optional<T>> consent_or_disabled(
     ApiClient* api, const char* method, const std::string& path, const json::Value* body,
@@ -122,22 +122,22 @@ inline ServiceOutcome<std::optional<T>> consent_or_disabled(
     return result;
 }
 
-/// RealName.Consent 年龄门/家长同意(契约 realname.md v1.1,F31;挂载 /v1/realname/consent/*)。
-/// 默认关闭:501 → nullopt,接入方隐藏年龄门 UI,不进报错路径(同实名域 v1)。
-/// OnConsentChanged 回调预留:消费 SSE realname.consent.updated(同 config.updated 帧形状),
-/// 事件分发在接入方,SDK 不内置订阅;REVOKED 到达后的诊断停发联动为 diagnostics 预留位。
+/// RealName.Consent age gate / parental consent (contract realname.md v1.1, F31; mounted at /v1/realname/consent/*).
+/// Disabled by default: a 501 → nullopt, the integrator hides the age-gate UI, and the error path is not entered (same as the real-name domain v1).
+/// The OnConsentChanged callback is reserved: it would consume SSE realname.consent.updated (the same frame shape as config.updated),
+/// with event dispatch on the integrator side; the SDK does not build in a subscription; the diagnostics stop-emission linkage after REVOKED is a reserved diagnostics slot.
 class ConsentService {
 public:
     explicit ConsentService(ApiClient* api) : api_(api) {}
 
-    /// 同意状态查询。能力未开启 → nullopt。
+    /// Consent status query. Capability not enabled → nullopt.
     ServiceOutcome<std::optional<ConsentStatusDto>> status() {
         return consent_or_disabled(api_, "GET", "/v1/realname/consent/status", nullptr,
                                    &decode_consent_status);
     }
 
-    /// 年龄申报(响应即判定;防回拨:重复申报仅趋严生效)。
-    /// 红线:birthDate 只在本调用传输一次,SDK 不缓存、不落盘、不进诊断采集。
+    /// Age declaration (the response is the verdict; anti-rollback: a repeated declaration only takes effect if it tightens).
+    /// Red line: birthDate is transmitted in this call only once, and the SDK does not cache it, does not persist it, and does not put it into diagnostics collection.
     ServiceOutcome<std::optional<ConsentStatusDto>> declare_age(const std::string& birth_date) {
         json::Value body = json::Value::object();
         body.set("birthDate", json::Value::str(birth_date));
@@ -145,9 +145,9 @@ public:
                                    &decode_consent_status);
     }
 
-    /// 发起 VPC 家长同意请求(仅 PENDING_PARENT 态可发起;请求期内幂等:未过期返回同一 requestId)。
+    /// Initiate a VPC parent-consent request (only the PENDING_PARENT state can initiate; idempotent during the request: the same requestId is returned while not expired).
     ServiceOutcome<std::optional<ConsentRequestDto>> request_parent_consent() {
-        json::Value body = json::Value::object();  // 契约空体 {}
+        json::Value body = json::Value::object();  // contract empty body {}
         return consent_or_disabled(api_, "POST", "/v1/realname/consent/parent-consent/request",
                                    &body, &decode_consent_request);
     }
@@ -158,13 +158,13 @@ private:
 
 class RealNameService {
 public:
-    /// 嵌套 consent 面(契约 v1.1 投影 RealName.Consent)。
+    /// Nested consent surface (contract v1.1 projection RealName.Consent).
     ConsentService consent;
 
     explicit RealNameService(ApiClient* api) : consent(api), api_(api) {}
 
-    /// 提交核验(F27)。REJECTED/PENDING_REVIEW 也是有效提交结果,不是异常。
-    /// 能力未开启(501)→ null,调用方隐藏实名 UI,不进报错路径。
+    /// Submit verification (F27). REJECTED/PENDING_REVIEW are also valid submission outcomes, not exceptions.
+    /// Capability not enabled (501) → null, the caller hides the real-name UI, and the error path is not entered.
     ServiceOutcome<std::optional<RealNameStatusDto>> submit(const std::string& name,
                                                             const std::string& id_number) {
         json::Value body = json::Value::object();
@@ -184,7 +184,7 @@ public:
         return result;
     }
 
-    /// 状态查询(F27)。能力未开启 → null。
+    /// Status query (F27). Capability not enabled → null.
     ServiceOutcome<std::optional<RealNameStatusDto>> status() {
         RequestOutcome out = api_->request("GET", "/v1/realname/status", nullptr, true);
         ServiceOutcome<std::optional<RealNameStatusDto>> result;
@@ -200,7 +200,7 @@ public:
         return result;
     }
 
-    /// 可玩时段查询(F28)。能力未开启 → null(接入方自行决定是否限制)。
+    /// Playable window query (F28). Capability not enabled → null (the integrator decides on its own whether to restrict).
     ServiceOutcome<std::optional<RealNameCurfewDto>> curfew() {
         RequestOutcome out = api_->request("GET", "/v1/realname/curfew", nullptr, true);
         ServiceOutcome<std::optional<RealNameCurfewDto>> result;
@@ -216,7 +216,7 @@ public:
         return result;
     }
 
-    /// 充值额度校验(F29):支付下单前的前置校验;能力未开启 → null(不拦支付,由接入方决定)。
+    /// Charge limit check (F29): the pre-check before placing a payment order; capability not enabled → null (does not block payment, the integrator decides).
     ServiceOutcome<std::optional<RealNameChargeDto>> charge_check(std::int64_t amount_cents) {
         json::Value body = json::Value::object();
         body.set("amountCents", json::Value::integer(amount_cents));

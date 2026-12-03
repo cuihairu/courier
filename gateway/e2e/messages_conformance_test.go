@@ -1,8 +1,8 @@
-// 批次 68 推送域第二实现一致性 e2e(批次 18 identity / 64 realname / 67 player 先例同构):
-// 同一 wire 场景对 chirp(扇出推送)与 chirp-alt(共享环形日志+游标拉取)各跑一遍、
-// 同一断言——「推送通道 Provider 可换」有行为证明而非仅接口冻结。
-// 两实现异构面(独立缓冲 channel vs 环形日志淘汰)不在本文件断言,
-// 由各自单测承载(chirp_test.go 由 e2e/m2 承载 / providers/chirpalt)。
+// Batch 68: push domain second-implementation conformance e2e (isomorphic to the batch 18 identity / 64 realname / 67 player precedents):
+// the same wire scenarios run once against chirp (fan-out push) and once against chirp-alt (shared ring log + cursor pull), with
+// identical assertions — "the push channel provider is swappable" has behavioural proof, not just a frozen interface.
+// The implementations' divergent faces (independently buffered channel vs ring-log eviction) are not asserted in this file;
+// their unit tests carry them (chirp_test.go carried by e2e/m2 / providers/chirpalt).
 package e2e
 
 import (
@@ -28,8 +28,8 @@ import (
 	"github.com/cuihairu/courier/gateway/routing"
 )
 
-// messagesHarness 装配 account + herald + croupier + 一个推送实现
-// (经路由,与 main 同构;域 Provider 的 Notify 钩子指到该实现的发布口)。
+// messagesHarness assembles account + herald + croupier + one push implementation
+// (through the routes, isomorphic to main; the domain providers' Notify hooks point at that implementation's publish port).
 type messagesHarness struct {
 	srv      *httptest.Server
 	announce *herald.AnnouncementProvider
@@ -101,14 +101,14 @@ func (h *messagesHarness) login(t *testing.T) string {
 	return out.Data.AccessToken
 }
 
-// msgEvent SSE 单事件(从帧解析)。
+// msgEvent is a single SSE event (parsed from a frame).
 type msgEvent struct {
 	ID   int
 	Type string
 	Data string
 }
 
-// openStream 打开 SSE 流;返回事件通道(起手 `: connected` 已消费)。
+// openStream opens the SSE stream; returns an event channel (the opening `: connected` already consumed).
 func (h *messagesHarness) openStream(t *testing.T, token string) (<-chan msgEvent, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -153,7 +153,7 @@ func (h *messagesHarness) openStream(t *testing.T, token string) (<-chan msgEven
 	return events, cancel
 }
 
-// awaitMsgEvent 等指定类型的事件(5s 上限,契约验收「5s 内收到」);断言 id 单调递增。
+// awaitMsgEvent waits for an event of the given type (5s cap, contract acceptance "received within 5s"); asserts ids increase monotonically.
 func awaitMsgEvent(t *testing.T, events <-chan msgEvent, lastID int, typ string) msgEvent {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
@@ -192,13 +192,13 @@ func (h *messagesHarness) post(t *testing.T, path, body, token string) (int, str
 	return resp.StatusCode, string(raw)
 }
 
-// runMessagesContract 推送通道契约链:认证(匿名 401)→ 形状(POST 400 /
-// 未知路径 404)→ 订阅起手 → 域事件经 Notify 送达(公告、工单回复)→ id 单调。
+// runMessagesContract is the push channel contract chain: auth (anonymous 401) -> shape (POST 400 /
+// unknown path 404) -> subscription opening -> domain events delivered via Notify (announcements, ticket replies) -> monotonic ids.
 func runMessagesContract(t *testing.T, h *messagesHarness) {
 	t.Helper()
 	token := h.login(t)
 
-	// 匿名 → 401 COMMON_UNAUTHENTICATED(契约 messages.md)。
+	// anonymous -> 401 COMMON_UNAUTHENTICATED (contract messages.md).
 	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/v1/messages/stream", nil)
 	h.scopeHeaders(req)
 	resp, err := http.DefaultClient.Do(req)
@@ -211,7 +211,7 @@ func runMessagesContract(t *testing.T, h *messagesHarness) {
 		t.Fatalf("anon = %d %s, want 401 COMMON_UNAUTHENTICATED", resp.StatusCode, body)
 	}
 
-	// 形状:非 GET → 400;未知路径 → 404。
+	// shape: non-GET -> 400; unknown path -> 404.
 	if code, _ := h.post(t, "/v1/messages/stream", "", token); code != http.StatusBadRequest {
 		t.Fatalf("POST stream = %d, want 400", code)
 	}
@@ -227,7 +227,7 @@ func runMessagesContract(t *testing.T, h *messagesHarness) {
 		t.Fatalf("GET other = %d, want 404", resp2.StatusCode)
 	}
 
-	// 订阅建立 + 域事件送达。
+	// subscription established + domain events delivered.
 	events, cancel := h.openStream(t, token)
 	defer cancel()
 
@@ -244,7 +244,7 @@ func runMessagesContract(t *testing.T, h *messagesHarness) {
 		t.Fatalf("announcement event data = %+v (%s)", data, ev.Data)
 	}
 
-	// 工单回复事件(经 croupier.Notify → 同一发布口)。
+	// ticket reply event (via croupier.Notify -> the same publish port).
 	status, bodyStr := h.post(t, "/v1/support/tickets",
 		`{"title":"充值未到账","body":"订单 123 未发货","category":"PAYMENT"}`, token)
 	if status != http.StatusOK {
@@ -270,7 +270,7 @@ func runMessagesContract(t *testing.T, h *messagesHarness) {
 	}
 }
 
-// TestMessagesContractConformance 两实现 × 同一契约,同一断言。
+// TestMessagesContractConformance: two implementations x one contract, identical assertions.
 func TestMessagesContractConformance(t *testing.T) {
 	for _, impl := range []struct {
 		name   string

@@ -1,5 +1,5 @@
-// croupier 单元测试:HTTP 面 fail-closed、无身份写路径、CreateTicket 运维入口。
-// 工单全生命周期契约行为由 e2e/support_conformance_test.go 对两个实现跑同一场景。
+// croupier unit tests: the HTTP face fail-closed, unauthenticated write paths, the CreateTicket ops entry.
+// Full-lifecycle ticket contract behavior is covered by e2e/support_conformance_test.go running the same scenarios against both implementations.
 package croupier
 
 import (
@@ -15,7 +15,7 @@ import (
 
 var baseTime = time.Date(2026, 10, 15, 9, 0, 0, 0, time.UTC)
 
-// passThrough 认证中间件放行但不注入身份(模拟上游认证漏过)。
+// passThrough an auth middleware that lets requests through but injects no identity (simulates upstream auth letting one slip).
 func passThrough(next http.Handler) http.Handler { return next }
 
 func newP(auth func(http.Handler) http.Handler) *SupportProvider {
@@ -51,7 +51,7 @@ func errCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 }
 
 func TestFailClosedWithoutAuth(t *testing.T) {
-	p := newP(nil) // 未注入 RequireAuth:fail-closed
+	p := newP(nil) // RequireAuth not injected: fail-closed
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodPost, "/v1/support/tickets"},
 		{http.MethodGet, "/v1/support/tickets"},
@@ -64,7 +64,7 @@ func TestFailClosedWithoutAuth(t *testing.T) {
 }
 
 func TestUnauthenticatedPaths(t *testing.T) {
-	p := newP(passThrough) // 放行但无身份:提单/追加/列表必须 401
+	p := newP(passThrough) // let through but no identity: create/append/list must be 401
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodPost, "/v1/support/tickets", `{"title":"t","body":"b"}`},
 		{http.MethodPost, "/v1/support/tickets/tkt_x/messages", `{"body":"b"}`},

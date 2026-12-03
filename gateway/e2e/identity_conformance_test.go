@@ -1,10 +1,10 @@
-// 批次 18:identity 域一致性 e2e——同一 wire 场景对两个 AccountProvider 实现
-// (自建 account「不透明随机令牌+会话表」/ accountalt「HMAC 签名自验证令牌」)
-// 各跑一遍、同一断言,全绿 = 「账号 Provider 可换」有行为证明而非仅接口冻结。
+// Batch 18: identity domain conformance e2e — the same wire scenarios run once each against both
+// AccountProvider implementations (self-built account "opaque random token + session table" /
+// accountalt "HMAC signed self-verifying token"), with identical assertions — all green means "the account provider is swappable" has behavioural proof, not just a frozen interface.
 //
-// 装配与 cmd/gateway/main.go 同构(registry + 路由表 + 冻结中间件链),身份源
-// 经 auth.SwitchableVerifier 供 M2 域共享——跨域校验(换身份源后 herald 照常
-// 认证)包含在场景内。
+// Assembly is isomorphic to cmd/gateway/main.go (registry + routing table + frozen middleware chain); the identity
+// source is shared with the M2 domains through auth.SwitchableVerifier — cross-domain validation (herald still
+// authenticates after the identity source is switched) is covered inside the scenarios.
 package e2e
 
 import (
@@ -28,7 +28,7 @@ import (
 	"github.com/cuihairu/courier/gateway/routing"
 )
 
-// confClock 可推进的测试时钟(被测 Provider 的存储与验证器共享)。
+// confClock is an advancable test clock (shared by the store and verifier of the provider under test).
 type confClock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -46,21 +46,21 @@ func (c *confClock) Advance(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
-// confHarness 一致性装配:被测身份 Provider + SwitchableVerifier + M2 三域。
+// confHarness is the conformance assembly: identity provider under test + SwitchableVerifier + the three M2 domains.
 type confHarness struct {
 	srv   *httptest.Server
 	clock *confClock
 }
 
-// newConformanceGateway 装配一个以 newIdentity 提供身份源的完整网关
-// (registry + 路由表 primary 指向它 + 冻结中间件链,与 main 同构)。
+// newConformanceGateway assembles a full gateway whose identity source comes from newIdentity
+// (registry + routing table primary pointing at it + frozen middleware chain, isomorphic to main).
 func newConformanceGateway(t *testing.T,
 	newIdentity func(clock func() time.Time) (providers.Handler, auth.Verifier)) *confHarness {
 	t.Helper()
 	clock := newConfClock()
 	id, idVerifier := newIdentity(clock.Now)
 
-	// v1.1 oauth.md:一致性装配用确定性校验器(token 必须为 "ok.<subject>")。
+	// v1.1 oauth.md: the conformance assembly uses a deterministic verifier (the token must be "ok.<subject>").
 	oauth.SetDefault(oauth.DeterministicVerifier{})
 	t.Cleanup(func() { oauth.SetDefault(nil) })
 
@@ -95,7 +95,7 @@ type confResp struct {
 	header    http.Header
 }
 
-// do 直连被测网关(真 HTTP;scope 头恒发,与 SDK 同口径)。
+// do talks to the gateway under test directly (real HTTP; scope headers always sent, same coverage as the SDK).
 func (h *confHarness) do(t *testing.T, method, path, body, bearer, gameID string) confResp {
 	t.Helper()
 	var rd *bytes.Reader
@@ -166,7 +166,7 @@ func confRegisterBody(email, password, device string) string {
 	return b + `}`
 }
 
-// confLogin 便捷:邮箱登录并断言成功,返回会话 map。
+// confLogin convenience: email login with a success assertion, returns the session map.
 func (h *confHarness) confLogin(t *testing.T, email, password, device string) map[string]any {
 	t.Helper()
 	r := h.do(t, http.MethodPost, "/v1/identity/login", confRegisterBody(email, password, device), "", "")
@@ -176,8 +176,8 @@ func (h *confHarness) confLogin(t *testing.T, email, password, device string) ma
 	return r.sessionData(t)
 }
 
-// runIdentityContract 完整 wire 契约场景(与 providers/account 单测同口径,
-// 但只说 wire:JSON 字段与冻结码,不碰任何实现内部类型)。
+// runIdentityContract is the full wire contract scenario (same coverage as the providers/account unit tests,
+// but wire-only: JSON fields and frozen codes, never touching implementation-internal types).
 func runIdentityContract(t *testing.T, h *confHarness) {
 	t.Run("注册+登录+会话信息", func(t *testing.T) {
 		r := h.do(t, http.MethodPost, "/v1/identity/register",
@@ -202,7 +202,7 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 			t.Fatal("account.id 为空")
 		}
 
-		// 会话信息端点
+		// session info endpoint
 		sr := h.do(t, http.MethodGet, "/v1/identity/session", "", confStr(t, s2, "accessToken"), "")
 		if sr.status != http.StatusOK {
 			t.Fatalf("session status = %d code=%s", sr.status, sr.code)
@@ -347,7 +347,7 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 	t.Run("refresh 过期:31d 后 AUTH_TOKEN_EXPIRED", func(t *testing.T) {
 		h.do(t, http.MethodPost, "/v1/identity/register", confRegisterBody("exp@b.co", "password8", ""), "", "")
 		s := h.confLogin(t, "exp@b.co", "password8", "")
-		h.clock.Advance(31 * 24 * time.Hour) // refresh TTL 默认 30d
+		h.clock.Advance(31 * 24 * time.Hour) // refresh TTL defaults to 30d
 		r := h.do(t, http.MethodPost, "/v1/identity/refresh", `{"refreshToken":"`+confStr(t, s, "refreshToken")+`"}`, "", "")
 		if r.status != http.StatusUnauthorized || r.code != "AUTH_TOKEN_EXPIRED" {
 			t.Fatalf("status=%d code=%s", r.status, r.code)
@@ -357,7 +357,7 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 	t.Run("access 过期:16m 后 AUTH_TOKEN_EXPIRED,refresh 仍可用", func(t *testing.T) {
 		h.do(t, http.MethodPost, "/v1/identity/register", confRegisterBody("acce@b.co", "password8", ""), "", "")
 		s := h.confLogin(t, "acce@b.co", "password8", "")
-		h.clock.Advance(16 * time.Minute) // access TTL 默认 15m
+		h.clock.Advance(16 * time.Minute) // access TTL defaults to 15m
 		r := h.do(t, http.MethodGet, "/v1/identity/session", "", confStr(t, s, "accessToken"), "")
 		if r.status != http.StatusUnauthorized || r.code != "AUTH_TOKEN_EXPIRED" {
 			t.Fatalf("status=%d code=%s", r.status, r.code)
@@ -475,8 +475,8 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 		}
 	})
 
-	// v1.1 注销三景(auth.md POST /account/delete + /account/delete/cancel;
-	// 装配 DeleteGrace 24h):受理吊销 / 撤销恢复 / 惰性终态化,两实现同断言。
+	// v1.1 deletion three scenarios (auth.md POST /account/delete + /account/delete/cancel;
+	// assembled with DeleteGrace 24h): acceptance revocation / cancel-and-restore / lazy finalization, identical assertions for both implementations.
 	t.Run("v1.1 注销:受理即吊销全部会话 + 宽限期拒登", func(t *testing.T) {
 		h.do(t, http.MethodPost, "/v1/identity/register", confRegisterBody("delc@b.co", "password8", ""), "", "")
 		s1 := h.confLogin(t, "delc@b.co", "password8", "dev-1")
@@ -526,7 +526,7 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 		if r := h.do(t, http.MethodGet, "/v1/identity/session", "", confStr(t, s, "accessToken"), ""); r.status != http.StatusUnauthorized {
 			t.Fatalf("已吊销会话不随撤销恢复: status=%d", r.status)
 		}
-		s3 := h.confLogin(t, "delr@b.co", "password8", "dev-1") // 撤销后可重登
+		s3 := h.confLogin(t, "delr@b.co", "password8", "dev-1") // re-login is possible after cancellation
 
 		tokB := confStr(t, h.do(t, http.MethodPost, "/v1/identity/account/delete", "", confStr(t, s3, "accessToken"), "").sessionData(t), "cancelToken")
 		if tokB == tokA {
@@ -566,7 +566,7 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 		if r := h.do(t, http.MethodPost, "/v1/identity/account/delete", "", confStr(t, s, "accessToken"), ""); r.status != http.StatusOK {
 			t.Fatalf("delete status = %d code=%s", r.status, r.code)
 		}
-		h.clock.Advance(25 * time.Hour) // 装配宽限期 24h;终态化惰性(login 前顺手)
+		h.clock.Advance(25 * time.Hour) // assembly grace period 24h; finalization is lazy (piggybacked before login)
 		if r := h.do(t, http.MethodPost, "/v1/identity/login", confRegisterBody("fin@b.co", "password8", ""), "", ""); r.status != http.StatusUnauthorized || r.code != "AUTH_INVALID_CREDENTIALS" {
 			t.Fatalf("终态化后按未知账号: status=%d code=%s", r.status, r.code)
 		}
@@ -576,7 +576,7 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 	})
 
 	// v1.1 oauth.md(POST /oauth/exchange + /oauth/bind + GET|DELETE /oauth/bindings;
-	// 装配 DeterministicVerifier):无匹配建 OAUTH 账号,命中登录同账号,两实现同断言。
+	// assembled with DeterministicVerifier): no match creates an OAUTH account, a hit logs into the same account, identical assertions for both implementations.
 	t.Run("v1.1 oauth:exchange 新账号,重复 exchange 同账号新会话", func(t *testing.T) {
 		body := `{"provider":"google","token":"ok.sub-1","tokenType":"ID_TOKEN","deviceId":"oa-dev"}`
 		r := h.do(t, http.MethodPost, "/v1/identity/oauth/exchange", body, "", "")
@@ -614,7 +614,7 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 		if missing.status != http.StatusBadRequest || missing.code != "COMMON_INVALID_ARGUMENT" {
 			t.Fatalf("缺 token: status=%d code=%s", missing.status, missing.code)
 		}
-		// 格式不符 = 未注册同码 OAUTH_PROVIDER_UNKNOWN(fail-closed 装配下两者同 wire)。
+		// format mismatch = the same unregistered code OAUTH_PROVIDER_UNKNOWN (identical wire under the fail-closed assembly).
 		for name, prov := range map[string]string{"大写": "Google", "下划线": "bad_provider", "空串": ""} {
 			r := h.do(t, http.MethodPost, "/v1/identity/oauth/exchange",
 				`{"provider":"`+prov+`","token":"ok.sub-x"}`, "", "")
@@ -630,7 +630,7 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 		oatok := confStr(t, s, "accessToken")
 		oaID := s["account"].(map[string]any)["id"].(string)
 
-		// exchange 建号即写入该身份:初始列表 = [google]。
+		// exchange writes the identity at account creation: initial list = [google].
 		init := h.do(t, http.MethodGet, "/v1/identity/oauth/bindings", "", oatok, "")
 		if init.status != http.StatusOK {
 			t.Fatalf("bindings status = %d code=%s", init.status, init.code)
@@ -645,7 +645,7 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 			t.Fatalf("初始 bindings 应含 exchange 身份: %v", list.Items)
 		}
 
-		h.clock.Advance(1 * time.Millisecond) // 隔 1ms:同毫秒并列时升序不稳定
+		h.clock.Advance(1 * time.Millisecond) // 1ms apart: ascending order is unstable for ties within the same millisecond
 		bound := h.do(t, http.MethodPost, "/v1/identity/oauth/bind",
 			`{"provider":"apple","token":"ok.sub-oa"}`, oatok, "")
 		if bound.status != http.StatusOK {
@@ -661,13 +661,13 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 		if b.Provider != "apple" || b.CreatedAt == "" {
 			t.Fatalf("bind data = %+v", b)
 		}
-		// 同 provider 重复 bind(任一 subject)→ 400。
+		// duplicate bind on the same provider (any subject) → 400.
 		if r := h.do(t, http.MethodPost, "/v1/identity/oauth/bind",
 			`{"provider":"apple","token":"ok.other"}`, oatok, ""); r.status != http.StatusBadRequest || r.code != "COMMON_INVALID_ARGUMENT" {
 			t.Fatalf("同 provider 重复 bind: status=%d code=%s", r.status, r.code)
 		}
 
-		// 身份被占:另一账号(持 microsoft 身份)绑已属 sub-oa 的 google 身份。
+		// identity taken: another account (holding a microsoft identity) binds the google identity already owned by sub-oa.
 		s2 := h.do(t, http.MethodPost, "/v1/identity/oauth/exchange",
 			`{"provider":"microsoft","token":"ok.sub-2","deviceId":"oa-2"}`, "", "").sessionData(t)
 		if r := h.do(t, http.MethodPost, "/v1/identity/oauth/bind",
@@ -689,7 +689,7 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 			}
 		}
 
-		for i := 0; i < 2; i++ { // 幂等:重复解绑仍 200
+		for i := 0; i < 2; i++ { // idempotent: repeated unbinds still 200
 			if r := h.do(t, http.MethodDelete, "/v1/identity/oauth/bindings/google", "", oatok, ""); r.status != http.StatusOK {
 				t.Fatalf("unbind #%d: status=%d code=%s", i+1, r.status, r.code)
 			}
@@ -699,7 +699,7 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 			t.Fatalf("解绑后仅剩 apple: err=%v items=%v", err, list.Items)
 		}
 
-		// 解绑后 re-exchange 同身份 = 新 OAUTH 账号。
+		// after unbind, re-exchanging the same identity = a new OAUTH account.
 		s3 := h.do(t, http.MethodPost, "/v1/identity/oauth/exchange",
 			`{"provider":"google","token":"ok.sub-oa","deviceId":"oa-3"}`, "", "").sessionData(t)
 		if s3["account"].(map[string]any)["id"] == oaID {
@@ -728,7 +728,7 @@ func runIdentityContract(t *testing.T, h *confHarness) {
 	})
 }
 
-// TestIdentityContractConformance 一致性主测:两个实现同一场景全绿。
+// TestIdentityContractConformance is the main conformance test: both implementations pass the same scenarios.
 func TestIdentityContractConformance(t *testing.T) {
 	t.Run("自建 account(不透明随机令牌)", func(t *testing.T) {
 		h := newConformanceGateway(t, func(clock func() time.Time) (providers.Handler, auth.Verifier) {
@@ -737,7 +737,7 @@ func TestIdentityContractConformance(t *testing.T) {
 				MaxDevices:    2,
 				RatePerMinute: 1000,
 				RateBurst:     1000,
-				DeleteGrace:   24 * time.Hour, // v1.1 注销宽限期(0 = 立即删,须显式给)
+				DeleteGrace:   24 * time.Hour, // v1.1 deletion grace period (0 = delete immediately, must be given explicitly)
 				Clock:         clock,
 			})
 			return acc, acc.Verifier()
@@ -761,7 +761,7 @@ func TestIdentityContractConformance(t *testing.T) {
 	})
 }
 
-// TestIdentityRateLimitConformance 敏感端点限流口径一致(契约 auth.md「基础限流」)。
+// TestIdentityRateLimitConformance checks consistent rate limiting on sensitive endpoints (contract auth.md "basic rate limiting").
 func TestIdentityRateLimitConformance(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

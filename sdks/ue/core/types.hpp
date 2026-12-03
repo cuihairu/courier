@@ -1,5 +1,5 @@
-// L2 Core 共享类型(契约 auth.md / primitives.md;wire camelCase,时间 RFC3339 ms UTC)。
-// DTO 以 ../../docs/contract/ 为唯一事实源;可选字段 = 缺失/类型不符即缺省。
+// L2 Core shared types (contracts auth.md / primitives.md; wire camelCase, time RFC3339 ms UTC).
+// DTOs treat ../../docs/contract/ as the single source of truth; optional field = absent/type mismatch means default.
 #ifndef COURIER_CORE_TYPES_HPP
 #define COURIER_CORE_TYPES_HPP
 
@@ -12,7 +12,7 @@
 
 namespace courier {
 
-/// URL 路径段编码(RFC 3986 unreserved 之外一律 %XX;设备号/游标/关键词用)。
+/// URL path-segment encoding (everything outside RFC 3986 unreserved becomes %XX; used for device IDs/cursors/keywords).
 inline std::string url_encode(const std::string& raw) {
     static const char* kHex = "0123456789ABCDEF";
     std::string out;
@@ -29,15 +29,15 @@ inline std::string url_encode(const std::string& raw) {
     return out;
 }
 
-/// 连接配置(endpoint 不带尾斜杠也可,ApiClient 归一)。
+/// Connection config (endpoint may omit the trailing slash; ApiClient normalizes).
 struct CourierConfig {
     std::string endpoint;
     std::string game_id;
     std::string env;
-    std::string language{};  // 玩家 locale(RFC 5646,F76):公告列表自动附带 language 参数;缺省不附带
+    std::string language{};  // player locale (RFC 5646, F76): announcement list auto-appends language param; omitted when unset
 };
 
-/// 账号(契约 auth.md 数据模型;GUEST 时 email 缺省)。
+/// Account (contract auth.md data model; email is absent for GUEST).
 struct AccountDto {
     std::string id;
     std::string type;  // EMAIL / GUEST
@@ -46,7 +46,7 @@ struct AccountDto {
     std::string created_at;
 };
 
-/// 会话(登录/轮换响应 data)。accountId 不上线(网关不下发),切号检测取 account.id。
+/// Session (login/rotation response data). accountId is not exposed (the gateway omits it); account-switch detection uses account.id.
 struct SessionDto {
     std::optional<AccountDto> account;
     std::string access_token;
@@ -56,14 +56,14 @@ struct SessionDto {
     std::string device_id;
 };
 
-/// GET /v1/identity/session(当前会话信息)。
+/// GET /v1/identity/session (current session info).
 struct SessionInfoDto {
     std::optional<AccountDto> account;
     std::string session_id;
     std::string device_id;
 };
 
-/// 已绑定设备(GET /v1/identity/devices 分页项;id 为服务端行 ID,platform 可选)。
+/// Bound device (GET /v1/identity/devices page item; id is the server-side row ID, platform optional).
 struct DeviceDto {
     std::string id;
     std::string device_id;
@@ -76,8 +76,8 @@ struct DeviceListDto {
     std::string next_cursor;
 };
 
-/// POST /v1/identity/account/delete 响应(v1.1):PENDING_DELETE 带一次性 cancel_token;
-/// DELETED(立即删:GUEST 或宽限期配置为 0)带 deleted_at。
+/// POST /v1/identity/account/delete response (v1.1): PENDING_DELETE carries a one-shot cancel_token;
+/// DELETED (immediate deletion: GUEST or grace period configured to 0) carries deleted_at.
 struct DeleteAccountDto {
     std::string status;  // PENDING_DELETE / DELETED
     std::optional<std::string> cancel_token;
@@ -85,26 +85,26 @@ struct DeleteAccountDto {
     std::optional<std::string> deleted_at;
 };
 
-/// 注册/登录请求(契约 auth.md F1/F2)。
+/// Register/login request (contract auth.md F1/F2).
 struct CredentialsRequest {
     std::string email;
     std::string password;
 };
 
-/// 游客登录请求(按设备幂等)。
+/// Guest login request (idempotent per device).
 struct GuestRequest {
     std::string device_id;
     std::optional<std::string> platform;
 };
 
-/// 绑定邮箱请求(游客转正;Bearer)。
+/// Email bind request (guest upgrade; Bearer).
 struct BindRequest {
     std::string email;
     std::string password;
 };
 
-/// 第三方凭证换会话请求(契约 oauth.md v1.1:SDK 不内置第三方 SDK,凭证由接入方
-/// 自行集成取得;凭证只发一次,不本地缓存;token_type 缺省 ID_TOKEN)。
+/// Third-party credential exchange request (contract oauth.md v1.1: the SDK does not bundle third-party SDKs; the integrator
+/// obtains credentials on their own; credentials are sent once and never cached locally; token_type defaults to ID_TOKEN).
 struct OAuthExchangeRequest {
     std::string provider;
     std::string token;
@@ -113,7 +113,7 @@ struct OAuthExchangeRequest {
     std::optional<std::string> platform;
 };
 
-/// 已绑定第三方身份(契约 oauth.md GET bindings:不返回 subject,防客户端侧泄露)。
+/// Bound third-party identity (contract oauth.md GET bindings: subject is not returned, preventing client-side leakage).
 struct OAuthBindingDto {
     std::string provider;
     std::string created_at;
@@ -124,7 +124,7 @@ struct OAuthBindingListDto {
     std::string next_cursor;
 };
 
-// ---- 解码(wire JSON → DTO;字段缺失安全) ----
+// ---- Decoding (wire JSON → DTO; safe on missing fields) ----
 
 inline AccountDto decode_account(const json::Value& v) {
     AccountDto d;
@@ -211,7 +211,7 @@ inline OAuthBindingListDto decode_oauth_bindings(const json::Value& v) {
     return d;
 }
 
-// ---- 编码(DTO → wire JSON;可选字段缺省不下发) ----
+// ---- Encoding (DTO → wire JSON; optional fields omitted when unset) ----
 
 inline json::Value encode_credentials(const CredentialsRequest& r) {
     json::Value v = json::Value::object();

@@ -1,6 +1,6 @@
-// 批次 81:前后台信号归一化(LifecycleSignalRelay)单测——MonoBehaviour 只做引擎回调转发,
-// 幂等去重/成对恢复/被拒不丢挂起/未绑定 no-op 全在此件(引擎无关),故纯 dotnet 可覆盖。
-// 用例与 godot tests/test_adapter.gd(cocos lifecycle 同构)逐条对齐,保证跨引擎生命周期语义同结果。
+// Batch 81: foreground/background signal normalization (LifecycleSignalRelay) unit tests - the MonoBehaviour only forwards engine callbacks;
+// idempotent dedupe, paired resume, suspend retention on rejection, and the unbound no-op all live in this piece (engine-agnostic), so pure dotnet can cover it.
+// Cases align one-to-one with godot tests/test_adapter.gd (isomorphic to the cocos lifecycle) to guarantee the same cross-engine lifecycle semantics.
 using System;
 using System.Collections.Generic;
 using Courier.Adapter;
@@ -59,7 +59,7 @@ namespace Courier.CoreTests
             Assert.True(relay.Suspended);
 
             Assert.True(relay.Resume());
-            Assert.Equal(LifecycleState.PlayerReady, m.State);  // 恢复到挂起前
+            Assert.Equal(LifecycleState.PlayerReady, m.State);  // restored to the pre-suspend state
             Assert.False(relay.Suspended);
             Assert.Equal(new[] { "lifecycle.suspended", "lifecycle.resumed" }, rec.Types);
         }
@@ -67,7 +67,7 @@ namespace Courier.CoreTests
         [Fact]
         public void SuspendResume_FromAuthenticated_ReturnsAuthenticated()
         {
-            // 挂起前是 Authenticated 就回 Authenticated,不是一律回 PlayerReady。
+            // If the pre-suspend state was Authenticated, resume returns to Authenticated, not always PlayerReady.
             var m = MachineAt("Authenticated");
             var relay = new LifecycleSignalRelay();
             relay.Bind(m);
@@ -81,7 +81,7 @@ namespace Courier.CoreTests
         [Fact]
         public void PairedSignals_AreDeduplicated()
         {
-            // 移动端 pause 与桌面端 focus 会成对触发:重复信号不重复进状态机。
+            // Mobile pause and desktop focus fire in pairs: duplicate signals must not re-enter the state machine.
             var m = MachineAt("PlayerReady");
             var rec = new Recorder(m);
             var relay = new LifecycleSignalRelay();
@@ -90,7 +90,7 @@ namespace Courier.CoreTests
             Assert.True(relay.Suspend());
             for (int i = 0; i < 4; i++)
             {
-                Assert.False(relay.Suspend());  // 首条已挂起,其余为 no-op
+                Assert.False(relay.Suspend());  // the first signal already suspended; the rest are no-ops
             }
             Assert.Equal(LifecycleState.Suspended, m.State);
             Assert.Equal(1, rec.CountOf("lifecycle.suspended"));
@@ -107,7 +107,7 @@ namespace Courier.CoreTests
         [Fact]
         public void Resume_WithoutSuspend_IsNoOp()
         {
-            // 启动即回前台(焦点先到):不应触发任何恢复事件。
+            // Returning to the foreground right at startup (focus arrives first): must not fire any resume event.
             var m = MachineAt("PlayerReady");
             var rec = new Recorder(m);
             var relay = new LifecycleSignalRelay();
@@ -121,7 +121,7 @@ namespace Courier.CoreTests
         [Fact]
         public void Unbound_IsNoOp_NoThrow()
         {
-            // 未 Bind:平台消息处理器不许崩(MonoBehaviour 早于 Bind 收到信号的安全面)。
+            // Not Bound: the platform message handler must not crash (safety face for a MonoBehaviour receiving signals before Bind).
             var relay = new LifecycleSignalRelay();
             Assert.False(relay.Suspend());
             Assert.False(relay.Resume());
@@ -131,7 +131,7 @@ namespace Courier.CoreTests
         [Fact]
         public void RejectedTransition_KeepsBaseline_SuspendAppliesLater()
         {
-            // 隐藏启动:状态机未就绪时转移被拒 → 状态不动、不记基线,下一条信号可补挂起。
+            // Hidden startup: when the state machine is not ready the transition is rejected -> the state stays put, no baseline is recorded, and a later signal can suspend then.
             var m = MachineAt("Uninitialized");
             var rec = new Recorder(m);
             var relay = new LifecycleSignalRelay();
@@ -156,7 +156,7 @@ namespace Courier.CoreTests
         [Fact]
         public void Rebind_ResetsDedupeBaseline()
         {
-            // 换绑新状态机:旧机的挂起标记不得让新机永远收不到后台信号(否则新机永不挂起)。
+            // Rebinding to a new machine: the old machine's suspend marker must not keep the new machine from ever receiving background signals (otherwise the new machine would never suspend).
             var oldMachine = MachineAt("PlayerReady");
             var relay = new LifecycleSignalRelay();
             relay.Bind(oldMachine);
@@ -175,7 +175,7 @@ namespace Courier.CoreTests
         [Fact]
         public void SignedOutMachine_SuspendRejected_NoStuckBaseline()
         {
-            // SignedOut 可挂起(SignedOut→Suspended 非法)→ 被拒不挂起;再次尝试仍被拒不崩。
+            // SignedOut cannot suspend (SignedOut -> Suspended is invalid) -> a rejection does not suspend; a retry is still rejected without crashing.
             var m = MachineAt("PlayerReady");
             m.Fire(LifecycleTrigger.SignedOut);
             var relay = new LifecycleSignalRelay();
@@ -185,7 +185,7 @@ namespace Courier.CoreTests
             Assert.False(relay.Suspend());
             Assert.Equal(LifecycleState.SignedOut, m.State);
 
-            // 重新登录后可正常挂起(基线未残留)。
+            // After logging in again, suspend works normally (no residual baseline).
             m.Fire(LifecycleTrigger.AuthStarted);
             m.Fire(LifecycleTrigger.AuthSucceeded);
             m.Fire(LifecycleTrigger.EnterPlayerReady);

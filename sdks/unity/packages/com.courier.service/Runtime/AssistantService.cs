@@ -1,6 +1,6 @@
-// M4 小助手客户端(契约 assistant.md Frozen v1)。POST /v1/assistant/query(全 Bearer)。
-// 未命中不是错误:返回 matched=false 的结果对象,UI 据此引导转人工;
-// 501 能力未接 → null(隐藏小助手入口,能力安静地不存在);无本地缓存(即席查询)。
+// M4 assistant client (contract assistant.md Frozen v1). POST /v1/assistant/query (always Bearer).
+// No match is not an error: a matched=false result object is returned and the UI steers to a human agent;
+// a 501 capability-not-wired response -> null (hide the assistant entry, the capability quietly does not exist); no local cache (ad-hoc query).
 using System.Threading;
 using System.Threading.Tasks;
 using Courier.Core;
@@ -19,8 +19,8 @@ namespace Courier.Service
             _api = api;
         }
 
-        /// <summary>提问(1-500 字符;空/超长 = 使用方错误,服务端 400)。
-        /// 未命中 → Matched=false + SuggestTransfer=true;UI 据此调 Support 域提单转人工。</summary>
+        /// <summary>Ask a question (1-500 characters; empty/overlong = caller misuse, server returns 400).
+        /// No match -> Matched=false + SuggestTransfer=true; the UI uses this to call the Support domain and file a human-agent ticket.</summary>
         public async Task<AssistantQueryDto> QueryAsync(string text, CancellationToken ct)
         {
             try
@@ -33,9 +33,9 @@ namespace Courier.Service
             {
                 if (ex.Error.WireCode == CodeCapabilityDisabled)
                 {
-                    return null; // 契约:能力未接 → 隐藏小助手入口
+                    return null; // contract: capability not wired -> hide the assistant entry
                 }
-                throw; // 参数/限流/网络照常抛给调用方
+                throw; // argument/rate-limit/network errors propagate to the caller as usual
             }
         }
 

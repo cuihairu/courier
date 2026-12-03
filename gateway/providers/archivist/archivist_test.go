@@ -1,4 +1,4 @@
-// archivist 单元测试:档案懒建/修剪/校验、角色绑定幂等与 scope 隔离、上限、fail-closed。
+// archivist unit tests: lazy profile creation/trimming/validation, idempotent character binding with scope isolation, limits, fail-closed.
 package archivist
 
 import (
@@ -17,7 +17,7 @@ import (
 
 var baseTime = time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
 
-// withAccountScope 测试用认证中间件:注入身份与 scope(替代 auth.RequireAuth + Scope 链)。
+// withAccountScope test auth middleware: injects identity and scope (standing in for the auth.RequireAuth + Scope chain).
 func withAccountScope(accountID, gameID, env string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +59,7 @@ func TestCapabilityAndName(t *testing.T) {
 func TestProfileLazyCreateAndPatch(t *testing.T) {
 	p := newP("acc_1")
 
-	// 首次 GET 即建档:默认展示名 Player,createdAt=updatedAt。
+	// the first GET creates the profile: default display name Player, createdAt=updatedAt.
 	rec := call(t, p, http.MethodGet, "/v1/player/profile", "")
 	if rec.Code != 200 {
 		t.Fatalf("get: %d body=%s", rec.Code, rec.Body.String())
@@ -69,7 +69,7 @@ func TestProfileLazyCreateAndPatch(t *testing.T) {
 		t.Fatalf("lazy profile = %s", body)
 	}
 
-	// PATCH 修剪首尾空白,响应体为准(契约客户端要求)。
+	// PATCH trims leading/trailing whitespace; the response body is authoritative (contract client requirement).
 	rec = call(t, p, http.MethodPatch, "/v1/player/profile",
 		`{"displayName":"  新名字  ","avatarUrl":"https://cdn.example/a.png"}`)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"displayName":"新名字"`) {
@@ -79,13 +79,13 @@ func TestProfileLazyCreateAndPatch(t *testing.T) {
 		t.Fatalf("avatarUrl = %s", rec.Body.String())
 	}
 
-	// GET 回读一致。
+	// GET reads back consistently.
 	rec = call(t, p, http.MethodGet, "/v1/player/profile", "")
 	if !strings.Contains(rec.Body.String(), `"displayName":"新名字"`) {
 		t.Fatalf("get after patch = %s", rec.Body.String())
 	}
 
-	// 跨账号隔离:另一账号各自建档。
+	// cross-account isolation: another account creates its own profile.
 	p2 := New(Options{Clock: func() time.Time { return baseTime },
 		RequireAuth: withAccountScope("acc_2", "game_demo", "prod")})
 	rec = call(t, p2, http.MethodGet, "/v1/player/profile", "")
@@ -105,12 +105,12 @@ func TestProfileValidation(t *testing.T) {
 	bad("空名(修剪后)", `{"displayName":"   "}`)
 	bad("超长", `{"displayName":"`+strings.Repeat("字", 31)+`"}`)
 	bad("非 JSON", `oops`)
-	// avatarUrl 超长。
+	// avatarUrl overlong.
 	if rec := call(t, p, http.MethodPatch, "/v1/player/profile",
 		`{"avatarUrl":"`+strings.Repeat("a", 2049)+`"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("avatarUrl: %d", rec.Code)
 	}
-	// 边界内合法:30 字符 + 2048 URL。
+	// in-bounds legal: 30 chars + a 2048 URL.
 	if rec := call(t, p, http.MethodPatch, "/v1/player/profile",
 		`{"displayName":"`+strings.Repeat("字", 30)+`"}`); rec.Code != 200 {
 		t.Fatalf("30 字符应合法: %d", rec.Code)
@@ -120,7 +120,7 @@ func TestProfileValidation(t *testing.T) {
 func TestCharactersBindIdempotentAndScopeIsolated(t *testing.T) {
 	p := newP("acc_1")
 
-	// 绑定 → 绑定同 ID 幂等(相同 boundAt,列表不重复)。
+	// bind → binding the same ID is idempotent (same boundAt, no duplicate in the list).
 	rec := call(t, p, http.MethodPost, "/v1/player/characters", `{"playerId":"char_001"}`)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"playerId":"char_001"`) {
 		t.Fatalf("bind = %d %s", rec.Code, rec.Body.String())
@@ -134,7 +134,7 @@ func TestCharactersBindIdempotentAndScopeIsolated(t *testing.T) {
 		t.Fatalf("重复绑定不应产生第二条: %s", rec.Body.String())
 	}
 
-	// scope 隔离:同账号另一游戏(env 不同)各自成表。
+	// scope isolation: the same account in another game (different env) forms a separate table.
 	pOther := New(Options{Clock: func() time.Time { return baseTime },
 		RequireAuth: withAccountScope("acc_1", "game_demo", "staging")})
 	rec = call(t, pOther, http.MethodGet, "/v1/player/characters", "")
@@ -151,11 +151,11 @@ func TestCharactersLimitAndValidation(t *testing.T) {
 			t.Fatalf("bind %d: %d", i, rec.Code)
 		}
 	}
-	// 第 51 条 → 400(契约:≤50/账号/scope)。
+	// the 51st entry → 400 (contract: ≤50 per account per scope).
 	if rec := call(t, p, http.MethodPost, "/v1/player/characters", `{"playerId":"overflow"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("overflow: %d", rec.Code)
 	}
-	// 非法 playerId。
+	// illegal playerId.
 	if rec := call(t, p, http.MethodPost, "/v1/player/characters", `{"playerId":""}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("empty playerId: %d", rec.Code)
 	}
@@ -165,7 +165,7 @@ func TestCharactersLimitAndValidation(t *testing.T) {
 }
 
 func TestFailClosedWithoutAuth(t *testing.T) {
-	p := New(Options{}) // 未注入 RequireAuth:fail-closed
+	p := New(Options{}) // RequireAuth not injected: fail-closed
 	if rec := call(t, p, http.MethodGet, "/v1/player/profile", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401(fail-closed)", rec.Code)
 	}

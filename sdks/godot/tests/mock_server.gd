@@ -1,10 +1,10 @@
-# 测试件:原始 HTTP/1.1 mock(TCPServer 真监听)。记录解析后的请求
-# (method/path/headers/body,头键小写);按序回放 responses(「HTTP/」开头原样
-# 发送,裸串包成 200 JSON 响应)。enqueue_stream 入队 SSE 流响应并持有连接,
-# pushes 逐段推送,hangup() 断开;非流模式响应后即断。
-# 分框:stream_chunked 默认真——Godot HTTPClient 不支持无 Content-Length 的
-# close 分隔响应体(收完头即判响应完成,永不进 STATUS_BODY),SSE 必须 chunked;
-# 自建网关(Go net/http 在 Content-Length 缺省时自动补 chunked)天然满足。
+# Test harness: a raw HTTP/1.1 mock (a real TCPServer listener). Records the parsed requests
+# (method/path/headers/body, header keys lowercased); replays responses in order (an "HTTP/-prefixed string is sent
+# verbatim, a bare string is wrapped into a 200 JSON response). enqueue_stream queues an SSE stream response and
+# holds the connection, pushes feeds it segment by segment, hangup() disconnects; non-stream mode drops right after the response.
+# Framing: stream_chunked defaults to true -- Godot HTTPClient does not support a close-delimited body without Content-Length
+# (once headers are collected it declares the response complete, never entering STATUS_BODY), so SSE must be chunked;
+# a self-hosted gateway (Go net/http adds chunked automatically when Content-Length is absent) satisfies this by nature.
 extends RefCounted
 
 const SSE_HEAD := "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
@@ -14,8 +14,8 @@ var responses: Array = []
 var seen: Array = []
 var port: int = 0
 var stream_chunked: bool = true
-var held: StreamPeerTCP = null  # 长连当前连接(SSE 响应后持有)
-var pushes: Array = []  # 待推送给长连的原始文本段(跨 chunk 分行用例由此构造)
+var held: StreamPeerTCP = null  # the current long-lived connection (held after the SSE response)
+var pushes: Array = []  # raw text segments awaiting push to the long-lived connection (how the cross-chunk line-split case is built)
 var close_requested: bool = false
 
 
@@ -31,7 +31,7 @@ func stop() -> void:
 	srv.stop()
 
 
-## 入队一条 SSE 流响应;first 为首批帧文本(可空,随响应头同段发出)。
+## Queue an SSE stream response; first is the initial batch of frame text (may be empty, sent in the same segment as the response headers).
 func enqueue_stream(first: String = "") -> void:
 	responses.append("__SSE__" + first)
 
@@ -55,8 +55,8 @@ func _wire(text: String) -> PackedByteArray:
 	return text.to_utf8_buffer()
 
 
-## 协程:泵一步。长连保持期先推积压、按需断开;否则服务一个请求
-## (读全头 + Content-Length 体后应答)。调用方 await。
+## Coroutine: pump one step. During the long-lived hold, flush backlog first and disconnect when asked;
+## otherwise serve one request (reply after reading all headers + the Content-Length body). The caller awaits.
 func pump(tree: SceneTree) -> void:
 	if held != null:
 		var pending := PackedByteArray()
@@ -66,7 +66,7 @@ func pump(tree: SceneTree) -> void:
 			held.put_data(pending)
 		if close_requested:
 			if stream_chunked:
-				held.put_data("0\r\n\r\n".to_utf8_buffer())  # chunked 终止块
+				held.put_data("0\r\n\r\n".to_utf8_buffer())  # the chunked terminator chunk
 			held.disconnect_from_host()
 			held = null
 			close_requested = false
@@ -103,15 +103,15 @@ func pump(tree: SceneTree) -> void:
 			is_stream = true
 			stream_first = resp.substr(7)
 		elif not resp.begins_with("HTTP/"):
-			# 裸体入队:包成 200 JSON 响应(信封 JSON 由用例预包)。
+			# A bare body was queued: wrap it into a 200 JSON response (the envelope JSON is pre-wrapped by the test case).
 			resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % [resp.length(), resp]
 	if is_stream:
 		var head := SSE_HEAD if stream_chunked else SSE_HEAD.replace("Transfer-Encoding: chunked\r\n", "")
 		var wire := head.to_utf8_buffer()
 		if stream_first != "":
-			wire.append_array(_wire(stream_first))  # 首批帧随头同段发出
+			wire.append_array(_wire(stream_first))  # the first batch of frames is sent in the same segment as the headers
 		c.put_data(wire)
-		held = c  # SSE 长连:不断开,后续 pump 推送/挂断
+		held = c  # an SSE long-lived connection: do not disconnect, later pumps push / hang up
 	else:
 		c.put_data(resp.to_utf8_buffer())
 		c.disconnect_from_host()

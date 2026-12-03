@@ -1,14 +1,14 @@
-# M2 后段实名域客户端(契约 realname.md Frozen v1;consent 组 v1.1,F31)。
-# 红线落地:姓名/证件号只经 submit 传输一次,SDK 不缓存、不落盘、不进日志;
-# consent 的出生日期同款红线(只经 declare_age 传输一次,UI 展示仅年份);
-# playtime-report 与 consent/s2s/* 是 S2S 端点(F30/v1.1),SDK 不封装——接入方服务端直调。
+# M2 back-end realname-domain client (contract realname.md Frozen v1; the consent group v1.1, F31).
+# Red line in practice: name/ID number travel through submit exactly once -- the SDK does not cache, persist, or log them;
+# the same red line applies to consent's birth date (it travels through declare_age once, the UI shows the year only);
+# playtime-report and consent/s2s/* are S2S endpoints (F30/v1.1), not wrapped by the SDK -- the integrator's server calls them directly.
 
 class_name CourierRealNameService
 
 const PREFIX := "/v1/realname"
 
 var api: CourierApiClient
-var consent: Consent  # 嵌套面 RealName.Consent(契约 v1.1 投影)
+var consent: Consent  # the nested RealName.Consent surface (contract v1.1 projection)
 
 
 func _init(a: CourierApiClient) -> void:
@@ -16,29 +16,29 @@ func _init(a: CourierApiClient) -> void:
 	consent = Consent.new(a)
 
 
-## 提交核验(F27)。REJECTED/PENDING_REVIEW 也是有效提交结果,不是异常。
-## 能力未开启(501)→ data:null,调用方隐藏实名 UI,不进报错路径。
+## Submit verification (F27). REJECTED/PENDING_REVIEW are valid submission outcomes too, not exceptions.
+## Capability off (501) -> data:null; the caller hides the realname UI, no error path.
 func submit(player_name: String, id_number: String) -> Dictionary:
 	return await _send_or_disabled("POST", PREFIX + "/verify",
 			{"name": player_name, "idNumber": id_number})
 
 
-## 状态查询(F27)。能力未开启 → data:null。
+## Status query (F27). Capability off -> data:null.
 func status() -> Dictionary:
 	return await _send_or_disabled("GET", PREFIX + "/status", null)
 
 
-## 可玩时段查询(F28)。能力未开启 → data:null(接入方自行决定是否限制)。
+## Playable-hours query (F28). Capability off -> data:null (the integrator decides whether to restrict).
 func curfew() -> Dictionary:
 	return await _send_or_disabled("GET", PREFIX + "/curfew", null)
 
 
-## 充值额度校验(F29):支付下单前的前置校验;能力未开启 → data:null(不拦支付,由接入方决定)。
+## Charge-limit check (F29): a pre-check before placing a payment order; capability off -> data:null (does not block payments, the integrator decides).
 func charge_check(amount_cents: int) -> Dictionary:
 	return await _send_or_disabled("POST", PREFIX + "/charge-check", {"amountCents": amount_cents})
 
 
-# 实名域专用降级:501 能力关闭按契约转「未启用」(data null),不走异常路径。
+# Realname-domain-specific degradation: 501 capability off is translated per contract into "not enabled" (data null), no exception path.
 func _send_or_disabled(method: String, path: String, body: Variant) -> Dictionary:
 	var r: Dictionary = await api.request(method, path, body, true)
 	if not bool(r.get("ok", false)) and CourierApiError.is_capability_disabled(r.get("error", {})):
@@ -46,15 +46,15 @@ func _send_or_disabled(method: String, path: String, body: Variant) -> Dictionar
 	return r
 
 
-# 年龄门/家长同意嵌套面(契约 v1.1,F31;挂载 /v1/realname/consent/*,玩家 Bearer)。
-# 判定经 200 载荷:同意态进 data,六态 UNDECLARED/ADULT/PENDING_PARENT/GRANTED/
-# DENIED/REVOKED 由服务端下发,SDK 不推断、零新增错误码。
-# 红线:birthDate 只经 declare_age 传输一次,SDK 不缓存、不落盘、不进诊断采集,
-# UI 展示仅年份;consent/s2s/* 是 S2S 端点,SDK 不封装。
-# SSE 推送 realname.consent.updated:OnConsentChanged 回调仅预留(事件分发在接入方,
-# SDK 不内置订阅);REVOKED 到达后的诊断停发联动是 diagnostics 预留位(注释预留)。
-# 默认关闭:501 COMMON_CAPABILITY_DISABLED → data:null,接入方隐藏年龄门 UI,
-# 不进报错路径(同实名域 v1);其余错误照常 typed。
+# Age gate / parental consent nested surface (contract v1.1, F31; mounted at /v1/realname/consent/*, player Bearer).
+# The verdict comes in the 200 payload: the consent state lands in data, the six states UNDECLARED/ADULT/PENDING_PARENT/GRANTED/
+# DENIED/REVOKED are delivered by the server; the SDK infers nothing and adds zero new error codes.
+# Red line: birthDate travels through declare_age exactly once -- the SDK does not cache, persist, or feed diagnostic collection,
+# and the UI shows the year only; consent/s2s/* are S2S endpoints, not wrapped by the SDK.
+# SSE push realname.consent.updated: the OnConsentChanged callback is a reserved stub only (event dispatch belongs to the integrator;
+# the SDK does not subscribe built-in); the coordinated halt of diagnostics after REVOKED arrives is a diagnostics reservation slot (reserved in comments).
+# Off by default: 501 COMMON_CAPABILITY_DISABLED -> data:null, the integrator hides the age-gate UI,
+# no error path (same as the realname domain v1); other errors return typed as usual.
 class Consent:
 	const PATH := "/v1/realname/consent"
 
@@ -65,26 +65,26 @@ class Consent:
 		api = a
 
 
-	## 同意状态查询。declaredAt/grantedAt/revokedAt/requestExpiresAt 只在对应态
-	## 下发,缺省即缺键。能力未开启(501)→ data:null,接入方隐藏年龄门 UI。
+	## Consent status query. declaredAt/grantedAt/revokedAt/requestExpiresAt are delivered only in their
+	## corresponding state, absent = key missing. Capability off (501) -> data:null, the integrator hides the age-gate UI.
 	func status() -> Dictionary:
 		return await _send_or_disabled("GET", PATH + "/status", null)
 
 
-	## 年龄申报(申报即判定,响应 data = 同意状态;防回拨:重复申报仅趋严生效)。
-	## 红线:birthDate 只经本调用传输一次,SDK 不缓存、不落盘、不进诊断采集。
+	## Declare age (declaration is the verdict; response data = consent state; anti-rollback: a repeat declaration only tightens).
+	## Red line: birthDate travels through this call exactly once -- the SDK does not cache, persist, or feed diagnostic collection.
 	func declare_age(birth_date: String) -> Dictionary:
 		return await _send_or_disabled("POST", PATH + "/declare-age",
 				{"birthDate": birth_date})
 
 
-	## 发起 VPC 家长同意请求(空体;仅 PENDING_PARENT 态可发起,请求期内幂等,
-	## 未过期返回同一 requestId)。能力未开启(501)→ data:null。
+	## Start a VPC parental-consent request (empty body; only issuable in the PENDING_PARENT state, idempotent within the request
+	## window, an unexpired request returns the same requestId). Capability off (501) -> data:null.
 	func request_parent_consent() -> Dictionary:
 		return await _send_or_disabled("POST", PATH + "/parent-consent/request", {})
 
 
-	# consent 面专用降级:501 能力关闭按契约转「未启用」(data null),不走异常路径。
+	# Consent-surface-specific degradation: 501 capability off is translated per contract into "not enabled" (data null), no exception path.
 	func _send_or_disabled(method: String, path: String, body: Variant) -> Dictionary:
 		var r: Dictionary = await api.request(method, path, body, true)
 		if not bool(r.get("ok", false)) and CourierApiError.is_capability_disabled(r.get("error", {})):

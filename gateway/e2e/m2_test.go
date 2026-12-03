@@ -1,6 +1,6 @@
-// 批次 6(M2)网关级验收:运营发布公告 → SSE 5s 内送达 + 拉取历史可用;
-// 推送通道关闭 → 501 降级且拉取兜底;提单 → 坐席回复 → 玩家实时可见。
-// 装配与 cmd/gateway/main.go 同构(account + herald/croupier/chirp 共享会话校验)。
+// Batch 6 (M2) gateway-level acceptance: operations publishes an announcement → delivered over SSE within 5s + history fetch available;
+// push channel off → 501 degradation with history fetch as the fallback; ticket → agent reply → visible to the player in real time.
+// Assembly is isomorphic to cmd/gateway/main.go (account + herald/croupier/chirp sharing session verification).
 package e2e
 
 import (
@@ -24,7 +24,7 @@ import (
 	"github.com/cuihairu/courier/gateway/routing"
 )
 
-// harness 全链路装配(messagesEnabled=false 时路由表不含 messages)。
+// harness is the full-chain assembly (with messagesEnabled=false the routing table has no messages).
 type harness struct {
 	srv      *httptest.Server
 	announce *herald.AnnouncementProvider
@@ -58,7 +58,7 @@ func newHarness(t *testing.T, messagesEnabled bool) *harness {
 	return &harness{srv: srv, croupier: croupierP, announce: heraldP}
 }
 
-// login 游客登录取 token。
+// login performs guest login for a token.
 func (h *harness) login(t *testing.T) string {
 	t.Helper()
 	body := `{"deviceId":"e2e-dev","platform":"linux"}`
@@ -85,13 +85,13 @@ func (h *harness) scopeHeaders(r *http.Request) {
 	r.Header.Set("X-Courier-Env", "prod")
 }
 
-// sseEvent SSE 单事件(从帧解析)。
+// sseEvent is one SSE event (parsed from the frame).
 type sseEvent struct {
 	Type string
 	Data string
 }
 
-// openStream 打开 SSE 流;返回事件通道(读到首个帧后调用方可确认订阅建立)。
+// openStream opens the SSE stream; returns the event channel (once the first frame is read the caller can confirm the subscription is established).
 func (h *harness) openStream(t *testing.T, token string) (<-chan sseEvent, <-chan error, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -138,7 +138,7 @@ func (h *harness) openStream(t *testing.T, token string) (<-chan sseEvent, <-cha
 	return events, errs, cancel
 }
 
-// awaitEvent 等指定类型的事件(5s 上限,契约验收「5s 内收到」)。
+// awaitEvent waits for an event of the given type (5s cap, contract acceptance "received within 5s").
 func awaitEvent(t *testing.T, events <-chan sseEvent, typ string) sseEvent {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
@@ -157,7 +157,7 @@ func awaitEvent(t *testing.T, events <-chan sseEvent, typ string) sseEvent {
 	}
 }
 
-// scopeGet 带认证的 GET;返回状态码与 body。
+// scopeGet sends an authenticated GET; returns the status code and body.
 func (h *harness) scopeGet(t *testing.T, path, token string) (int, string) {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+path, nil)
@@ -174,15 +174,15 @@ func (h *harness) scopeGet(t *testing.T, path, token string) (int, string) {
 	return resp.StatusCode, string(body)
 }
 
-// M2 验收一:运营发布公告 → 玩家端 5s 内收到推送并可拉取历史。
+// M2 acceptance one: operations publishes an announcement → the player receives the push within 5s and can fetch history.
 func TestAnnouncementPublished_PushesWithin5s_ThenPullHistory(t *testing.T) {
 	h := newHarness(t, true)
 	token := h.login(t)
 	events, _, cancel := h.openStream(t, token)
 	defer cancel()
 
-	// 运营侧发布(管理面入口)。chirp handleStream 在 WriteHeader 前同步注册
-	// 订阅者,openStream 返回 200 即订阅已建立,无需额外等待。
+	// operations-side publish (admin-plane entry). chirp handleStream registers the subscriber synchronously
+	// before WriteHeader; openStream returning 200 means the subscription is established, no extra wait needed.
 	a, err := h.announce.Publish("版本 1.2 已发布", "新增公会战玩法", "INFO", nil, nil, nil, "", "")
 	if err != nil {
 		t.Fatalf("publish: %v", err)
@@ -200,7 +200,7 @@ func TestAnnouncementPublished_PushesWithin5s_ThenPullHistory(t *testing.T) {
 		t.Fatalf("event data mismatch: %+v", data)
 	}
 
-	// 拉取历史(通道只是优化,列表是权威)。
+	// fetch history (the channel is only an optimization; the list is authoritative).
 	status, body := h.scopeGet(t, "/v1/announcements?limit=20", token)
 	if status != http.StatusOK {
 		t.Fatalf("list status = %d, body = %s", status, body)
@@ -221,12 +221,12 @@ func TestAnnouncementPublished_PushesWithin5s_ThenPullHistory(t *testing.T) {
 	}
 }
 
-// M2 验收一(反面):推送通道关闭 → stream 501 降级,公告拉取兜底可用。
+// M2 acceptance one (negative): push channel off → stream degrades to 501, announcement history fetch remains available as the fallback.
 func TestMessagesDisabled_StreamDegrades_PullFallbackWorks(t *testing.T) {
 	h := newHarness(t, false)
 	token := h.login(t)
 
-	// 通道降级:501 COMMON_CAPABILITY_DISABLED(结构化信封)。
+	// channel degradation: 501 COMMON_CAPABILITY_DISABLED (structured envelope).
 	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/v1/messages/stream", nil)
 	h.scopeHeaders(req)
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -248,21 +248,21 @@ func TestMessagesDisabled_StreamDegrades_PullFallbackWorks(t *testing.T) {
 		t.Fatalf("stream body = %s, err = %v", body, err)
 	}
 
-	// 拉取兜底:公告列表照常。
+	// fetch fallback: the announcement list works as usual.
 	status, pullBody := h.scopeGet(t, "/v1/announcements", token)
 	if status != http.StatusOK {
 		t.Fatalf("pull fallback status = %d, body = %s", status, pullBody)
 	}
 }
 
-// M2 验收二:玩家提单 → 坐席回复 → 玩家端实时可见(SSE)+ 详情含回复。
+// M2 acceptance two: player files a ticket → agent replies → visible to the player in real time (SSE) + detail contains the reply.
 func TestTicketCreated_AgentReply_LiveVisibleInStreamAndDetail(t *testing.T) {
 	h := newHarness(t, true)
 	token := h.login(t)
 	events, _, cancel := h.openStream(t, token)
 	defer cancel()
 
-	// 玩家提单。
+	// player files a ticket.
 	req, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/v1/support/tickets",
 		strings.NewReader(`{"title":"充值未到账","body":"订单 123 未发货","category":"PAYMENT"}`))
 	h.scopeHeaders(req)
@@ -285,12 +285,12 @@ func TestTicketCreated_AgentReply_LiveVisibleInStreamAndDetail(t *testing.T) {
 		t.Fatalf("提单后应为 OPEN, got %s", created.Data.Status)
 	}
 
-	// 坐席回复(管理面)。
+	// agent reply (admin plane).
 	if err := h.croupier.AgentReply(created.Data.ID, "已补发,请重新登录查收"); err != nil {
 		t.Fatalf("agent reply: %v", err)
 	}
 
-	// 玩家端实时收到事件。
+	// the player receives the event in real time.
 	ev := awaitEvent(t, events, "support.ticket_replied")
 	var data struct {
 		TicketID string `json:"ticketId"`
@@ -299,7 +299,7 @@ func TestTicketCreated_AgentReply_LiveVisibleInStreamAndDetail(t *testing.T) {
 		t.Fatalf("reply event data = %s, err = %v", ev.Data, err)
 	}
 
-	// 详情:状态 REPLIED + 坐席消息在列。
+	// detail: status REPLIED + the agent message listed.
 	status, body := h.scopeGet(t, "/v1/support/tickets/"+created.Data.ID, token)
 	if status != http.StatusOK {
 		t.Fatalf("detail status = %d, body = %s", status, body)
@@ -326,13 +326,13 @@ func TestTicketCreated_AgentReply_LiveVisibleInStreamAndDetail(t *testing.T) {
 	}
 }
 
-// 契约端点覆盖:公告详情(GET /v1/announcements/{id})与客服 FAQ(GET /v1/support/faq)。
-// 两路由此前既无 provider 单测也不在 e2e 内(herald/croupier 无 *_test.go),此处补齐。
+// Contract endpoint coverage: announcement detail (GET /v1/announcements/{id}) and support FAQ (GET /v1/support/faq).
+// Both previously had neither provider unit tests nor e2e coverage (herald/croupier had no *_test.go); covered here.
 func TestAnnouncementDetailAndSupportFAQ_ContractEndpoints(t *testing.T) {
 	h := newHarness(t, true)
 	token := h.login(t)
 
-	// 公告详情:命中返回 DTO,缺失/过期同码不泄露存在性(announcement.md)。
+	// announcement detail: a hit returns the DTO; missing/expired use the same code with no existence leak (announcement.md).
 	a, err := h.announce.Publish("维护通知", "周三 03:00-05:00 停服", "WARNING", nil, nil, nil, "", "")
 	if err != nil {
 		t.Fatalf("publish: %v", err)
@@ -354,13 +354,13 @@ func TestAnnouncementDetailAndSupportFAQ_ContractEndpoints(t *testing.T) {
 		t.Fatalf("detail mismatch: %+v", detail.Data)
 	}
 
-	// 详情反面:不存在的 id → 404 ANNOUNCEMENT_NOT_FOUND。
+	// detail negative: a nonexistent id → 404 ANNOUNCEMENT_NOT_FOUND.
 	status, body = h.scopeGet(t, "/v1/announcements/ann_missing", token)
 	if status != http.StatusNotFound || !strings.Contains(body, "ANNOUNCEMENT_NOT_FOUND") {
 		t.Fatalf("missing detail: status = %d, body = %s", status, body)
 	}
 
-	// 客服 FAQ:关键词检索命中 AddFAQ 注入项。
+	// support FAQ: keyword search hits the items injected via AddFAQ.
 	h.croupier.AddFAQ("如何充值", "在商城页点击充值按钮", []string{"充值", "商城"})
 	status, body = h.scopeGet(t, "/v1/support/faq?keyword=%E5%85%85%E5%80%BC", token)
 	if status != http.StatusOK {
@@ -381,7 +381,7 @@ func TestAnnouncementDetailAndSupportFAQ_ContractEndpoints(t *testing.T) {
 	}
 }
 
-// 通道认证:匿名 401(契约 messages.md)。
+// channel authentication: anonymous → 401 (contract messages.md).
 func TestStreamRequiresAuth_Anonymous401(t *testing.T) {
 	h := newHarness(t, true)
 	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/v1/messages/stream", nil)
@@ -397,7 +397,7 @@ func TestStreamRequiresAuth_Anonymous401(t *testing.T) {
 	}
 }
 
-// scopePost 带认证的 POST;返回状态码与 body。
+// scopePost sends an authenticated POST; returns the status code and body.
 func (h *harness) scopePost(t *testing.T, path, body, token string) (int, string) {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, h.srv.URL+path, strings.NewReader(body))
@@ -414,8 +414,8 @@ func (h *harness) scopePost(t *testing.T, path, body, token string) (int, string
 	return resp.StatusCode, string(raw)
 }
 
-// v1.1 公告定向过滤(announcement.md「定向过滤匹配规则」):维度全命中才可见;
-// 请求缺该维度 = 不排除;filters 值空集合 = 维度不启用;未命中详情同码 404 不泄露存在性。
+// v1.1 targeted announcement filtering (announcement.md "targeted filtering match rules"): visible only when every dimension matches;
+// a request missing the dimension = not excluded; an empty filters value set = the dimension is disabled; a missed detail is 404 with the same code and no existence leak.
 func TestAnnouncementTargetedFilters_V11(t *testing.T) {
 	h := newHarness(t, true)
 	token := h.login(t)
@@ -464,20 +464,20 @@ func TestAnnouncementTargetedFilters_V11(t *testing.T) {
 		}
 	}
 
-	// 维度全命中:三条全可见。
+	// all dimensions matched: all three visible.
 	st, bd := h.scopeGet(t, "/v1/announcements?limit=20&platform=ios&region=CN", token)
 	assertIDs(st, bd, targeted.ID, open.ID, emptyDim.ID)
-	// 维度未命中(platform=android):定向公告被排除;open 不过滤;空集合维度不启用。
+	// dimension miss (platform=android): the targeted announcement is excluded; open is unfiltered; an empty-set dimension is disabled.
 	st, bd = h.scopeGet(t, "/v1/announcements?limit=20&platform=android", token)
 	assertIDs(st, bd, open.ID, emptyDim.ID)
-	// 请求缺维度 = 该维度不排除(不带参数 → 全量)。
+	// request missing the dimension = that dimension does not exclude (no parameters → the full set).
 	st, bd = h.scopeGet(t, "/v1/announcements?limit=20", token)
 	assertIDs(st, bd, targeted.ID, open.ID, emptyDim.ID)
-	// 只给 region(命中)而缺 platform:定向公告对缺维度不排除 → 仍可见。
+	// region given (match) but platform missing: the targeted announcement does not exclude on a missing dimension → still visible.
 	st, bd = h.scopeGet(t, "/v1/announcements?limit=20&region=CN", token)
 	assertIDs(st, bd, targeted.ID, open.ID, emptyDim.ID)
 
-	// 详情:未命中维度 → 404 ANNOUNCEMENT_NOT_FOUND(同码,不泄露存在性);命中 → 200。
+	// detail: dimension miss → 404 ANNOUNCEMENT_NOT_FOUND (same code, no existence leak); hit → 200.
 	status, body := h.scopeGet(t, "/v1/announcements/"+targeted.ID+"?platform=android", token)
 	if status != http.StatusNotFound || !strings.Contains(body, "ANNOUNCEMENT_NOT_FOUND") {
 		t.Fatalf("未命中详情: status = %d, body = %s", status, body)
@@ -488,9 +488,9 @@ func TestAnnouncementTargetedFilters_V11(t *testing.T) {
 	}
 }
 
-// v1.1 多语内容(announcement.md「多语内容」F76):一条公告 = 单语内容,多语 = 管理面分条;
-// 可见性仍由 filters 的 language 维度决定(零新机制),行内 language/groupKey 是语种声明
-// 元数据,只读回显、不参与匹配;缺省字段 omitempty 不出现。
+// v1.1 multilingual content (announcement.md "multilingual content" F76): one announcement = single-language content, multiple languages = separate admin-plane entries;
+// visibility is still decided by the filters language dimension (zero new mechanisms); the inline language/groupKey are language-declaration
+// metadata, echoed read-only and not participating in matching; absent fields do not appear (omitempty).
 func TestAnnouncementLanguages_V11(t *testing.T) {
 	h := newHarness(t, true)
 	token := h.login(t)
@@ -543,41 +543,41 @@ func TestAnnouncementLanguages_V11(t *testing.T) {
 		}
 	}
 
-	// 不带 language 参数:三条全可见(缺省维度不参与过滤)。
+	// without the language parameter: all three visible (a defaulting dimension does not participate in filtering).
 	st, bd := h.scopeGet(t, "/v1/announcements?limit=20", token)
 	if st != http.StatusOK {
 		t.Fatalf("list status = %d, body = %s", st, bd)
 	}
 	hasAll(ids(bd), zh.ID, en.ID, plain.ID)
 
-	// language=zh-CN:命中中文条 + 未声明语种条;英文条被 filters 排除。
+	// language=zh-CN: hits the Chinese entry + the undeclared-language entry; the English entry is excluded by filters.
 	st, bd = h.scopeGet(t, "/v1/announcements?limit=20&language=zh-CN", token)
 	hasAll(ids(bd), zh.ID, plain.ID)
 
-	// language=ja:中英两条都被排除,只剩未声明语种条。
+	// language=ja: both the Chinese and English entries are excluded, only the undeclared-language entry remains.
 	st, bd = h.scopeGet(t, "/v1/announcements?limit=20&language=ja", token)
 	hasAll(ids(bd), plain.ID)
 
-	// 详情:命中语种 → 200 且回显 language/groupKey;声明字段只读不解释。
+	// detail: language hit → 200 and language/groupKey echoed; declaration fields are read-only, never interpreted.
 	st, bd = h.scopeGet(t, "/v1/announcements/"+zh.ID+"?language=zh-CN", token)
 	if st != http.StatusOK || !strings.Contains(bd, `"language":"zh-CN"`) ||
 		!strings.Contains(bd, `"groupKey":"maint"`) {
 		t.Fatalf("命中详情: status = %d, body = %s", st, bd)
 	}
-	// 详情:语种未命中 → 404 ANNOUNCEMENT_NOT_FOUND(同码,不泄露存在性)。
+	// detail: language miss → 404 ANNOUNCEMENT_NOT_FOUND (same code, no existence leak).
 	st, bd = h.scopeGet(t, "/v1/announcements/"+zh.ID+"?language=ja", token)
 	if st != http.StatusNotFound || !strings.Contains(bd, "ANNOUNCEMENT_NOT_FOUND") {
 		t.Fatalf("未命中详情: status = %d, body = %s", st, bd)
 	}
-	// 详情:未声明语种的行,language/groupKey 字段不出现(omitempty)。
+	// detail: on an undeclared-language entry the language/groupKey fields do not appear (omitempty).
 	st, bd = h.scopeGet(t, "/v1/announcements/"+plain.ID, token)
 	if st != http.StatusOK || strings.Contains(bd, `"language"`) || strings.Contains(bd, `"groupKey"`) {
 		t.Fatalf("无声明详情: status = %d, body = %s", st, bd)
 	}
 }
 
-// v1.1 工单上下文(support.md POST /tickets context):服务端零解释透传回
-// ticket.context(列表/详情一致);形状违规 → 400 COMMON_INVALID_ARGUMENT。
+// v1.1 ticket context (support.md POST /tickets context): the server passes the value back through with zero interpretation into
+// ticket.context (consistent between list and detail); shape violations → 400 COMMON_INVALID_ARGUMENT.
 func TestTicketContextEcho_V11(t *testing.T) {
 	h := newHarness(t, true)
 	token := h.login(t)
@@ -601,7 +601,7 @@ func TestTicketContextEcho_V11(t *testing.T) {
 		t.Fatalf("context 回显不符: %v", created.Data.Context)
 	}
 
-	// 详情再读:透传值一致。
+	// detail re-read: the passed-through value is consistent.
 	status, body = h.scopeGet(t, "/v1/support/tickets/"+created.Data.ID, token)
 	if status != http.StatusOK {
 		t.Fatalf("detail status = %d, body = %s", status, body)
@@ -620,7 +620,7 @@ func TestTicketContextEcho_V11(t *testing.T) {
 		t.Fatalf("详情 context 不一致: %v", detail.Data.Ticket.Context)
 	}
 
-	// 违规形状 → 400(键非法字符 / 超 10 键 / 值嵌套对象)。
+	// violating shapes → 400 (illegal character in a key / more than 10 keys / nested object as a value).
 	bad := []string{
 		`{"title":"t","body":"b","context":{"bad-key!":1}}`,
 		`{"title":"t","body":"b","context":{"k1":1,"k2":1,"k3":1,"k4":1,"k5":1,"k6":1,"k7":1,"k8":1,"k9":1,"k10":1,"k11":1}}`,

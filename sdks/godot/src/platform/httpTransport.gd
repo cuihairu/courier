@@ -1,18 +1,18 @@
-# L3 平台传输(Godot HTTPClient):L2 Transport 抽象的平台实现。
-# HTTPClient 为 poll 增量模型(无 Node 依赖,headless 可跑):每次 poll 推进一步,
-# 帧间用 frame_f 让出(默认取 Engine 主循环;--script 测试环境注入)。
-# 返回 TransportResult 契约(见 src/core/transport.gd):响应头键小写归一。
+# L3 platform transport (Godot HTTPClient): the platform implementation of the L2 Transport abstraction.
+# HTTPClient is a poll-based incremental model (no Node dependency, runs headless): each poll advances one step,
+# and frame_f yields between frames (defaults to the Engine main loop; injected in the --script test environment).
+# Returns the TransportResult contract (see src/core/transport.gd): response header keys normalized to lowercase.
 
 class_name CourierHTTPTransport
 extends CourierTransport
 
 const DEFAULT_TIMEOUT_MS := 15000
 
-var frame_f: Callable = Callable()  # () -> void 协程:让出一帧(测试注入;默认 Engine 主循环)
+var frame_f: Callable = Callable()  # () -> void coroutine: yield one frame (test injection; defaults to the Engine main loop)
 var timeout_ms: int = DEFAULT_TIMEOUT_MS
 
 
-## 协程发送;调用方必须 await。
+## Coroutine send; the caller must await.
 func send(request: Dictionary) -> Dictionary:
 	var u: Dictionary = _split_url(str(request.get("url", "")))
 	if str(u["host"]) == "":
@@ -45,12 +45,12 @@ func send(request: Dictionary) -> Dictionary:
 
 	var resp_body := PackedByteArray()
 	var resp_headers := {}
-	var expected := -1  # 响应体长度(Content-Length);-1 = 未得头
+	var expected := -1  # expected body length (Content-Length); -1 = headers not yet received
 	deadline = Time.get_ticks_msec() + timeout_ms
 	while true:
 		hc.poll()
 		var st := hc.get_status()
-		# 响应头仅在收体期间可读(收完后被引擎清空),须在循环内捕获。
+		# Response headers are readable only while the body is being received (the engine clears them afterwards), so they must be captured inside the loop.
 		if resp_headers.is_empty() and hc.has_response():
 			resp_headers = _response_headers(hc)
 			var cl := str(resp_headers.get("content-length", ""))
@@ -60,17 +60,17 @@ func send(request: Dictionary) -> Dictionary:
 			var chunk := hc.read_response_body_chunk()
 			if chunk.size() > 0:
 				resp_body.append_array(chunk)
-		# 完整性以 Content-Length 计数,不看终态:对端发完即断时,EOF 可与末字节
-		# 同一 poll 到达,状态直接跳 DISCONNECTED,CONNECTED 未必可观察。
+		# Completeness is counted via Content-Length, not inferred from the terminal state: when the peer disconnects
+		# right after sending, EOF can arrive in the same poll as the last byte, the state jumps straight to DISCONNECTED, and CONNECTED may never be observable.
 		if expected >= 0 and resp_body.size() >= expected:
 			break
 		if st == HTTPClient.STATUS_CONNECTED and hc.has_response() and expected < 0:
-			break  # 无 CL 头且已收全(如零体响应):头到即完成
+			break  # no CL header and already fully received (e.g. a zero-body response): done once headers arrive
 		if st == HTTPClient.STATUS_CONNECTION_ERROR:
 			return {"ok": false, "message": "courier: 连接错误"}
 		if st == HTTPClient.STATUS_DISCONNECTED:
 			if expected < 0 and hc.has_response():
-				break  # 无 CL:以断连收尾(close 分隔)
+				break  # no CL: terminated by disconnect (close-delimited)
 			return {"ok": false, "message": "courier: 连接错误"}
 		if Time.get_ticks_msec() > deadline:
 			return {"ok": false, "message": "courier: 响应超时"}
@@ -83,7 +83,7 @@ func send(request: Dictionary) -> Dictionary:
 	}
 
 
-# 让出一帧(协程):注入的 frame_f 优先;缺省取 Engine 主循环。
+# Yield one frame (coroutine): an injected frame_f takes priority; otherwise the Engine main loop.
 func _frame() -> void:
 	if frame_f.is_valid():
 		await frame_f.call()
@@ -93,7 +93,7 @@ func _frame() -> void:
 		await (ml as SceneTree).process_frame
 
 
-# 拆 url → {host, port, path, tls}(缺省端口随 scheme)。
+# Split a url -> {host, port, path, tls} (default port follows the scheme).
 func _split_url(url: String) -> Dictionary:
 	var rest := url
 	var tls := false
@@ -116,7 +116,7 @@ func _split_url(url: String) -> Dictionary:
 	return {"host": host, "port": port, "path": path, "tls": tls}
 
 
-# 方法名 → HTTPClient 枚举(未知容忍落 GET)。
+# Method name -> HTTPClient enum (unknowns tolerated and fall back to GET).
 func _method(m: String) -> int:
 	match m:
 		"POST":
@@ -131,7 +131,7 @@ func _method(m: String) -> int:
 			return HTTPClient.METHOD_GET
 
 
-# 响应头 → Dictionary(键小写归一,契约 transport.gd)。
+# Response headers -> Dictionary (keys normalized to lowercase, contract transport.gd).
 func _response_headers(hc: HTTPClient) -> Dictionary:
 	var out := {}
 	for line in hc.get_response_headers():

@@ -1,22 +1,22 @@
-# 测试门禁:push/PR 全仓跑一遍(与本地口径一致,仓内零三方依赖,无平台专属环境)。
+# Test gate: run the whole repo once on push/PR (same criteria as local; zero third-party deps in-repo, no platform-specific environment).
 #
-# 覆盖:Go(gateway 模块 + 根模块 tools:contractgen/packcheck/tsync,均 -race;外加 govulncheck
-# 双模块可达性扫描,需联网拉 vuln DB——仓内零三方依赖,唯一供应链面是 Go 标准库/工具链)、
-# Node 24 原生 TS
-# (cocos / miniprogram / laybox,零依赖 node --test)、UE(ISO C++17
-# 独立编译,g++ 无引擎依赖)、Unity 四个纯逻辑 dotnet 工程(dotnet test,
-# 引擎运行时不进门禁)、六端示例(起本地网关实跑 examples/,godot 端除外)。
+# Covers: Go (gateway module + root module tools: contractgen/packcheck/tsync, all with -race; plus a govulncheck
+# reachability scan over both modules, which needs network to fetch the vuln DB -- zero third-party deps in-repo, the only supply-chain surface is the Go stdlib/toolchain),
+# Node 24 native TS
+# (cocos / miniprogram / laybox, zero-dep node --test), UE (ISO C++17
+# standalone compilation, g++ with no engine dependency), the four Unity pure-logic dotnet projects (dotnet test,
+# engine runtime stays out of the gate), and the six example apps (a local gateway is started to really run examples/, except the godot one).
 #
-# 不覆盖:引擎本体运行时 —— unity 引擎内 Test Runner 用例、godot headless 用例
-# (本机 godot 4.3 可跑,CI 未装引擎;godot 示例同此口径,本地实跑验证)。
+# Not covered: engine runtimes themselves -- the unity in-engine Test Runner cases, the godot headless cases
+# (godot 4.3 can run them locally, CI has no engine installed; the godot example follows the same criteria, verified by local real runs).
 name: Tests
 
 on:
   push:
     branches: [main]
-    # 文档改动不编译(README「本地测试口径」规则 1):仅按扩展名排除,不整树
-    # 排除 docs/**——docs/contract/fixtures/*.json 是 contractgen 的测试输入
-    # (契约漂移守卫),改动它必须跑测试。
+    # Doc changes do not compile (README "local test criteria" rule 1): exclude by file extension only, never
+    # exclude docs/** wholesale -- docs/contract/fixtures/*.json is contractgen's test input
+    # (the contract-drift guard), so changing it must run the tests.
     paths-ignore:
       - '**/*.md'
       - '**/*.svg'

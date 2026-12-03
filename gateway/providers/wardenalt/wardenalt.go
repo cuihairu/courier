@@ -1,22 +1,22 @@
-// Package wardenalt 实名域第二实现(批次 64,契约 docs/contract/realname.md):
-// 托管核验形状——判定全部来自注入的核验服务(CloudVerifier:接入方对接
-// 阿里云/腾讯云慧眼/易盾/自有 Webhook 的适配,契约「自定义 Webhook」行),
-// 本包不解析证件号(连出生段都不提取)、不存指纹(本地只留判定结果),与
-// warden(自建核验:本地格式判定,零身份派生数据落库——指纹已移除,审核
-// 2026-10-18 表一#6)同契约异构:
-// 自建恒通过 vs 托管可 REJECTED/PENDING_REVIEW,是可观察的 wire 差异面。
+// Package wardenalt second real-name implementation (batch 64, contract docs/contract/realname.md):
+// managed verification shape — all verdicts come from the injected verification service (CloudVerifier: the integrator's adapter to
+// Aliyun / Tencent Cloud HuiYan / Yidun / their own Webhook; the contract's "custom Webhook" row),
+// this package does not parse ID numbers (not even the birth segment) and stores no fingerprints (only verdict results stay local), same contract as
+// warden (self-hosted verification: local format checks, zero identity-derived data persisted — fingerprints removed, audit
+// 2026-10-18 table 1 #6) with different internals:
+// self-hosted always passes vs managed can return REJECTED/PENDING_REVIEW — that is the observable wire difference face.
 //
-// 一致性证明:e2e/realname_conformance_test.go——两实现同一 wire 场景同断言
-// (批次 18 accountalt 先例)。接入方切换 = {"realname":{"primary":"warden-alt"}}
-// 一行配置;核验服务经 Options.Cloud 注入(Webhook 形状可用环境变量装配,见 main.go)。
+// Consistency proof: e2e/realname_conformance_test.go — both implementations, same wire scenarios, same assertions
+// (precedent: batch 18 accountalt). Integrator switch = {"realname":{"primary":"warden-alt"}},
+// a one-line config; the verification service is injected via Options.Cloud (the Webhook shape can be assembled from environment variables, see main.go).
 //
-// 治理:cloudCore 作为 primary 挂 router.Router(降级链/熔断/热重载复用批次 7
-// 治理引擎);未配核验服务 = fail-closed(HealthCheck 不过,不进路由)。
+// Governance: cloudCore is mounted as primary in router.Router (fallback chain/breaker/hot reload reuse the batch-7
+// governance engine); no verification service configured = fail-closed (HealthCheck fails and it stays out of routing).
 //
-// 红线(realname.md「字段脱敏与数据红线」):姓名/证件号只在调用栈内存活并
-// 仅透传给核验服务;本地持久化零身份派生数据(与 warden 同口径;本实现
-// 连出生段都不落地,口径更小);
-// 日志与 trace 禁明文——错误信息不含输入原文。
+// Red line (realname.md "Field Masking and Data Red Lines"): name/ID number live only on the call stack and
+// are passed through solely to the verification service; local persistence holds zero identity-derived data (same semantics as warden; this
+// implementation does not even persist the birth segment — an even narrower surface);
+// logs and traces forbid plaintext — error messages never contain the raw input.
 package wardenalt
 
 import (
@@ -40,12 +40,12 @@ import (
 	"github.com/cuihairu/courier/gateway/providers/router"
 )
 
-// DefaultName 注册名;路由表 {"realname":{"primary":"warden-alt"}} 即换。
+// DefaultName registration name; the routing table entry {"realname":{"primary":"warden-alt"}} switches to it.
 const DefaultName = "warden-alt"
 
 const prefixRealname = "/v1/realname/"
 
-// 实名状态(契约 realname.md;与 warden 同表)。
+// Real-name status (contract realname.md; same table as warden).
 const (
 	stateUnverified    = "UNVERIFIED"
 	statePendingReview = "PENDING_REVIEW"
@@ -53,42 +53,42 @@ const (
 	stateRejected      = "REJECTED"
 )
 
-// Verdict 托管核验服务返回的判定(契约不描述核验细节,判定语义归服务)。
+// Verdict the verdict returned by the managed verification service (the contract does not describe verification details; verdict semantics belong to the service).
 type Verdict struct {
 	State   string `json:"state"` // VERIFIED / REJECTED / PENDING_REVIEW
 	IsMinor bool   `json:"isMinor"`
-	AgeBand string `json:"ageBand,omitempty"` // "<8"/"8-16"/"16-18"/"18+";VERIFIED 时有效
+	AgeBand string `json:"ageBand,omitempty"` // "<8"/"8-16"/"16-18"/"18+"; valid when VERIFIED
 }
 
-// CloudVerifier 托管核验服务接缝:接入方实现本接口对接云核验 API
-// (Webhook 形状已内置,云 API 适配同形状)。返回 error = 调用失败,
-// 进治理熔断;业务判定(含 REJECTED)一律经 Verdict 返回。
+// CloudVerifier the managed verification service seam: integrators implement this interface against their cloud verification API
+// (the Webhook shape is built in; cloud API adapters follow the same shape). Returning an error = a call failure that
+// feeds the governance breaker; business verdicts (including REJECTED) always come back via Verdict.
 type CloudVerifier interface {
 	Verify(accountID, name, idNumber string) (Verdict, error)
 }
 
-// VerifierFunc 函数适配器(测试/联调脚本化)。
+// VerifierFunc function adapter (tests / integration scripting).
 type VerifierFunc func(accountID, name, idNumber string) (Verdict, error)
 
-// Verify 实现 CloudVerifier。
+// Verify implements CloudVerifier.
 func (f VerifierFunc) Verify(accountID, name, idNumber string) (Verdict, error) {
 	return f(accountID, name, idNumber)
 }
 
-// WebhookVerifier 自定义 Webhook 适配(契约 realname.md Provider 表末行):
-// POST JSON {accountId,name,idNumber} 到接入方核验服务,2xx 响应体即 Verdict;
-// 非 2xx / 非法判定 = 调用失败(进治理熔断,fallback 接管)。
+// WebhookVerifier custom Webhook adapter (the last row of realname.md's provider table):
+// POST JSON {accountId,name,idNumber} to the integrator's verification service; a 2xx response body is the Verdict;
+// non-2xx / an illegal verdict = a call failure (feeds the governance breaker; fallback takes over).
 type WebhookVerifier struct {
-	// Endpoint 接入方核验服务 URL(必须 HTTPS——realname.md 传输红线;
-	// 调用时 fail-closed 校验,明文地址直接拒绝,不发任何请求)。
+	// Endpoint the integrator's verification service URL (must be HTTPS — the realname.md transport red line;
+	// validated fail-closed at call time; a plaintext address is rejected outright with no request sent).
 	Endpoint string
-	// Client HTTP 客户端;nil = 缺省 5s 超时(核验调用必须有界,不拖垮降级链)。
-	// 提供时重定向策略仍被 HTTPS-only 覆盖(红线不受注入 Client 影响)。
+	// Client the HTTP client; nil = the default 5s timeout (verification calls must be bounded so they cannot drag down the fallback chain).
+	// When provided, the redirect policy is still overridden to HTTPS-only (the red line is unaffected by an injected Client).
 	Client *http.Client
 }
 
-// httpsOnly 重定向策略:每一跳必须保持 https,降级重定向 fail-closed
-// (审核 2026-10-18 表一#1:姓名/证件号绝不经明文跳转外泄)。
+// httpsOnly redirect policy: every hop must stay https; downgrade redirects are fail-closed
+// (audit 2026-10-18 table 1 #1: name/ID number must never leak through a plaintext hop).
 func httpsOnly(req *http.Request, via []*http.Request) error {
 	if req.URL.Scheme != "https" {
 		return fmt.Errorf("wardenalt: webhook redirect downgrades to %q (HTTPS-only)", req.URL.Scheme)
@@ -99,18 +99,18 @@ func httpsOnly(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// webhookClient 归一 HTTP 客户端:注入 Client 只保留其传输面(超时/Transport),
-// 重定向策略恒为 httpsOnly。
+// webhookClient normalized HTTP client: an injected Client contributes only its transport face (timeout/Transport);
+// the redirect policy is always httpsOnly.
 func webhookClient(c *http.Client) *http.Client {
 	if c == nil {
 		return &http.Client{Timeout: 5 * time.Second, CheckRedirect: httpsOnly}
 	}
-	cc := *c // 浅拷贝:Transport/Jar 只读共享,不触碰原 Client
+	cc := *c // shallow copy: Transport/Jar are shared read-only; the original Client is never touched
 	cc.CheckRedirect = httpsOnly
 	return &cc
 }
 
-// Verify 实现 CloudVerifier。
+// Verify implements CloudVerifier.
 func (w WebhookVerifier) Verify(accountID, name, idNumber string) (Verdict, error) {
 	if u, err := url.Parse(w.Endpoint); err != nil || u.Scheme != "https" || u.Host == "" {
 		return Verdict{}, fmt.Errorf(
@@ -149,14 +149,14 @@ func validVerdict(v Verdict) bool {
 	return false
 }
 
-// Window 可玩时段窗口(F28;策略配置归 Provider——契约明示,缺省同监管口径)。
+// Window playable-time window (F28; policy config belongs to the provider — stated by the contract; the default matches the regulatory semantics).
 type Window struct {
 	Weekday   time.Weekday
 	StartHour int
 	EndHour   int
 }
 
-// ChargeLimits 分年龄段充值限额(分;F29 监管口径缺省,与 warden 同表)。
+// ChargeLimits top-up limits per age band (in cents; the F29 regulatory semantics are the default, same table as warden).
 type ChargeLimits struct {
 	Single8To16Cents   int
 	Monthly8To16Cents  int
@@ -164,33 +164,33 @@ type ChargeLimits struct {
 	Monthly16To18Cents int
 }
 
-// Options 构造参数。
+// Options constructor parameters.
 type Options struct {
-	// Name 供应商标识(默认 DefaultName)。
+	// Name provider identifier (default DefaultName).
 	Name string
-	// Clock 当前时间(默认 time.Now)。
+	// Clock current time (default time.Now).
 	Clock func() time.Time
-	// RequireAuth 玩家侧认证中间件;nil = fail-closed(一律 401)。
+	// RequireAuth player-side auth middleware; nil = fail-closed (always 401).
 	RequireAuth func(http.Handler) http.Handler
-	// Cloud 托管核验服务;nil = fail-closed(HealthCheck 不过,不进路由)。
+	// Cloud the managed verification service; nil = fail-closed (HealthCheck fails and it stays out of routing).
 	Cloud CloudVerifier
-	// Fallbacks 降级链(依序;托管核验恒为 primary)。
+	// Fallbacks fallback chain (in order; the managed verification is always primary).
 	Fallbacks []router.RealNameProvider
-	// Breaker 熔断参数(零值 = 契约默认 5 次/30 调用)。
+	// Breaker breaker parameters (zero value = the contract default 5 failures / 30 calls).
 	Breaker router.BreakerConfig
-	// CurfewWindows 未成年可玩窗口(缺省 = 周五/六/日 20:00–21:00)。
+	// CurfewWindows minor playable windows (default = Friday/Saturday/Sunday 20:00–21:00).
 	CurfewWindows []Window
-	// Limits 分龄限额(缺省 = F29 监管口径)。
+	// Limits per-age-band limits (default = the F29 regulatory semantics).
 	Limits ChargeLimits
-	// S2SToken 接入方服务端凭证(playtime-report 专用);空 = S2S 端点 fail-closed 401。
+	// S2SToken integrator server credential (playtime-report only); empty = S2S endpoints fail-closed 401.
 	S2SToken string
-	// AuditSink 审计留痕接收面(F33;nil = 不产出审计事件)。与 warden 同形状
-	// (gateway/audit 共享接缝)——「同契约可换」要求切换实现不静默丢合规留痕。
+	// AuditSink audit trail sink (F33; nil = no audit events). The same shape as warden's
+	// (the shared gateway/audit seam) — "same contract, swappable" requires that switching implementations never silently drops compliance trails.
 	AuditSink audit.AuditSink
-	// Consent 同意管理配置(realname.md v1.1;nil = 能力关闭,consent 端点 501)。
+	// Consent consent management config (realname.md v1.1; nil = capability off, consent endpoints 501).
 	Consent *ConsentConfig
-	// Notify 推送钩子(realname.consent.updated,参数为 {"state": 新态};
-	// 仅状态迁移时调用);nil = 不推送。
+	// Notify push hook (realname.consent.updated, argument {"state": newState};
+	// called only on state transitions); nil = no push.
 	Notify func(eventType string, data any)
 }
 
@@ -207,7 +207,7 @@ func defaultLimits() ChargeLimits {
 	}
 }
 
-// Provider 实名域第二实现:HTTP 投影(/v1/realname/*)+ 治理路由(托管核验为主)。
+// Provider second real-name implementation: HTTP projection (/v1/realname/*) + governance routing (managed verification as primary).
 type Provider struct {
 	name   string
 	clock  func() time.Time
@@ -215,12 +215,12 @@ type Provider struct {
 	rt     *router.Router
 	core   *cloudCore
 	s2s    string
-	// auditSink 审计留痕接收面(F33;nil = 不产出)。
+	// auditSink audit trail sink (F33; nil = no output).
 	auditSink audit.AuditSink
-	consent   *ConsentConfig // nil = consent 能力关闭(端点 501)
+	consent   *ConsentConfig // nil = consent capability off (endpoints 501)
 }
 
-// New 装配;Fallbacks 注入即降级链(托管核验恒为 primary)。
+// New assembles; injecting Fallbacks builds the fallback chain (managed verification is always primary).
 func New(opts Options) *Provider {
 	if opts.Name == "" {
 		opts.Name = DefaultName
@@ -247,8 +247,8 @@ func New(opts Options) *Provider {
 		auditSink: opts.AuditSink, consent: opts.Consent}
 }
 
-// emitAudit 关键动作留痕(F33):nil sink 零开销;事件只含账号维度元数据,
-// 身份输入(姓名/证件号)到不了这里——红线在 handleVerify 处即已隔离。
+// emitAudit trails key actions (F33): a nil sink costs nothing; the event carries only account-level metadata;
+// identity inputs (name/ID number) never reach here — the red line isolates them already at handleVerify.
 func (p *Provider) emitAudit(action, accountID, outcome, traceID string) {
 	if p.auditSink == nil {
 		return
@@ -257,12 +257,12 @@ func (p *Provider) emitAudit(action, accountID, outcome, traceID string) {
 		Action: action, Outcome: outcome, At: p.clock()})
 }
 
-// ReloadFallbacks 热重载降级链(契约「热切换」:不重启,路由表原子替换)。
+// ReloadFallbacks hot-reloads the fallback chain (contract "hot switching": no restart, atomic routing table replacement).
 func (p *Provider) ReloadFallbacks(fallbacks []router.RealNameProvider) {
 	p.rt.Reload(router.Config{Primary: p.core, Fallbacks: fallbacks})
 }
 
-// Chain 当前链供应商名(诊断)。
+// Chain provider names of the current chain (diagnostics).
 func (p *Provider) Chain() []string { return p.rt.Snapshot() }
 
 // --- providers.Handler ---
@@ -270,7 +270,7 @@ func (p *Provider) Chain() []string { return p.rt.Snapshot() }
 func (p *Provider) Name() string                     { return p.name }
 func (p *Provider) Capability() providers.Capability { return providers.CapRealname }
 
-// HealthCheck 未配核验服务 = 未就绪(路由分发直接跳过,不静默半可用)。
+// HealthCheck no verification service configured = not ready (routing dispatch skips it outright; never silently half-available).
 func (p *Provider) HealthCheck(_ context.Context) error {
 	if p.core.cloud == nil {
 		return errors.New("wardenalt: no cloud verifier configured")
@@ -279,8 +279,8 @@ func (p *Provider) HealthCheck(_ context.Context) error {
 }
 
 func (p *Provider) ServeHTTP(resp http.ResponseWriter, req *http.Request) {
-	// S2S 端点不套玩家认证(同 warden):凭证自校验,玩家 Bearer 不是合法凭证。
-	// consent/s2s/* 是家长判定运维通道,同口径。
+	// S2S endpoints skip player auth (same as warden): credentials self-validate, and a player Bearer is not a valid credential.
+	// consent/s2s/* is the parent-verdict ops channel, same semantics.
 	path := strings.TrimPrefix(req.URL.Path, prefixRealname)
 	if path == "playtime-report" || strings.HasPrefix(path, "consent/s2s/") {
 		p.route(resp, req)
@@ -325,7 +325,7 @@ func (p *Provider) route(resp http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// --- 玩家侧端点 ---
+// --- player-side endpoints ---
 
 func (p *Provider) handleVerify(resp http.ResponseWriter, req *http.Request) {
 	id, ok := auth.FromContext(req.Context())
@@ -341,9 +341,9 @@ func (p *Provider) handleVerify(resp http.ResponseWriter, req *http.Request) {
 		p.writeInvalid(resp, req, "invalid json body")
 		return
 	}
-	// 入参形状校验挡在边缘(400)。与 warden 的口径差异(异构点):证件号格式
-	// 不在本地校验——18 位大陆身份证是自建库的比对口径,托管核验的格式政策归
-	// 核验服务(护照/港澳台证件等由服务端判定),本地只要求非空且有界。
+	// Input shape validation stops at the edge (400). The semantic difference from warden (heterogeneity point): ID-number format
+	// is not validated locally — the 18-digit mainland ID is the self-hosted database's matching semantics; the managed verification's format policy belongs to
+	// the verification service (passports / HK-Macao-Taiwan documents and the like are decided server-side); locally only non-empty and bounded are required.
 	if body.Name == "" || len([]rune(body.Name)) > 30 {
 		p.writeInvalid(resp, req, "name required (1-30 chars)")
 		return
@@ -431,7 +431,7 @@ func (p *Provider) handleChargeCheck(resp http.ResponseWriter, req *http.Request
 	aggregation.WriteData(resp, d)
 }
 
-// --- S2S 端点(F30:防沉迷数据上报,接入方服务端专用,SDK 不得调用)---
+// --- S2S endpoint (F30: anti-addiction data reporting, integrator-server only; SDKs must not call it) ---
 
 func (p *Provider) handlePlaytimeReport(resp http.ResponseWriter, req *http.Request) {
 	if p.s2s == "" || req.Header.Get("Authorization") != "Bearer "+p.s2s {
@@ -465,7 +465,7 @@ func datePattern(s string) bool {
 	return true
 }
 
-// --- wire DTO(与 warden 同形,一致性 e2e 的同断言基础)---
+// --- wire DTO (same shape as warden; the shared-assertion basis of the consistency e2e) ---
 
 type statusDTO struct {
 	State      string  `json:"state"`
@@ -495,10 +495,10 @@ func (p *Provider) writeInvalid(resp http.ResponseWriter, req *http.Request, msg
 		aggregation.CodeInvalidArgument, msg)
 }
 
-// --- cloudCore:托管核验(router.RealNameProvider primary)---
+// --- cloudCore: managed verification (router.RealNameProvider primary) ---
 
-// bandRecord 判定记录:只存服务判定结果(state/isMinor/年龄段),零身份派生
-// 数据(本实现连出生段都不落地,与 warden 的零派生口径互为异构面)。
+// bandRecord verdict record: stores only the service's verdict (state/isMinor/age band) and zero identity-derived
+// data (this implementation never even persists the birth segment; warden's zero-derivation semantics and this are each other's heterogeneity faces).
 type bandRecord struct {
 	state      string
 	isMinor    bool
@@ -508,7 +508,7 @@ type bandRecord struct {
 
 type playKey struct {
 	account string
-	date    string // YYYY-MM-DD(幂等键 accountId+date,同日重报取最新)
+	date    string // YYYY-MM-DD (idempotency key accountId+date; a same-day re-report takes the newest)
 }
 
 type playReport struct {
@@ -521,13 +521,13 @@ type cloudCore struct {
 	clock   func() time.Time
 	windows []Window
 	limits  ChargeLimits
-	consent *ConsentConfig // nil = consent 关闭(core 方法防御性拒绝)
+	consent *ConsentConfig // nil = consent off (core methods refuse defensively)
 	notify  func(string, any)
 
 	mu       sync.Mutex
 	records  map[string]*bandRecord
 	plays    map[playKey]playReport
-	consents map[string]*consentRecord // 同意记录分存储(契约 v1.1)
+	consents map[string]*consentRecord // consent records stored separately (contract v1.1)
 }
 
 var (
@@ -539,9 +539,9 @@ var (
 
 func (c *cloudCore) Name() string { return DefaultName }
 
-// Verify 判定全部来自核验服务:幂等(已 VERIFIED 不再调服务,契约与治理接口
-// 双重要求);服务调用失败/判定非法 = 调用失败(进治理熔断,fallback 接管);
-// REJECTED 是有效业务结果,照常落库,重验允许(服务判定可变)。
+// Verify all verdicts come from the verification service: idempotent (an already VERIFIED account does not call the service again — required both by the contract and the governance
+// interface); a service call failure / illegal verdict = a call failure (feeds the governance breaker; fallback takes over);
+// REJECTED is a valid business result, persisted as usual; re-verification is allowed (service verdicts can change).
 func (c *cloudCore) Verify(accountID string, in router.IdentityInput) (router.VerifyOutcome, error) {
 	if c.cloud == nil {
 		return router.VerifyOutcome{}, errCloudMissing
@@ -553,12 +553,12 @@ func (c *cloudCore) Verify(accountID string, in router.IdentityInput) (router.Ve
 	if rec := c.records[accountID]; rec != nil && rec.state == stateVerified {
 		out := router.VerifyOutcome{State: rec.state, IsMinor: rec.isMinor}
 		c.mu.Unlock()
-		return out, nil // 幂等:已通过的账号重复提交返回既有判定(不换人重验)
+		return out, nil // idempotent: resubmitting an already-passed account returns the existing verdict (no re-verification for another person)
 	}
 	c.mu.Unlock()
 	v, err := c.cloud.Verify(accountID, in.Name, in.IDNumber)
 	if err != nil {
-		return router.VerifyOutcome{}, errCloudUnavail // 调用失败语义(熔断计数)
+		return router.VerifyOutcome{}, errCloudUnavail // call-failure semantics (breaker counting)
 	}
 	if !validVerdict(v) {
 		return router.VerifyOutcome{}, errCloudVerdict
@@ -584,7 +584,7 @@ func (c *cloudCore) Query(accountID string) (router.StatusOutcome, error) {
 func (c *cloudCore) Curfew(accountID string, now time.Time) (router.CurfewOutcome, error) {
 	rec := c.lookup(accountID)
 	if rec == nil || rec.state != stateVerified || !rec.isMinor {
-		return router.CurfewOutcome{Playable: true}, nil // 成年/未判定:恒可玩
+		return router.CurfewOutcome{Playable: true}, nil // adult/undecided: always playable
 	}
 	windows := c.sortedWindows()
 	for _, win := range windows {
@@ -593,9 +593,9 @@ func (c *cloudCore) Curfew(accountID string, now time.Time) (router.CurfewOutcom
 			return router.CurfewOutcome{Playable: true}, nil
 		}
 	}
-	// 从今天(i=0)起搜下一窗口:今天尚未开始的窗口才是真正的"下一窗口"
-	//——原实现从明天起搜,当天未开始的窗口被整段漏算,"下次可玩时间"最多
-	// 晚报一周(审核 2026-11-11 P1)。今天已开始/已过的窗口跳过。
+	// Search for the next window starting from today (i=0): only a window that has not yet started today is truly the "next window";
+	// the original implementation searched from tomorrow, so a window that had not started today was skipped entirely; "next playable time" could be
+	// reported up to a week late (audit 2026-11-11 P1). Windows that have already started or passed today are skipped.
 	for i := 0; i <= 8; i++ {
 		next := now.AddDate(0, 0, i)
 		for _, win := range windows {
@@ -613,21 +613,21 @@ func (c *cloudCore) Curfew(accountID string, now time.Time) (router.CurfewOutcom
 	return router.CurfewOutcome{Playable: false}, nil
 }
 
-// ChargeCheck 限额按服务下发的年龄段判定(非本地解析):未成年人年龄段缺失
-// = 保守禁充(不通过也不放量,F29 安全面)。
+// ChargeCheck limits are decided by the service-issued age band (not local parsing): a minor with a missing age band
+// = conservatively forbidden (neither a pass nor letting volume through; the F29 safety side).
 func (c *cloudCore) ChargeCheck(accountID string, amountCents int) (router.ChargeOutcome, error) {
 	if amountCents <= 0 {
 		return router.ChargeOutcome{}, errInvalid
 	}
 	rec := c.lookup(accountID)
 	if rec == nil || rec.state != stateVerified {
-		return router.ChargeOutcome{Allowed: false}, nil // 实名前置
+		return router.ChargeOutcome{Allowed: false}, nil // real-name precondition
 	}
 	if !rec.isMinor {
-		return router.ChargeOutcome{Allowed: true}, nil // 成年:无限额
+		return router.ChargeOutcome{Allowed: true}, nil // adult: no limit
 	}
 	single, monthly := c.limitsFor(rec.band)
-	if single <= 0 { // <8 岁禁充;年龄段未下发 = 保守禁充
+	if single <= 0 { // under 8: forbidden; an undelivered age band = conservatively forbidden
 		return router.ChargeOutcome{Allowed: false}, nil
 	}
 	used := c.monthlyUsed(accountID)
@@ -641,7 +641,7 @@ func (c *cloudCore) ChargeCheck(accountID string, amountCents int) (router.Charg
 
 func (c *cloudCore) HealthCheck() bool { return c.cloud != nil }
 
-// report S2S 上报落库(幂等:同账号同日取最新;金额累计按报告口径)。
+// report persists an S2S report (idempotent: same account, same day takes the newest; amounts accumulate per the report semantics).
 func (c *cloudCore) report(accountID, date string, playMinutes, chargeCents int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -678,7 +678,7 @@ func (c *cloudCore) sortedWindows() []Window {
 	return out
 }
 
-// AgeBand 服务下发口径:VERIFIED 时有效;未成年缺失 = 保守禁充。
+// AgeBand the service-issued semantics: valid when VERIFIED; missing for a minor = conservatively forbidden.
 const (
 	BandUnder8 = "<8"
 	Band8To16  = "8-16"

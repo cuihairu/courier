@@ -1,9 +1,9 @@
-// SIGHUP 配置热重载(F78 一期,批次 99;方案已代决:信号驱动,零新攻击面——
-// 不设管理端点;文件 watch 与管理端点(前置=管理面鉴权契约)留二期)。
+// SIGHUP config hot reload (F78 phase 1, batch 99; decision made: signal driven, zero new attack surface —
+// no admin endpoint; file watching and admin endpoints (prerequisite = admin-plane auth contract) wait for phase 2).
 //
-// 启动装配与 SIGHUP 重载共用同一条 mergeConfig + followTargets.apply 路径:
-// 原启动代码只在首次读配置时做 default→alt 单向重指,重载回默认 primary
-// 必须能指回,否则换表后验证器/推送源/维护门残留在旧实现上。
+// Startup assembly and the SIGHUP reload share one mergeConfig + followTargets.apply path: the startup code only
+// re-pointed default→alt one-way on the first config read, but reloading back to the default primary must be able to point back,
+// otherwise the verifier/push source/maintenance gate stay stuck on the old implementation after a table switch.
 package main
 
 import (
@@ -19,8 +19,8 @@ import (
 	"github.com/cuihairu/courier/gateway/providers/scribealt"
 )
 
-// atomicFn 原子函数指针:运行期重指的接缝(同 auth.Switchable 先例;
-// 闭包捕获普通变量在运行期改写会数据竞争)。
+// atomicFn is an atomic function pointer: the seam for runtime re-pointing (same precedent as auth.Switchable;
+// a closure capturing a plain variable would race if rewritten at runtime).
 type atomicFn[T any] struct{ v atomic.Pointer[T] }
 
 func newAtomicFn[T any](initial T) *atomicFn[T] {
@@ -33,9 +33,9 @@ func (a *atomicFn[T]) Set(f T) { a.v.Store(&f) }
 
 func (a *atomicFn[T]) Get() T { return *a.v.Load() }
 
-// followTargets 跟随对应能力域 primary 的运行期接缝:身份验证器(identity)、
-// 推送源(messages)、维护门(app)。验证器与主存同源、推送源与流端点同源、
-// 维护门读数同源——换 primary 不重指则新实现名存实亡(同启动装配注释口径)。
+// followTargets holds the runtime seams that follow their capability domain's primary: the identity verifier (identity), the
+// push source (messages), the maintenance gate (app). The verifier is co-located with the primary store, the push source
+// with the stream endpoint, and the maintenance gate reads the same source — switching primary without re-pointing makes the new implementation exist in name only.
 type followTargets struct {
 	identity      *auth.Switchable
 	idVerifier    auth.Verifier // courier-account
@@ -48,8 +48,8 @@ type followTargets struct {
 	maintAlt      func() bool // scribe-alt
 }
 
-// apply 按用户路由表重指三接缝;只认两实现注册名——Disabled、空 primary、
-// 未知名字一律不动(与启动装配同口径,fallbacks 不参与)。
+// apply re-points the three seams per the user routing table; it only honours the two implementations' registered
+// names — Disabled, empty primary and unknown names leave things untouched (same rules as startup assembly, fallbacks not involved).
 func (ft *followTargets) apply(user providers.Config) {
 	if cc, ok := user[providers.CapIdentity]; ok {
 		switch cc.Primary {
@@ -77,7 +77,7 @@ func (ft *followTargets) apply(user providers.Config) {
 	}
 }
 
-// mergeConfig 内置默认表 + 用户表覆盖(用户缺席的域保留默认)。
+// mergeConfig overlays the user table on the built-in defaults (domains absent from the user table keep the default).
 func mergeConfig(defaults, user providers.Config) providers.Config {
 	merged := make(providers.Config, len(defaults)+len(user))
 	for cap, cc := range defaults {

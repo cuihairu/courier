@@ -1,9 +1,9 @@
-// L3 Adapter:UnityWebRequest 流式 SSE 接线(ISseSource 实现,messages 通道)。
-// 编排(退避/重连/解析)全在纯逻辑件(Core/SseStream + Service/SseStreamClient,
-// dotnet 单测覆盖);本件只做引擎连接与逐行读。
-// 约束:SendWebRequest 须主线程调用(Unity 限制),RunAsync 由此从主线程起跑;
-// 长连不设超时,净停靠 CancellationToken(Abort 归一为 TransportException);
-// 服务端必须 chunked 分框(自建网关 Go net/http 在 Content-Length 缺省时自动补)。
+// L3 Adapter: streaming SSE wiring over UnityWebRequest (ISseSource implementation, messages channel).
+// Orchestration (backoff / reconnect / parsing) all lives in the pure logic pieces (Core/SseStream + Service/SseStreamClient,
+// covered by dotnet unit tests); this piece only does the engine connection and line-by-line reading.
+// Constraints: SendWebRequest must be called on the main thread (Unity limit), so RunAsync starts on the main thread;
+// long-lived connections set no timeout and rely solely on the CancellationToken (Abort normalized into TransportException);
+// the server must frame with chunked (our in-house gateway's Go net/http adds it automatically when Content-Length is absent).
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -34,7 +34,7 @@ namespace Courier.Adapter
             using (cancellationToken.Register(() => webRequest.Abort()))
             {
                 operation = webRequest.SendWebRequest();
-                // 等响应头(responseCode 置位)或失败;头到即回,体走增量读。
+                // Wait for the response headers (responseCode set) or failure; return once headers arrive, body reads incrementally.
                 while (webRequest.responseCode == 0 && !operation.isDone)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -48,12 +48,12 @@ namespace Courier.Adapter
                 webRequest.Dispose();
                 throw new TransportException(message, null);
             }
-            _ = operation; // 头等待循环已用;连接侧只看 webRequest.isDone
+            _ = operation; // header wait loop consumed it; the connection side only checks webRequest.isDone
             return new SseWebRequestConnection(webRequest, handler);
         }
     }
 
-    /// <summary>增量收体缓冲(主线程 ReceiveData 写;读侧加锁按 \n 切行,多字节安全)。</summary>
+    /// <summary>Incremental body buffer (written by ReceiveData on the main thread; the reader locks and splits lines on \n, multi-byte safe).</summary>
     sealed class SseBufferHandler : DownloadHandlerScript
     {
         readonly object _gate = new object();
@@ -103,7 +103,7 @@ namespace Courier.Adapter
             {
                 foreach (var kv in raw)
                 {
-                    Headers[kv.Key.ToLowerInvariant()] = kv.Value; // 键小写归一(契约 transport)
+                    Headers[kv.Key.ToLowerInvariant()] = kv.Value; // normalize header keys to lowercase (contract transport)
                 }
             }
         }
@@ -122,7 +122,7 @@ namespace Courier.Adapter
                 {
                     if (_webRequest.result == UnityWebRequest.Result.Success)
                     {
-                        return null; // 流尾(chunked 终止块收讫/服务端关流)
+                        return null; // end of stream (chunked terminator received / server closed the stream)
                     }
                     throw new TransportException(_webRequest.error ?? "sse stream broken", null);
                 }

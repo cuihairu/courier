@@ -1,6 +1,6 @@
-// Package scope 提取与校验 game_id + env(契约:docs/contract/scope.md)。
+// Package scope extracts and validates game_id + env (contract: docs/contract/scope.md).
 //
-// 隔离单元是二元组 game_id + env;scope 只走 header,URL path 与 payload 一律不携带。
+// The isolation unit is the pair game_id + env; scope travels only in headers, never in the URL path or payload.
 package scope
 
 import (
@@ -11,19 +11,19 @@ import (
 	"sync"
 )
 
-// 契约 header 名(scope.md「传输」)。
+// Contract header names (scope.md "transport").
 const (
 	HeaderGameID = "X-Courier-Game-Id"
 	HeaderEnv    = "X-Courier-Env"
 )
 
-// Scope 隔离单元二元组。
+// Scope is the isolation-unit pair.
 type Scope struct {
 	GameID string
 	Env    string
 }
 
-// ErrInvalid scope 缺失或不合法;网关映射为 COMMON_INVALID_ARGUMENT(scope.md「网关校验」1)。
+// ErrInvalid means the scope is missing or invalid; the gateway maps it to COMMON_INVALID_ARGUMENT (scope.md "gateway validation" 1).
 var ErrInvalid = errors.New("scope: 缺失或不合法的 scope header")
 
 var (
@@ -31,7 +31,7 @@ var (
 	envEnvs = map[string]bool{"dev": true, "staging": true, "prod": true}
 )
 
-// RegisterEnv 扩展 env 注册表(契约:注册表制,可扩展)。
+// RegisterEnv extends the env registry (contract: registry-based, extensible).
 func RegisterEnv(env string) {
 	if env == "" {
 		return
@@ -41,15 +41,15 @@ func RegisterEnv(env string) {
 	envEnvs[env] = true
 }
 
-// ValidEnv env 是否在注册表内。
+// ValidEnv reports whether env is registered.
 func ValidEnv(env string) bool {
 	envMu.RLock()
 	defer envMu.RUnlock()
 	return envEnvs[env]
 }
 
-// FromRequest 提取并校验:两个 header 必填,env 必须在注册表内;
-// 违反 → ErrInvalid(scope.md「网关校验」1)。
+// FromRequest extracts and validates: both headers are mandatory and env must be
+// registered; a violation returns ErrInvalid (scope.md "gateway validation" 1).
 func FromRequest(r *http.Request) (Scope, error) {
 	gameID := strings.TrimSpace(r.Header.Get(HeaderGameID))
 	env := strings.TrimSpace(r.Header.Get(HeaderEnv))
@@ -61,12 +61,12 @@ func FromRequest(r *http.Request) (Scope, error) {
 
 type ctxKey struct{}
 
-// WithContext 把校验后的 scope 注入请求上下文(网关以 header 为唯一事实源注入下游)。
+// WithContext injects the validated scope into the request context (the gateway injects headers as the single source of truth downstream).
 func WithContext(ctx context.Context, s Scope) context.Context {
 	return context.WithValue(ctx, ctxKey{}, s)
 }
 
-// FromContext 读取上下文中的 scope;缺失返回 false。
+// FromContext reads the scope from the context; false when absent.
 func FromContext(ctx context.Context) (Scope, bool) {
 	s, ok := ctx.Value(ctxKey{}).(Scope)
 	return s, ok

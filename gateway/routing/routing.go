@@ -1,11 +1,11 @@
-// Package routing 路由装配:healthz + 按能力域挂载 /v1/{capability}/。
+// Package routing assembles the routes: healthz + /v1/{capability}/ per capability domain.
 //
-// 降级语义(批次 2 验收):
+// Degradation semantics (batch 2 acceptance):
 //
-//   - 已知能力域未配置 / 显式关闭 / 无已注册 Handler → 路由已挂载,返回
-//     501 COMMON_CAPABILITY_DISABLED(能力关闭,非故障;SDK 据此安全隐藏 UI);
-//   - 配置了 Provider 但降级链全部健康检查失败 → 503 COMMON_UNAVAILABLE(依赖不可用);
-//   - 未知前缀(业务名如 accounts)不挂载 → 结构化 404 COMMON_NOT_FOUND。
+//   - known capability domain unconfigured / explicitly disabled / no registered handler → the route is still
+//     mounted and returns 501 COMMON_CAPABILITY_DISABLED (capability off, not a fault; SDKs hide the UI on this);
+//   - provider configured but the whole degradation chain fails its health check → 503 COMMON_UNAVAILABLE (dependency unavailable);
+//   - unknown prefixes (business names such as accounts) are not mounted → structured 404 COMMON_NOT_FOUND.
 package routing
 
 import (
@@ -17,14 +17,14 @@ import (
 	"github.com/cuihairu/courier/gateway/providers"
 )
 
-// New 装配网关 handler:
+// New assembles the gateway handler:
 //
-//   - /healthz         运维端点,不进业务链(无 scope 要求),GET only;
-//   - /v1/{capability} 已知能力域,经 chain(trace → 结构化错误 → 限流 → scope)后
-//     按降级链分发到已注册 Provider;
-//   - /v1/* 其余       结构化 404。
+//   - /healthz         operator endpoint, outside the business chain (no scope requirement), GET only;
+//   - /v1/{capability} known capability domains, after chain (trace → structured error → rate limit → scope)
+//     dispatch down the degradation chain to registered providers;
+//   - /v1/* anything else structured 404.
 //
-// chain 为 nil 时不做中间件(仅测试可用)。
+// A nil chain means no middleware (tests only).
 func New(reg *providers.Registry, cfg providers.Config, chain middleware.Middleware) http.Handler {
 	if reg == nil {
 		reg = providers.NewRegistry()
@@ -43,8 +43,8 @@ func New(reg *providers.Registry, cfg providers.Config, chain middleware.Middlew
 		d := dispatcher(reg.Chain(cap, cfg[cap]), cap)
 		h := chain(http.HandlerFunc(d))
 		root.Handle("/v1/"+string(cap)+"/", h)
-		// 无斜杠根(契约登记形态,如 GET /v1/announcements)内部补斜杠重派,
-		// 不发 307:部分客户端(.NET HttpClient 实测)重定向后会丢 Authorization。
+		// The slash-less root (the contract-registered shape, e.g. GET /v1/announcements) is re-dispatched internally with a
+		// trailing slash instead of answering 307: some clients (measured .NET HttpClient) drop Authorization after a redirect.
 		capRoot := "/v1/" + string(cap)
 		root.HandleFunc(capRoot, func(w http.ResponseWriter, r *http.Request) {
 			r2 := r.Clone(r.Context())
@@ -52,7 +52,7 @@ func New(reg *providers.Registry, cfg providers.Config, chain middleware.Middlew
 			h.ServeHTTP(w, r2)
 		})
 	}
-	// 未知 /v1 前缀:结构化 404,不进业务链(未知路由无 scope 可校验)。
+	// Unknown /v1 prefixes: structured 404, not going through the business chain (an unknown route has no scope to validate).
 	root.Handle("/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		aggregation.WriteError(w, middleware.TraceID(r.Context()), aggregation.CodeNotFound,
 			"no route for "+r.URL.Path)
@@ -60,7 +60,7 @@ func New(reg *providers.Registry, cfg providers.Config, chain middleware.Middlew
 	return root
 }
 
-// dispatcher 固定解析好的降级链;健康检查逐请求执行(批次 7 引入健康缓存与熔断)。
+// dispatcher holds the pre-resolved degradation chain; health checks run per request (health caching and circuit breaking arrived in batch 7).
 func dispatcher(chain []providers.Handler, cap providers.Capability) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if len(chain) == 0 {

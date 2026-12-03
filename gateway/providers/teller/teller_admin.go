@@ -1,16 +1,16 @@
-// teller 管理面 HTTP(v1.2 契约新增,只加不改):/v1/payments/admin/*。
+// teller admin-face HTTP (added in the v1.2 contract, additive only): /v1/payments/admin/*.
 //
-// 玩家面/回调面零改动;管理面独立凭证(Authorization: Bearer <AdminToken>,
-// fail-closed 401),不经玩家 Bearer-scope 路由。四端点:
+// Zero change to the player/callback faces; the admin face uses a separate credential (Authorization: Bearer <AdminToken>,
+// fail-closed 401), never routed through player Bearer scopes. The four endpoints:
 //
-//	POST /v1/payments/admin/skus                  登记/改价 SKU(服务端定价)
-//	GET  /v1/payments/admin/orders                全局检索(gameId/status/accountId + 有界分页)
-//	GET  /v1/payments/admin/orders/{orderId}      管理详情(含断单态 PAID 标识)
-//	POST /v1/payments/admin/orders/{orderId}/redeliver  断单(停 PAID)对账重发
-//	POST /v1/payments/admin/orders/{orderId}/refund     退款/冲正登记(REFUND/CORRECTION)
+//	POST /v1/payments/admin/skus                  register / reprice an SKU (server-side pricing)
+//	GET  /v1/payments/admin/orders                global search (gameId/status/accountId + bounded pagination)
+//	GET  /v1/payments/admin/orders/{orderId}      admin detail (including the stalled PAID marker)
+//	POST /v1/payments/admin/orders/{orderId}/redeliver  reconciliation redelivery of a stalled order (stuck at PAID)
+//	POST /v1/payments/admin/orders/{orderId}/refund     refund/correction registration (REFUND/CORRECTION)
 //
-// 金额口径:退款金额不超实付(端点校验);EXECUTED/REJECTED 状态映射与分成
-// 基数归接入方(spawn 管理适配),本域只登记冲减事实——与订单状态机正交。
+// Amount semantics: the refund amount never exceeds what was paid (enforced by the endpoint); the EXECUTED/REJECTED status mapping and the
+// payout base belong to the integrator (spawn admin adapter); this domain only records the offset fact — orthogonal to the order state machine.
 package teller
 
 import (
@@ -27,7 +27,7 @@ import (
 	"github.com/cuihairu/courier/gateway/middleware"
 )
 
-// fourForms 契约四形态(订单发货目标)。
+// fourForms the contract's four forms (order delivery targets).
 var fourForms = map[string]bool{
 	"DIRECT_PURCHASE":  true,
 	"ACCOUNT_WALLET":   true,
@@ -35,7 +35,7 @@ var fourForms = map[string]bool{
 	"EXTERNAL_PAYMENT": true,
 }
 
-// serveAdmin 管理面分发:先校验管理凭证(fail-closed),再按路径/方法分派。
+// serveAdmin admin-face dispatch: validate the admin credential first (fail-closed), then dispatch by path/method.
 func (p *PaymentsProvider) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	traceID := middleware.TraceID(r.Context())
 	if !p.adminAuthorized(r) {
@@ -59,8 +59,8 @@ func (p *PaymentsProvider) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// adminAuthorized 管理凭证校验:Authorization: Bearer <AdminToken>。
-// 空配置/缺头/错值一律 false(fail-closed);恒时比较防时序侧信道。
+// adminAuthorized admin credential check: Authorization: Bearer <AdminToken>.
+// Unconfigured / missing header / wrong value are all false (fail-closed); constant-time comparison guards the timing side channel.
 func (p *PaymentsProvider) adminAuthorized(r *http.Request) bool {
 	if p.adminToken == "" {
 		return false
@@ -77,8 +77,8 @@ func (p *PaymentsProvider) adminAuthorized(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(p.adminToken)) == 1
 }
 
-// handleAdminSku 登记/改价 SKU(重复登记覆盖 = 改价,已建订单不受影响——与
-// AddSku 语义一致,只是补了 HTTP 面)。服务端定价事实,接入方按 game 归属登记。
+// handleAdminSku registers / reprices an SKU (re-registering overwrites = a price change, existing orders unaffected — the same
+// semantics as AddSku, only adding the HTTP face). Server-side pricing facts; the integrator registers them per game ownership.
 func (p *PaymentsProvider) handleAdminSku(w http.ResponseWriter, r *http.Request) {
 	traceID := middleware.TraceID(r.Context())
 	var req struct {
@@ -116,9 +116,9 @@ func (p *PaymentsProvider) handleAdminSku(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// handleAdminListOrders 全局订单检索:gameId/status/accountId 筛选 + 有界分页
-// (limit 缺省 20/最大 100,nextCursor keyset = updatedAt+orderID base64)。
-// 排序 updatedAt 倒序(与玩家面列表一致);不下发 payToken。
+// handleAdminListOrders global order search: gameId/status/accountId filters + bounded pagination
+// (limit default 20 / max 100; nextCursor keyset = updatedAt+orderID base64).
+// Sorted by updatedAt descending (consistent with the player-side list); payToken is not delivered.
 func (p *PaymentsProvider) handleAdminListOrders(w http.ResponseWriter, r *http.Request) {
 	traceID := middleware.TraceID(r.Context())
 	q := r.URL.Query()
@@ -183,7 +183,7 @@ func (p *PaymentsProvider) handleAdminListOrders(w http.ResponseWriter, r *http.
 	aggregation.WriteData(w, adminOrderPageDTO{Items: dtos, NextCursor: next})
 }
 
-// handleAdminGetOrder 管理订单详情(含断单态 PAID 标识与退款登记事实)。
+// handleAdminGetOrder admin order detail (including the stalled PAID marker and refund registration facts).
 func (p *PaymentsProvider) handleAdminGetOrder(w http.ResponseWriter, r *http.Request, orderID string) {
 	traceID := middleware.TraceID(r.Context())
 	p.mu.Lock()
@@ -198,9 +198,9 @@ func (p *PaymentsProvider) handleAdminGetOrder(w http.ResponseWriter, r *http.Re
 	aggregation.WriteData(w, dto)
 }
 
-// handleAdminRedeliver 断单对账重发:仅停 PAID(已付未发)可重发;DELIVERED/CLOSED
-// 409 不二次发货(幂等红线);CREATED 未付款 409。同步执行发货钩子,成败回
-// DELIVERED / 留 PAID(redelivered 标志如实报告)。
+// handleAdminRedeliver reconciliation redelivery of a stalled order: only PAID-stalled (paid, undelivered) orders can be redelivered; DELIVERED/CLOSED
+// return 409 with no second delivery (idempotency red line); unpaid CREATED returns 409. The delivery hook runs synchronously, and the outcome goes to
+// DELIVERED / stays PAID (the redelivered flag reports the fact honestly).
 func (p *PaymentsProvider) handleAdminRedeliver(w http.ResponseWriter, r *http.Request, orderID string) {
 	traceID := middleware.TraceID(r.Context())
 	if orderID == "" {
@@ -224,14 +224,14 @@ func (p *PaymentsProvider) handleAdminRedeliver(w http.ResponseWriter, r *http.R
 	now := p.clock()
 	advanced, snap := p.deliverAndAdvance(o, now)
 	if advanced {
-		p.notify(EventDelivered, orderEventDTO{OrderID: o.ID}) // 对账恢复的重发同样推送(v1.1)
+		p.notify(EventDelivered, orderEventDTO{OrderID: o.ID}) // reconciliation-recovered redeliveries push too (v1.1)
 	}
 	aggregation.WriteData(w, map[string]any{"order": snap, "redelivered": advanced})
 }
 
-// handleAdminRefund 退款/冲正登记:REFUND / CORRECTION;订单须已付款(paidAt 非
-// 空,即 PAID/DELIVERED);金额 ≤ 实付,≤0 记全额;重复登记同动作 = 幂等返回既有。
-// 只登记冲减事实,不改订单状态(状态机正交);EXECUTED/REJECTED 映射归接入方。
+// handleAdminRefund refund/correction registration: REFUND / CORRECTION; the order must already be paid (paidAt non-
+// empty, i.e. PAID/DELIVERED); amount ≤ paid, ≤0 records the full amount; re-registering the same action = idempotent return of the existing record.
+// Only records the offset fact and never changes the order status (state-machine orthogonal); the EXECUTED/REJECTED mapping belongs to the integrator.
 func (p *PaymentsProvider) handleAdminRefund(w http.ResponseWriter, r *http.Request, orderID string) {
 	traceID := middleware.TraceID(r.Context())
 	if orderID == "" {
@@ -269,7 +269,7 @@ func (p *PaymentsProvider) handleAdminRefund(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	for _, rf := range o.Refunds {
-		if rf.Action == action { // 幂等:重复登记同动作返回既有,不叠加
+		if rf.Action == action { // idempotent: re-registering the same action returns the existing record, no stacking
 			agg := aggregateRefund(rf)
 			p.mu.Unlock()
 			aggregation.WriteData(w, adminRefundDTO{OrderID: orderID, Refund: agg})
@@ -278,7 +278,7 @@ func (p *PaymentsProvider) handleAdminRefund(w http.ResponseWriter, r *http.Requ
 	}
 	amount := req.AmountCents
 	if amount <= 0 {
-		amount = o.Sku.AmountCents // ≤0 = 记全额(实付)
+		amount = o.Sku.AmountCents // ≤0 = record the full amount (what was paid)
 	}
 	if amount > o.Sku.AmountCents {
 		p.mu.Unlock()
@@ -294,7 +294,7 @@ func (p *PaymentsProvider) handleAdminRefund(w http.ResponseWriter, r *http.Requ
 	aggregation.WriteData(w, adminRefundDTO{OrderID: orderID, Refund: aggregateRefund(rf)})
 }
 
-// ---- admin wire DTO(管理面数据模型;不下发 payToken) ----
+// ---- admin wire DTO (admin-face data model; payToken is not delivered) ----
 
 type adminOrderDTO struct {
 	ID          string           `json:"id"`
@@ -363,7 +363,7 @@ func aggregateRefund(rf refundRecord) refundDTO {
 	return refundDTO{Action: rf.Action, AmountCents: rf.AmountCents, Reason: rf.Reason, At: formatMilli(rf.At)}
 }
 
-// ---- 分页游标(keyset = updatedAt + orderID,base64 不透明) ----
+// ---- pagination cursor (keyset = updatedAt + orderID, opaque base64) ----
 
 func encodeAdminCursor(t time.Time, id string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(t.UTC().Format(time.RFC3339Nano) + "|" + id))
@@ -388,7 +388,7 @@ func decodeAdminCursor(s string) (time.Time, string, bool) {
 	return t, parts[1], true
 }
 
-// afterAdminCursor 判断订单是否严格排在游标之后(updatedAt 倒序,id 倒序平局)。
+// afterAdminCursor decides whether an order sorts strictly after the cursor (updatedAt descending, id descending as tiebreak).
 func afterAdminCursor(o orderRecord, curTime time.Time, curID string) bool {
 	if !o.UpdatedAt.Equal(curTime) {
 		return o.UpdatedAt.Before(curTime)

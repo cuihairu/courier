@@ -1,7 +1,7 @@
-# L2 Core:API 客户端(cocos apiClient.ts / ue api_client.hpp 同构)——拼 scope 头、
-# 发请求、解析信封、按 retryable 退避重试、AUTH_TOKEN_EXPIRED 时经 refresh_hook
-# 换发后重放一次(自动 refresh,契约 auth.md「access 过期」)。
-# 协程(async):调用方必须 await;返回 {ok:true, data} 或 {ok:false, error}。
+# L2 Core: API client (isomorphic to cocos apiClient.ts / ue api_client.hpp) -- assembles the scope headers,
+# sends the request, parses the envelope, retries with retryable backoff, and on AUTH_TOKEN_EXPIRED replays
+# once after re-issuing via refresh_hook (auto refresh, contract auth.md "access expiry").
+# Coroutine (async): callers must await; returns {ok:true, data} or {ok:false, error}.
 
 class_name CourierApiClient
 
@@ -16,16 +16,16 @@ const HEADER_RA := "retry-after"
 
 var endpoint: String = ""
 var game_id: String = ""
-var env_str: String = ""  # 避免与内置 env 冲突
+var env_str: String = ""  # avoids clashing with the built-in env
 var transport: CourierTransport
 var retry_max_attempts: int = DEFAULT_RETRY_MAX_ATTEMPTS
 var retry_base_delay_ms: int = DEFAULT_RETRY_BASE_DELAY_MS
 var token_provider: Callable = Callable()  # () -> String
-var refresh_hook: Callable = Callable()    # () -> bool(协程;仅返回 true 才重放,非 bool 一律视为失败)
+var refresh_hook: Callable = Callable()    # () -> bool (coroutine; only a true return triggers the replay, any non-bool counts as failure)
 var sleep_f: Callable = Callable()          # (ms) -> void
 
 
-## 协程请求;返回 {ok:true, data} 或 {ok:false, error}。
+## Coroutine request; returns {ok:true, data} or {ok:false, error}.
 func request(method: String, path: String, body: Variant = null, with_auth: bool = true) -> Dictionary:
 	var headers := {HEADER_GAME_ID: game_id, HEADER_ENV: env_str}
 	var token := _access_token() if with_auth else ""
@@ -47,10 +47,10 @@ func request(method: String, path: String, body: Variant = null, with_auth: bool
 			return {"ok": true, "data": parsed.get("data", {})}
 		var err: Dictionary = parsed["error"]
 
-		# access 过期:refresh 一次后重放(不计入退避重试次数);refresh 失败放弃,
-		# 返回原 401(与 TS 同构:refreshHook 返回 boolean)。GDScript 无类型强制
-		# 且 Dictionary 恒真值,真值判断会把失败结果(如 {ok:false})误判为成功
-		# 而重放已吊销 token——故仅接受字面 bool(审核 2026-11-11 P1)。
+		# access expiry: refresh once and replay (not counted against the backoff retry budget); on refresh failure
+		# give up and return the original 401 (isomorphic to TS: refreshHook returns a boolean). GDScript has no
+		# type coercion and a Dictionary is always truthy, so truthiness would mistake a failed result (e.g.
+		# {ok:false}) for success and replay a revoked token -- only a literal bool is accepted (audit 2026-11-11 P1).
 		if CourierApiError.wire(err) == "AUTH_TOKEN_EXPIRED" and refresh_hook.is_valid() and not refresh_used:
 			refresh_used = true
 			var refreshed: Variant = await refresh_hook.call()
@@ -65,7 +65,7 @@ func request(method: String, path: String, body: Variant = null, with_auth: bool
 			attempt += 1
 			continue
 		return {"ok": false, "error": err}
-	# unreachable: 循环内所有路径均 return/continue(GDScript 返回路径分析保守,须兜底)。
+	# unreachable: every path in the loop returns/continues (GDScript return-path analysis is conservative, a fallback is required).
 	return {"ok": false, "error": CourierApiError.make("COMMON_INTERNAL", "unreachable", 500, true)}
 
 
@@ -133,7 +133,7 @@ func _sleep(ms: int) -> void:
 		return
 	var ml: Variant = Engine.get_main_loop()
 	if ml == null:
-		OS.delay_msec(ms)  # 无主循环(纯脚本环境):阻塞兜底
+		OS.delay_msec(ms)  # no main loop (pure script environment): blocking fallback
 		return
 	var st := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - st < ms:

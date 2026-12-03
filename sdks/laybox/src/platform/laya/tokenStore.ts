@@ -1,5 +1,5 @@
-// L3 平台适配(Layabox):TokenStore 的 LocalStorage 实现。
-// 会话落盘本地存储(key 前缀隔离);损坏数据按「未认证」清场,不抛。
+// L3 platform adaptation (Layabox): LocalStorage implementation of TokenStore. Sessions persist to local storage (isolated
+// by key prefix); corrupted data tears down as "unauthenticated" without throwing.
 import { isSessionDto } from "../../core/tokenStore.ts";
 import type { TokenStore } from "../../core/tokenStore.ts";
 import type { SessionDto } from "../../core/types.ts";
@@ -22,20 +22,20 @@ export function createLayaboxTokenStore(storage: LayaStorage, key: string = defa
       try {
         const parsed: unknown = JSON.parse(raw);
         if (!isSessionDto(parsed)) {
-          // 合法 JSON 但非会话对象(字符串/数字/数组/`{}`/缺字段/空 token):按未认证清场。
+          // Valid JSON but not a session object (string/number/array/`{}`/missing fields/empty token): tear down as unauthenticated.
           try {
             storage.removeItem(key);
           } catch {
-            // 删除失败(磁盘满/权限/存储异常):仍按未认证降级,不抛。
+            // Delete failed (disk full/permissions/storage error): still degrade to unauthenticated, never throw.
           }
           return null;
         }
         return parsed;
       } catch {
         try {
-          storage.removeItem(key); // 损坏数据:本地清场(下次请求自然 401)
+          storage.removeItem(key); // corrupted data: local teardown (the next request naturally 401s)
         } catch {
-          // 删除失败:仍按未认证降级,不抛。
+          // Delete failed: still degrade to unauthenticated, never throw.
         }
         return null;
       }

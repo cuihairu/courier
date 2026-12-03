@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// TestScopeRegistryMatchesContractFixture 契约测试骨架(服务端参考实现侧):
-// scope 头名与 env 注册表和 fixture 对齐(env 注册表制,fixture ⊆ 注册表)。
+// TestScopeRegistryMatchesContractFixture is the contract test skeleton (server-side reference implementation):
+// scope header names and the env registry must match the fixture (env is registry-based, fixture is a subset).
 func TestScopeRegistryMatchesContractFixture(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "contract", "fixtures", "scope.json"))
 	if err != nil {

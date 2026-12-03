@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- 批次 4 Unity Core 纯逻辑单测:dotnet test,不依赖 Unity 运行时。
-       ~ 后缀 Unity 不导入;被测源码经 Compile Include 参与(netstandard2.1 兼容子集)。 -->
+  <!-- Batch 4 Unity Core pure-logic unit tests: dotnet test, no Unity runtime dependency.
+       The ~ suffix keeps Unity from importing; the sources under test join via Compile Include (netstandard2.1 compatible subset). -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>
@@ -17,7 +17,7 @@
     <Compile Include="../packages/com.courier.core/Runtime/Core/Contract/*.cs" />
     <Compile Include="../packages/com.courier.core/Runtime/Identity/*.cs" />
     <Compile Include="../packages/com.courier.core/Runtime/Session/*.cs" />
-    <!-- 批次 81:L3 前台后台信号归一化件(引擎无关,逐文件引入;同目录其余件耦合 UnityEngine 不可测) -->
+    <!-- Batch 81: L3 foreground/background signal normalization piece (engine-agnostic, included file by file; the other pieces in that directory are coupled to UnityEngine and are not testable) -->
     <Compile Include="../packages/com.courier.core/Runtime/Adapter/LifecycleSignalRelay.cs" />
   </ItemGroup>
 

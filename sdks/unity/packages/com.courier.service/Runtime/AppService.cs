@@ -1,7 +1,7 @@
-// M3 应用状态客户端(契约 app.md Frozen v1)。三端点匿名可(维护中仍需可查);
-// 501 能力未接 → null(跳过版本/维护检查直接登录,能力安静地不存在)。
-// 503 APP_MAINTENANCE / 426 APP_VERSION_UNSUPPORTED 由 ApiClient 照常抛 typed
-// 异常(信封已登记),调用方据此走维护页/更新引导;SDK 不自动跳转商店。
+// M3 app-status client (contract app.md Frozen v1). All three endpoints allow anonymous access (the status must
+// stay queryable during maintenance); a 501 capability-not-wired response -> null (skip the version/maintenance
+// checks and log in directly; the capability quietly does not exist). 503 APP_MAINTENANCE / 426
+// APP_VERSION_UNSUPPORTED are thrown typed by ApiClient (envelope-registered); caller routes to the maintenance/update page.
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,8 +21,8 @@ namespace Courier.Service
             _api = api;
         }
 
-        /// <summary>版本检查:appVersion 上报参与 forceUpdate 判定(缺省 = 不判定);
-        /// platform 可选。forceUpdate=true 引导更新(受保护操作服务端 426 拦截)。</summary>
+        /// <summary>Version check: reporting appVersion participates in the forceUpdate decision (omitted = not judged);
+        /// platform optional. forceUpdate=true directs the user to update (protected operations are blocked server-side with 426).</summary>
         public async Task<AppVersionDto> CheckUpdateAsync(string appVersion, string platform,
             CancellationToken ct)
         {
@@ -43,21 +43,21 @@ namespace Courier.Service
                 .ConfigureAwait(false);
         }
 
-        /// <summary>维护状态查询:维护页数据源;estimatedRecoveryAt 供轮询节奏。</summary>
+        /// <summary>Maintenance status query: the data source for the maintenance page; estimatedRecoveryAt drives the polling cadence.</summary>
         public async Task<AppMaintenanceDto> CheckMaintenanceAsync(CancellationToken ct)
         {
             return await SendOrDisabled<AppMaintenanceDto>("GET", Prefix + "/maintenance", ct)
                 .ConfigureAwait(false);
         }
 
-        /// <summary>环境回显:初始化后校验 scope 与网关一致(排查接错环境)。</summary>
+        /// <summary>Environment echo: after initialization, verifies the scope matches the gateway (diagnosing a wrongly-wired environment).</summary>
         public async Task<AppEnvironmentDto> GetEnvironmentAsync(CancellationToken ct)
         {
             return await SendOrDisabled<AppEnvironmentDto>("GET", Prefix + "/environment", ct)
                 .ConfigureAwait(false);
         }
 
-        // App 域降级:501 能力关闭 → null(未启用态,跳过检查直接登录)。
+        // App-domain degradation: a 501 capability-off response -> null (not-enabled state, skip the checks and log in directly).
         async Task<T> SendOrDisabled<T>(string method, string path, CancellationToken ct)
             where T : class
         {

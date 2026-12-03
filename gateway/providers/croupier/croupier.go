@@ -1,9 +1,9 @@
-// Package croupier 客服默认 Provider(M2,契约 docs/contract/support.md)。
+// Package croupier the default support Provider (M2, contract docs/contract/support.md).
 //
-// 能力域 support(/v1/support/*),玩家侧:提单、追加消息、列表/详情、FAQ 检索;
-// 坐席侧(回复/关单)走管理面——本包 AgentReply/AgentClose 即管理面入口,
-// 操作后经 Notify 钩子广播 support.ticket_replied(接 chirp.Hub;nil = 不推送)。
-// 工单归属校验:非本人工单一律 SUPPORT_TICKET_NOT_FOUND(不泄露存在性)。
+// Capability domain support (/v1/support/*), player side: creating tickets, appending messages, list/detail, FAQ search;
+// the agent side (reply/close) goes through the admin plane — this package's AgentReply/AgentClose are the admin-plane entries,
+// and after the operation the Notify hook broadcasts support.ticket_replied (wired to chirp.Hub; nil = no push).
+// Ticket ownership check: a ticket not owned by the caller always answers SUPPORT_TICKET_NOT_FOUND (no existence leak).
 package croupier
 
 import (
@@ -23,55 +23,55 @@ import (
 	"github.com/cuihairu/courier/gateway/providers"
 )
 
-// DefaultName 注册名(main.go 默认路由表指向它)。
+// DefaultName registration name (the main.go default route table points at it).
 const DefaultName = "croupier"
 
-// EventTicketReplied 推送事件 type(契约 messages.md 事件登记;回复与关单都发)。
+// EventTicketReplied push event type (contract messages.md event registry; sent on both reply and close).
 const EventTicketReplied = "support.ticket_replied"
 
 const prefixSupport = "/v1/support/"
 
-// Options 构造参数。
+// Options construction parameters.
 type Options struct {
-	// Name 供应商标识(默认 DefaultName)。
+	// Name provider identifier (default DefaultName).
 	Name string
-	// Clock 当前时间(默认 time.Now)。
+	// Clock current time (default time.Now).
 	Clock func() time.Time
-	// RequireAuth 认证中间件(main 注入;nil = fail-closed 一律 401)。
+	// RequireAuth auth middleware (injected by main; nil = fail-closed, always 401).
 	RequireAuth func(http.Handler) http.Handler
-	// Notify 推送钩子(support.ticket_replied,参数为 replyEventDTO);nil = 不推送。
+	// Notify push hook (support.ticket_replied, carrying replyEventDTO); nil = no push.
 	Notify func(eventType string, data any)
-	// TicketRatePerMinute / TicketRateBurst 提单限流(契约:默认 5/分钟)。
+	// TicketRatePerMinute / TicketRateBurst ticket-creation rate limiting (contract: default 5/minute).
 	TicketRatePerMinute int
 	TicketRateBurst     int
 
-	// AttachmentSigner 附件直传预签名(契约 v1.1 F44;nil = 附件能力 fail-closed 501)。
+	// AttachmentSigner attachment direct-upload presigning (contract v1.1 F44; nil = the attachment capability fails closed with 501).
 	AttachmentSigner Signer
-	// MaxAttachmentsPerTicket 每工单附件上限(契约缺省 3)。
+	// MaxAttachmentsPerTicket per-ticket attachment cap (contract default 3).
 	MaxAttachmentsPerTicket int
-	// MaxAttachmentBytes 单文件上限字节(契约缺省 10 MiB)。
+	// MaxAttachmentBytes per-file cap in bytes (contract default 10 MiB).
 	MaxAttachmentBytes int64
-	// AttachmentTypes 允许 contentType(契约缺省 5 项;nil = 用缺省表)。
+	// AttachmentTypes allowed contentTypes (contract default 5 entries; nil = use the default table).
 	AttachmentTypes map[string]bool
-	// AttachmentTTL 预签名有效期(契约缺省 10 分钟)。
+	// AttachmentTTL presign validity window (contract default 10 minutes).
 	AttachmentTTL time.Duration
 
-	// PenaltyStore 处罚投影源(契约 v1.1 F45;nil = 处罚/申诉能力 fail-closed 501)。
+	// PenaltyStore the penalty projection source (contract v1.1 F45; nil = the penalty/appeal capability fails closed with 501).
 	PenaltyStore PenaltyStore
 }
 
-// replyEventDTO 推送事件 data(契约 messages.md:{ticketId})。
+// replyEventDTO the push event data (contract messages.md: {ticketId}).
 type replyEventDTO struct {
 	TicketID string `json:"ticketId"`
 }
 
-// ticketDTO wire 形状(契约数据模型)。
+// ticketDTO the wire shape (contract data model).
 type ticketDTO struct {
 	ID        string         `json:"id"`
 	Title     string         `json:"title"`
 	Status    string         `json:"status"`
 	Category  string         `json:"category"`
-	Context   map[string]any `json:"context,omitempty"` // v1.1:零解释透传回显
+	Context   map[string]any `json:"context,omitempty"` // v1.1: pass-through echo with zero interpretation
 	CreatedAt string         `json:"createdAt"`
 	UpdatedAt string         `json:"updatedAt"`
 }
@@ -90,7 +90,7 @@ type ticketPageDTO struct {
 type detailDTO struct {
 	Ticket      ticketDTO       `json:"ticket"`
 	Messages    []messageDTO    `json:"messages"`
-	Attachments []attachmentDTO `json:"attachments"` // v1.1:加法扩展,追加序
+	Attachments []attachmentDTO `json:"attachments"` // v1.1: additive extension, append order
 }
 
 type faqDTO struct {
@@ -117,14 +117,14 @@ type ticketRecord struct {
 	title       string
 	status      string
 	category    string
-	context     map[string]any // v1.1:工单上下文(开集,服务端零解释)
+	context     map[string]any // v1.1: ticket context (open set, zero server-side interpretation)
 	messages    []messageRecord
-	attachments []attachmentRecord // v1.1:附件登记行(追加序)
+	attachments []attachmentRecord // v1.1: attachment registration rows (append order)
 	createdAt   time.Time
 	updatedAt   time.Time
 }
 
-// SupportProvider 客服工单与 FAQ。
+// SupportProvider support tickets and FAQ.
 type SupportProvider struct {
 	name    string
 	clock   func() time.Time
@@ -141,8 +141,8 @@ type SupportProvider struct {
 	mu        sync.RWMutex
 	tickets   map[string]*ticketRecord
 	faqs      []faqRecord
-	reports   []reportRecord // v1.1 F45:举报登记(玩家侧写入,管理面消费)
-	penalties PenaltyStore   // v1.1 F45:处罚投影源(nil = fail-closed 501)
+	reports   []reportRecord // v1.1 F45: report registrations (player-side writes, consumed by the admin plane)
+	penalties PenaltyStore   // v1.1 F45: the penalty projection source (nil = fail-closed 501)
 }
 
 type faqRecord struct {
@@ -152,7 +152,7 @@ type faqRecord struct {
 	keywords []string
 }
 
-// New 构造客服 Provider。
+// New builds the support Provider.
 func New(opts Options) *SupportProvider {
 	if opts.Name == "" {
 		opts.Name = DefaultName
@@ -200,21 +200,21 @@ func New(opts Options) *SupportProvider {
 	}
 }
 
-// Name 供应商标识。
+// Name provider identifier.
 func (p *SupportProvider) Name() string { return p.name }
 
-// Capability 能力域:support。
+// Capability capability domain: support.
 func (p *SupportProvider) Capability() providers.Capability { return providers.CapSupport }
 
-// HealthCheck 内存存储常驻可用。
+// HealthCheck the in-memory store is always available.
 func (p *SupportProvider) HealthCheck(_ context.Context) error { return nil }
 
-// CreateTicket 管理面之外的测试/运维便捷入口(等价 POST /tickets,不占限流)。
+// CreateTicket a test/ops convenience entry outside the admin plane (equivalent to POST /tickets, does not consume rate limit).
 func (p *SupportProvider) CreateTicket(owner, title, body, category string) (Ticket, error) {
 	return p.createTicket(owner, title, body, category, nil)
 }
 
-// Ticket 管理面视角的工单快照。
+// Ticket a ticket snapshot from the admin plane's perspective.
 type Ticket struct {
 	ID        string
 	Status    string
@@ -222,12 +222,12 @@ type Ticket struct {
 	UpdatedAt time.Time
 }
 
-// AgentReply 管理面:坐席回复 → 状态转 REPLIED + 广播 support.ticket_replied。
+// AgentReply admin plane: an agent replies → status flips to REPLIED + broadcasts support.ticket_replied.
 func (p *SupportProvider) AgentReply(ticketID, body string) error {
 	return p.agentAppend(ticketID, "AGENT", body, "REPLIED")
 }
 
-// AgentClose 管理面:关单(CLOSED)+ 广播(客户端需感知不再可回)。
+// AgentClose admin plane: close the ticket (CLOSED) + broadcast (clients must learn it is no longer replyable).
 func (p *SupportProvider) AgentClose(ticketID string) error {
 	p.mu.Lock()
 	rec, ok := p.tickets[ticketID]
@@ -244,7 +244,7 @@ func (p *SupportProvider) AgentClose(ticketID string) error {
 	return nil
 }
 
-// AddFAQ 管理面:新增知识条目。
+// AddFAQ admin plane: add a knowledge entry.
 func (p *SupportProvider) AddFAQ(question, answer string, keywords []string) faqDTO {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -258,7 +258,7 @@ func (p *SupportProvider) AddFAQ(question, answer string, keywords []string) faq
 	return faqDTO{ID: f.id, Question: f.question, Answer: f.answer, Keywords: f.keywords}
 }
 
-// ServeHTTP 分发 /v1/support/*(全部要求 Bearer)。
+// ServeHTTP dispatches /v1/support/* (all require Bearer).
 func (p *SupportProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.auth(http.HandlerFunc(p.route)).ServeHTTP(w, r)
 }
@@ -297,13 +297,13 @@ func (p *SupportProvider) route(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.writeInvalid(w, r, "ticket detail requires GET")
-	case path == "reports": // v1.1 F45:举报受理
+	case path == "reports": // v1.1 F45: report acceptance
 		if r.Method == http.MethodPost {
 			p.handleReport(w, r)
 			return
 		}
 		p.writeInvalid(w, r, "reports requires POST")
-	case path == "penalties": // v1.1 F45:我的处罚(投影)
+	case path == "penalties": // v1.1 F45: my penalties (projection)
 		if r.Method == http.MethodGet {
 			p.handleListPenalties(w, r)
 			return
@@ -340,7 +340,7 @@ func (p *SupportProvider) handleCreate(w http.ResponseWriter, r *http.Request) {
 		Title    string         `json:"title"`
 		Body     string         `json:"body"`
 		Category string         `json:"category"`
-		Context  map[string]any `json:"context"` // v1.1:可选,扁平开集
+		Context  map[string]any `json:"context"` // v1.1: optional, flat open set
 	}
 	if !p.decode(w, r, &req) {
 		return
@@ -404,7 +404,7 @@ func (p *SupportProvider) handleAppend(w http.ResponseWriter, r *http.Request, t
 	now := p.clock()
 	rec.messages = append(rec.messages, messageRecord{senderType: "PLAYER", body: req.Body, createdAt: now})
 	rec.updatedAt = now
-	// 玩家说话不改变状态(契约:坐席回复才转 REPLIED)。
+	// a player message does not change the status (contract: only an agent reply flips it to REPLIED).
 	dto := messageDTO{SenderType: "PLAYER", Body: req.Body, CreatedAt: formatMilli(now)}
 	p.mu.Unlock()
 
@@ -465,9 +465,9 @@ func (p *SupportProvider) handleDetail(w http.ResponseWriter, r *http.Request, t
 	dto := detailDTO{
 		Ticket:      ticketDTOOf(rec),
 		Messages:    make([]messageDTO, 0, len(rec.messages)),
-		Attachments: p.attachmentsOf(rec), // v1.1:追加序
+		Attachments: p.attachmentsOf(rec), // v1.1: append order
 	}
-	for _, m := range rec.messages { // createdAt 升序(追加序)
+	for _, m := range rec.messages { // createdAt ascending (append order)
 		dto.Messages = append(dto.Messages, messageDTO{
 			SenderType: m.senderType, Body: m.body, CreatedAt: formatMilli(m.createdAt),
 		})
@@ -499,7 +499,7 @@ func (p *SupportProvider) handleFAQ(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	p.mu.RUnlock()
-	// 最多 limit 条(FAQ 全量小,不做跨页;nextCursor 恒空 = 末页)。
+	// at most limit entries (the FAQ corpus is small, no cross-page paging; nextCursor is always empty = last page).
 	if len(items) > limit {
 		items = items[:limit]
 	}
@@ -580,9 +580,9 @@ func ticketDTOOf(rec *ticketRecord) ticketDTO {
 	}
 }
 
-// validContext 工单上下文校验(契约 support.md v1.1):扁平开集 map,仅原始值
-// (string/number/boolean);键 1–32 字符 [a-zA-Z0-9_.]、≤10 键、单值 ≤256 字符、
-// 整体 ≤1 KiB;超限 → COMMON_INVALID_ARGUMENT。服务端零解释:不白名单业务含义。
+// validContext ticket-context validation (contract support.md v1.1): a flat open-set map of primitive values only
+// (string/number/boolean); keys 1–32 chars of [a-zA-Z0-9_.], ≤10 keys, single values ≤256 chars,
+// the whole thing ≤1 KiB; over the limit → COMMON_INVALID_ARGUMENT. Server-side zero interpretation: no business-meaning allowlist.
 func validContext(ctx map[string]any) error {
 	if len(ctx) > 10 {
 		return errInvalid("context ≤10 keys")
@@ -637,7 +637,7 @@ func (p *SupportProvider) writeNotFound(w http.ResponseWriter, r *http.Request) 
 		aggregation.CodeSupportTicketNotFound, "ticket not found")
 }
 
-// pageParams 解析 limit(默认 20,最大 100)与 cursor(offset 序号;空 = 0)。
+// pageParams parses limit (default 20, max 100) and cursor (an offset index; empty = 0).
 func pageParams(r *http.Request) (limit, cursor int, err error) {
 	limit = 20
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -655,7 +655,7 @@ func pageParams(r *http.Request) (limit, cursor int, err error) {
 	return limit, cursor, nil
 }
 
-// 附件限额访问器(Options 缺省已在 New 归一,这里不再判零)。
+// attachment limit accessors (Options defaults are normalized in New, so no zero checks here).
 func (p *SupportProvider) maxAttachmentLimit() int { return p.maxAttachments }
 
 func (p *SupportProvider) maxAttachmentBytes() int64 { return p.maxAttachmentSize }
@@ -664,7 +664,7 @@ func (p *SupportProvider) attachmentTTL() time.Duration { return p.uploadTTL }
 
 func (p *SupportProvider) allowedAttachmentTypes() map[string]bool { return p.attachmentTypes }
 
-// errInvalid / errNotFound:参数类与不存在(内部哨兵)。
+// errInvalid / errNotFound: argument-class and not-found (internal sentinels).
 type invalidError string
 
 func (e invalidError) Error() string { return string(e) }

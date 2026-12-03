@@ -1,6 +1,6 @@
-// 生命周期状态机单测(cocos lifecycle.test.ts 同构):全合法迁移表 + 非法迁移拒绝 +
-// 契约事件面 + 挂起恢复回跳 + 会话域接线(init/认证流/切号/登出)。
-// 运行:
+// Lifecycle state machine unit tests (isomorphic to cocos lifecycle.test.ts): full valid transition table + invalid transition rejection +
+// contract event surface + suspend/resume bounce-back + session domain wiring (init/auth flow/account switch/logout).
+// Run:
 //   cd sdks/ue/core
 //   g++ -std=c++17 -Wall -Wextra -I. -I../contract -o /tmp/courier_ue_lifecycle_test lifecycle_test.cpp && /tmp/courier_ue_lifecycle_test
 #include <cstdio>
@@ -26,7 +26,7 @@ static const char* kSessionJson =
     "{\"account\":{\"id\":\"acc_1\",\"type\":\"GUEST\",\"status\":\"ACTIVE\",\"createdAt\":\"t\"},\"accessToken\":\"access-1\",\"accessExpiresAt\":\"t\","
     "\"refreshToken\":\"refresh-1\",\"refreshExpiresAt\":\"t\",\"deviceId\":\"device-1\"}";
 
-// ---- 状态机:构造到指定态(合法快路径) ----
+// ---- State machine: construct to a target state (valid fast path) ----
 static bool machine_at(LifecycleState target, LifecycleMachine& m) {
     if (target == LifecycleState::kUninitialized) return true;
     m.fire(LifecycleTrigger::kInitStarted);
@@ -110,7 +110,7 @@ struct Harness {
 };
 
 int main() {
-    // ---- 全合法迁移表(architecture.md 状态图) ----
+    // ---- Full valid transition table (architecture.md state diagram) ----
     {
         struct Row {
             LifecycleState from;
@@ -139,7 +139,7 @@ int main() {
         }
     }
 
-    // ---- 恢复:回到挂起前状态(Authenticated 挂起 → 回 Authenticated) ----
+    // ---- Resume: return to the pre-suspend state (Authenticated suspend → back to Authenticated) ----
     {
         LifecycleMachine m;
         machine_at(LifecycleState::kAuthenticated, m);
@@ -149,17 +149,17 @@ int main() {
         CHECK(m.current() == LifecycleState::kAuthenticated, "resume returns to pre-suspend state");
     }
 
-    // ---- 非法迁移拒绝(状态不被破坏) ----
+    // ---- Invalid transition rejection (state is not corrupted) ----
     {
         struct Row {
             LifecycleState from;
             LifecycleTrigger trigger;
         };
         const Row invalid[] = {
-            {LifecycleState::kReady, LifecycleTrigger::kSuspended},          // 未认证无挂起语义
+            {LifecycleState::kReady, LifecycleTrigger::kSuspended},          // no suspend semantics before auth
             {LifecycleState::kUninitialized, LifecycleTrigger::kAuthStarted},
             {LifecycleState::kUninitialized, LifecycleTrigger::kInitCompleted},
-            {LifecycleState::kReady, LifecycleTrigger::kEnterPlayerReady},   // 必须先认证
+            {LifecycleState::kReady, LifecycleTrigger::kEnterPlayerReady},   // must authenticate first
             {LifecycleState::kPlayerReady, LifecycleTrigger::kAuthStarted},
             {LifecycleState::kPlayerReady, LifecycleTrigger::kInitCompleted},
             {LifecycleState::kSignedOut, LifecycleTrigger::kSuspended},
@@ -173,7 +173,7 @@ int main() {
         }
     }
 
-    // ---- 契约事件面:仅 init/suspend/resume/signout;auth 三触发不发事件 ----
+    // ---- Contract event surface: only init/suspend/resume/signout; the three auth triggers emit no event ----
     {
         LifecycleMachine m;
         std::vector<std::string> events;
@@ -192,7 +192,7 @@ int main() {
         CHECK(events == expected, "contract events only");
     }
 
-    // ---- token_expired:事件发出但状态不变 ----
+    // ---- token_expired: event emitted but state unchanged ----
     {
         LifecycleMachine m;
         machine_at(LifecycleState::kPlayerReady, m);
@@ -203,7 +203,7 @@ int main() {
         CHECK(m.current() == LifecycleState::kPlayerReady, "state unchanged");
     }
 
-    // ---- account_switched:首登不发、切号发、同号重登不发 ----
+    // ---- account_switched: not emitted on first login, emitted on switch, not emitted on re-login with the same account ----
     {
         LifecycleMachine m;
         std::vector<std::string> events;
@@ -215,7 +215,7 @@ int main() {
         CHECK(!m.report_account_id("acc_B"), "same account no switch");
     }
 
-    // ---- 监听器退订 ----
+    // ---- Listener unsubscription ----
     {
         LifecycleMachine m;
         std::vector<std::string> events;
@@ -226,7 +226,7 @@ int main() {
         CHECK(events.empty(), "unsubscribed listener silent");
     }
 
-    // ---- 客户端接线:init 发 initialized;重复 init 拒绝 ----
+    // ---- Client wiring: init emits initialized; a duplicate init is rejected ----
     {
         Harness h;
         CHECK(h.client->lifecycle().current() == LifecycleState::kUninitialized, "starts Uninitialized");
@@ -237,7 +237,7 @@ int main() {
         CHECK(h.client->lifecycle().current() == LifecycleState::kReady, "state kept after double init");
     }
 
-    // ---- 未 init:登录守卫拒绝,不发包 ----
+    // ---- Not initialized: the login guard rejects and sends no packet ----
     {
         Harness h;
         const RequestOutcome out = h.client->guest_login(GuestRequest{"device-1", std::nullopt});
@@ -246,7 +246,7 @@ int main() {
         CHECK(h.client->lifecycle().current() == LifecycleState::kUninitialized, "state unchanged");
     }
 
-    // ---- 登录全流:Ready→PlayerReady;首登只有 initialized ----
+    // ---- Full login flow: Ready → PlayerReady; first login emits only initialized ----
     {
         Harness h;
         h.transport.enqueue(200, data_envelope(kSessionJson));
@@ -258,7 +258,7 @@ int main() {
               "first login: initialized only (no switch event)");
     }
 
-    // ---- 登录失败:AuthFailed 回退 Ready,可重试 ----
+    // ---- Login failure: AuthFailed falls back to Ready, retryable ----
     {
         Harness h;
         h.client->init();
@@ -273,7 +273,7 @@ int main() {
               "retry after failure → PlayerReady");
     }
 
-    // ---- access 过期自动 refresh:token_expired 事件;轮换后仍 PlayerReady ----
+    // ---- Access expiry auto-refresh: token_expired event; still PlayerReady after rotation ----
     {
         Harness h;
         h.sign_in();
@@ -291,7 +291,7 @@ int main() {
         CHECK(h.client->session().access_token() == "access-2", "rotation persisted");
     }
 
-    // ---- REUSED:清场 + signed_out;SignedOut 可重登 ----
+    // ---- REUSED: clear session + signed_out; re-login is possible from SignedOut ----
     {
         Harness h;
         h.sign_in();
@@ -310,7 +310,7 @@ int main() {
               "relogin from SignedOut");
     }
 
-    // ---- 登出:signed_out;重复登出不重复发事件 ----
+    // ---- Logout: signed_out; a duplicate logout emits no duplicate event ----
     {
         Harness h;
         h.sign_in();
@@ -325,7 +325,7 @@ int main() {
         CHECK(h.events.size() == 1, "duplicate logout no extra event");
     }
 
-    // ---- 切号:登出后换账号登录 → account_switched ----
+    // ---- Account switch: login with another account after logout → account_switched ----
     {
         Harness h;
         h.sign_in();
@@ -345,7 +345,7 @@ int main() {
         CHECK(h.client->lifecycle().current() == LifecycleState::kPlayerReady, "PlayerReady");
     }
 
-    // ---- 状态名/触发名全表 + 防御性兜底(表外枚举值) ----
+    // ---- Full state-name/trigger-name tables + defensive fallback (out-of-table enum values) ----
     {
         const LifecycleState states[] = {
             LifecycleState::kUninitialized, LifecycleState::kInitializing, LifecycleState::kReady,
@@ -378,7 +378,7 @@ int main() {
         }
     }
 
-    // ---- 表外迁移一律拒绝(含 Resuming 特判不落表) ----
+    // ---- Out-of-table transitions are always rejected (including the special-cased Resuming resume, which is not table-driven) ----
     {
         LifecycleState to = LifecycleState::kReady;
         CHECK(!lifecycle_transition(LifecycleState::kInitializing,
@@ -405,7 +405,7 @@ int main() {
         CHECK(m.current() == LifecycleState::kInitializing, "state unchanged after reject");
     }
 
-    // ---- 无订阅者时 emit 走空转(拷贝分发无回调) ----
+    // ---- With no subscribers, emit is a no-op (copy dispatch, no callbacks) ----
     {
         LifecycleMachine quiet;
         quiet.raise_token_expired();

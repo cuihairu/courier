@@ -1,5 +1,5 @@
-// L2 Core:重试与超时(errors.md:retryable=true 可按退避自动重试,配合 Retry-After)。
-// 只重试「可重试错误」:网络异常、5xx、429;幂等性由调用方保证(读操作默认可重试)。
+// L2 Core: retry and timeout (errors.md: retryable=true may be retried automatically with backoff, honouring Retry-After).
+// Only "retryable errors" are retried: network exceptions, 5xx, 429; idempotency is guaranteed by the caller (read operations are retryable by default).
 using System;
 
 namespace Courier.Core
@@ -19,7 +19,7 @@ namespace Courier.Core
             MaxDelay = maxDelay;
         }
 
-        /// <summary>第 attempt 次失败后(1 起算)是否重试;delay 为建议等待时长。</summary>
+        /// <summary>Whether to retry after the attempt-th failure (attempt counted from 1); delay is the suggested wait duration.</summary>
         public bool ShouldRetry(int attempt, CourierError error, out TimeSpan delay)
         {
             if (attempt >= MaxAttempts || error == null || !error.Retryable)
@@ -27,10 +27,10 @@ namespace Courier.Core
                 delay = TimeSpan.Zero;
                 return false;
             }
-            // 指数退避:base * 2^(attempt-1),封顶 MaxDelay。
+            // Exponential backoff: base * 2^(attempt-1), capped at MaxDelay.
             var backoff = TimeSpan.FromMilliseconds(BaseDelay.TotalMilliseconds * Math.Pow(2, attempt - 1));
             if (backoff > MaxDelay) backoff = MaxDelay;
-            // 服务端给了 Retry-After:以其为准(也不超过 MaxDelay)。
+            // The server supplied Retry-After: follow it (still not exceeding MaxDelay).
             if (error.RetryAfterSeconds.HasValue)
             {
                 var server = TimeSpan.FromSeconds(error.RetryAfterSeconds.Value);

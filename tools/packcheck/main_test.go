@@ -1,6 +1,6 @@
-// 批次 5 结构性验收:Unity 三包(UPM)骨架与 L3 Adapter 落位检查。
-// UnityEngine 代码 dotnet 编译不到——用结构断言守住:包元数据、asmdef 隔离、
-// L2 纯净(内核零平台引用)、Adapter 符号在位、测试工程 include 路径不漂移。
+// Batch 5 structural acceptance: the Unity three-package (UPM) skeleton and the L3 Adapter placement checks.
+// UnityEngine code does not compile under dotnet — structural assertions hold the line: package metadata, asmdef isolation,
+// L2 purity (zero platform references in the kernel), Adapter symbols in place, test-project include paths not drifting.
 package packcheck
 
 import (
@@ -35,7 +35,7 @@ func readJSON(t *testing.T, path string, out interface{}) {
 	}
 }
 
-// 三包目录与依赖链:core(无 SDK 依赖)← service ← ui。
+// The three packages' directories and dependency chain: core (no SDK dependency) <- service <- ui.
 func TestUPMPackages(t *testing.T) {
 	wantNames := []string{"com.courier.core", "com.courier.service", "com.courier.ui"}
 	for _, name := range wantNames {
@@ -71,7 +71,7 @@ func TestUPMPackages(t *testing.T) {
 	}
 }
 
-// hasRef:asmdef references 是否含指定程序集。
+// hasRef reports whether an asmdef's references contain the given assembly.
 func hasRef(list []string, want string) bool {
 	for _, r := range list {
 		if r == want {
@@ -81,7 +81,7 @@ func hasRef(list []string, want string) bool {
 	return false
 }
 
-// asmdef 隔离:纯 Core 不引平台件;Adapter 显式依赖 Core。
+// asmdef isolation: pure Core references no platform assemblies; Adapter depends on Core explicitly.
 func TestAsmDefIsolation(t *testing.T) {
 	var core, adapter struct {
 		Name               string   `json:"name"`
@@ -114,9 +114,9 @@ func TestAsmDefIsolation(t *testing.T) {
 	}
 }
 
-// 批次 6:service/ui 包 Runtime 落位——service 四域件 + SSE 解析器(dotnet 可测),
-// UI 双面板(引擎件,结构断言);依赖方向 service→core、ui→service 双重约束;
-// service 包延续 L2 纯净(零平台引用),UnityEngine 只许出现在 ui 包。
+// Batch 6: service/ui package Runtime placement — service's four domain files + SSE parser (testable under dotnet),
+// the UI dual panels (engine pieces, structural assertions); the dependency direction service->core and ui->service is double-constrained;
+// the service package keeps L2 purity (zero platform references), UnityEngine is only allowed in the ui package.
 func TestServiceUiRuntime(t *testing.T) {
 	var svcAsm struct {
 		Name       string   `json:"name"`
@@ -142,7 +142,7 @@ func TestServiceUiRuntime(t *testing.T) {
 		t.Error("Courier.UI 必须引用 Courier.Service + Courier.Core")
 	}
 
-	// service 包源码件在位且关键符号齐(域服务/门面/SSE 解析/DTO)。
+	// The service package source files are in place with the key symbols complete (domain services/facade/SSE parsing/DTOs).
 	svcFiles := map[string][]string{
 		"AnnouncementService.cs": {"class AnnouncementService", "ListAsync", "/v1/announcements"},
 		"SupportService.cs":      {"class SupportService", "CreateTicketAsync", "AppendMessageAsync", "/v1/support/"},
@@ -178,7 +178,7 @@ func TestServiceUiRuntime(t *testing.T) {
 		}
 	}
 
-	// ui 包三面板在位:MonoBehaviour 骨架 + 服务门面消费 + Branding 默认标。
+	// The ui package's three panels are in place: MonoBehaviour skeleton + service facade consumption + Branding default label.
 	uiFiles := map[string][]string{
 		"AnnouncementPanel.cs":    {"class AnnouncementPanel : MonoBehaviour", "CourierServices", "DefaultTitle", "BrandingCatalog", "ResolveTitle", "MarqueeRendered"},
 		"CustomerServicePanel.cs": {"class CustomerServicePanel : MonoBehaviour", "CourierServices", "NotifyTicketReplied", "BrandingCatalog", "ResolveTitle"},
@@ -200,7 +200,7 @@ func TestServiceUiRuntime(t *testing.T) {
 	}
 }
 
-// L2 纯净:内核(门面/Core/Identity/Session)零平台引用;UnityEngine 只许出现在 Adapter。
+// L2 purity: the kernel (facade/Core/Identity/Session) has zero platform references; UnityEngine is only allowed in the Adapter.
 func TestL2PurityNoPlatformReferences(t *testing.T) {
 	pureDirs := []string{
 		unityPkgDir + "/com.courier.core/Runtime",
@@ -230,8 +230,8 @@ func TestL2PurityNoPlatformReferences(t *testing.T) {
 	}
 }
 
-// Adapter 件在位,且签名对齐 L2 接口(ITransport/ITokenStore/LifecycleMachine.TryFire)。
-// 批次 81:前后台信号归一化拆到引擎无关的 LifecycleSignalRelay,Monitor 只转发引擎回调。
+// The Adapter files are in place, with signatures aligned to the L2 interfaces (ITransport/ITokenStore/LifecycleMachine.TryFire).
+// Batch 81: foreground/background signal normalization moved into the engine-agnostic LifecycleSignalRelay; Monitor only forwards engine callbacks.
 func TestAdapterSymbols(t *testing.T) {
 	adapterDir := unityPkgDir + "/com.courier.core/Runtime/Adapter"
 	want := map[string][]string{
@@ -253,9 +253,9 @@ func TestAdapterSymbols(t *testing.T) {
 	}
 }
 
-// 测试工程 include 路径防漂移:每个 Compile Include 通配必须命中真实文件;
-// 不得卷入 Adapter 目录(UnityEngine 代码,dotnet 编不过)——但允许逐文件引入 Adapter 内
-// 引擎无关件(批次 81 LifecycleSignalRelay),引入者须零平台引用。
+// Guarding the test project's include paths against drift: every Compile Include wildcard must hit a real file;
+// it must not sweep in the Adapter directory (UnityEngine code, does not compile under dotnet) — but per-file
+// inclusion of engine-agnostic Adapter files (batch 81 LifecycleSignalRelay) is allowed, and the includer must have zero platform references.
 func TestTestProjectIncludesResolve(t *testing.T) {
 	projects := []string{
 		"sdks/unity/CoreTests~/CoreTests.csproj",
@@ -309,9 +309,9 @@ func TestTestProjectIncludesResolve(t *testing.T) {
 	}
 }
 
-// 批次 8:diagnostics 可选包落位(契约 diagnostics.md Frozen v1 红线)——
-// 包元数据 + asmdef(core 依赖、不自动引用);四类接口与默认关语义在位;
-// L4 纯净(零平台引用,dotnet 可测);核心三包不依赖它(可选性双向约束)。
+// Batch 8: diagnostics optional-package placement (contract diagnostics.md Frozen v1 red line) —
+// package metadata + asmdef (depends on core, not auto-referenced); the four interface kinds and the default-off semantics are in place;
+// L4 purity (zero platform references, testable under dotnet); the core three packages do not depend on it (optionality constrained in both directions).
 func TestDiagnosticsPackage(t *testing.T) {
 	var pkg packageJSON
 	readJSON(t, unityPkgDir+"/com.courier.diagnostics/package.json", &pkg)
@@ -338,7 +338,7 @@ func TestDiagnosticsPackage(t *testing.T) {
 		t.Error("可选包不得 autoReferenced(未接入方零编译零开销)")
 	}
 
-	// 四类接口 + 默认关/no-op 语义 + wire 要点(指标注册表、去 query)。
+	// The four interface kinds + default-off/no-op semantics + wire points (metric registry, no query).
 	diagFiles := map[string][]string{
 		"DiagnosticsOptions.cs": {"enum DiagnosticsCategory", "class DiagnosticsOptions", "AnyEnabled", "class DiagnosticsResource"},
 		"DiagnosticsHub.cs":     {"class DiagnosticsHub", "Disabled", "SetEnabled", "interface ICrashDiagnostics", "interface ITraceDiagnostics", "interface IPerformanceDiagnostics", "interface IAnalyticsDiagnostics"},
@@ -360,7 +360,7 @@ func TestDiagnosticsPackage(t *testing.T) {
 		}
 	}
 
-	// 可选性反向约束:核心三包不携带诊断(package.json 依赖 + asmdef 引用都不许)。
+	// Reverse optionality constraint: the core three packages carry no diagnostics (neither in package.json deps nor asmdef references).
 	for _, name := range []string{"com.courier.core", "com.courier.service", "com.courier.ui"} {
 		var p packageJSON
 		readJSON(t, unityPkgDir+"/"+name+"/package.json", &p)

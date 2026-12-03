@@ -1,6 +1,6 @@
-// 诊断可选包测试(契约 diagnostics.md Frozen v1 验收;unity DiagnosticsTests 同构):
-// 四类默认零上报;逐类开启逐类生效;运行时关闭立即归零;wire schema(路径去 query、
-// 指标注册表、props 原样键、≤1KB 校验);上报失败静默不反噬。
+// Diagnostics optional-package tests (acceptance for contract diagnostics.md Frozen v1; isomorphic to unity DiagnosticsTests):
+// all four categories report nothing by default; enabling one category affects only that one; runtime disable zeroes immediately; wire schema (path stripped of query,
+// metric registry, props keys kept verbatim, <=1KB validation); report failures are silent and never feed back into the game.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Transport, TransportRequest, TransportResponse } from "../src/core/transport.ts";
@@ -15,7 +15,7 @@ import {
 import { CrashReporter, TraceReporter } from "../src/diagnostics/httpReporters.ts";
 import { DiagnosticsHub } from "../src/diagnostics/diagnosticsHub.ts";
 
-// 极简假通道:同步完成,请求全部留痕;fallback 可注入故障。
+// Minimal fake channel: completes synchronously and records every request; fallback can inject faults.
 class FakeTransport implements Transport {
   requests: TransportRequest[] = [];
   fallback: ((req: TransportRequest) => TransportResponse) | null = null;
@@ -54,10 +54,10 @@ test("diagnostics:默认全关零上报;调遍四类一次发送都不发生", (
   const hub = DiagnosticsHub.create(newDiagnosticsOptions(), transport, resource());
 
   for (const category of DiagnosticsCategories) {
-    assert.equal(hub.isEnabled(category), false); // 默认全关
+    assert.equal(hub.isEnabled(category), false); // all disabled by default
   }
 
-  // 调遍四类接口:一次发送都不发生(验收:默认零上报)。
+  // Call all four category APIs: not a single send happens (acceptance: zero reporting by default).
   hub.crash.report("boom", "stack", null);
   hub.crash.breadcrumb("进入主城");
   hub.trace.span("op", 5, "/p");
@@ -76,9 +76,9 @@ test("diagnostics:resource 全字段时 crash wire 携带 osVersion/deviceModel"
   hub.crash.report("boom", null, null);
 
   const body = JSON.parse(transport.requests[0].jsonBody ?? "{}") as Record<string, unknown>;
-  assert.equal(body.osVersion, "iOS 18.0"); // 采集到的可选字段入 wire
+  assert.equal(body.osVersion, "iOS 18.0"); // collected optional fields go onto the wire
   assert.equal(body.deviceModel, "iPhone15,3");
-  assert.equal("traceId" in body, false); // traceId null 不入 wire
+  assert.equal("traceId" in body, false); // a null traceId stays off the wire
 });
 
 test("diagnostics:options/transport 为 null → Disabled 共享实例", () => {
@@ -101,7 +101,7 @@ test("diagnostics:只开 analytics,其余三类照调零上报;wire 形状", () 
   const hub = DiagnosticsHub.create(only("analytics", "https://diag.example.com/events"), transport, resource());
 
   hub.analytics.track("level_complete", { level: 7 });
-  // 其余三类照调,零上报(验收:逐类开启逐类生效)。
+  // The other three categories are still called and report nothing (acceptance: enabling one category affects only that one).
   hub.crash.report("boom", "stack", null);
   hub.trace.span("op", 5, "/p");
   hub.performance.startup(100);
@@ -122,7 +122,7 @@ test("diagnostics:crash breadcrumb 环形 20;报告随附并清空;未采集字�
   const hub = DiagnosticsHub.create(only("crash", "https://diag.example.com/crash"), transport, resource());
 
   for (let i = 1; i <= 21; i++) {
-    hub.crash.breadcrumb("b" + i); // 环形 20:b1 被挤出
+    hub.crash.breadcrumb("b" + i); // ring of 20: b1 is evicted
   }
   hub.crash.report("boom", "NullRef at ...", "trace_9");
 
@@ -134,12 +134,12 @@ test("diagnostics:crash breadcrumb 环形 20;报告随附并清空;未采集字�
   assert.equal(body.appVersion, "2.0.0");
   const crumbs = body.breadcrumbs as string[];
   assert.equal(crumbs.length, 20);
-  assert.equal(crumbs[0], "b2"); // b1 已被挤出
+  assert.equal(crumbs[0], "b2"); // b1 was evicted
   assert.equal(crumbs[19], "b21");
-  assert.equal("osVersion" in body, false); // 未采集字段不下发(契约:缺省即未设置)
+  assert.equal("osVersion" in body, false); // uncollected fields are not sent (contract: absent means unset)
   assert.equal("deviceModel" in body, false);
 
-  // 报告送出后 breadcrumb 清空:再报一次无 crumbs。
+  // breadcrumbs are cleared once the report is sent: reporting again carries no crumbs.
   transport.requests.length = 0;
   hub.crash.report("again", "s", null);
   const body2 = JSON.parse(transport.requests[0].jsonBody ?? "{}") as Record<string, unknown>;
@@ -153,7 +153,7 @@ test("diagnostics:trace 只记 path 去 query(token 不进诊断);resource 固�
   hub.trace.span("support.ticket.create", 42, "/v1/support/tickets?token=secret");
 
   const body = JSON.parse(transport.requests[0].jsonBody ?? "{}") as Record<string, unknown>;
-  assert.equal(body.path, "/v1/support/tickets"); // query 剥离
+  assert.equal(body.path, "/v1/support/tickets"); // query stripped
   assert.equal(body.durationMs, 42);
   assert.equal(body.name, "support.ticket.create");
   const res = body.resource as Record<string, string>;
@@ -179,7 +179,7 @@ test("diagnostics:performance 指标注册表;维度只有 platform + appVersion
   assert.equal(body.metric, "network_rtt_ms");
   assert.equal(body.value, 95);
   const dims = body.dims as Record<string, string>;
-  assert.equal(dims.platform, "ios"); // 维度只有 platform + appVersion
+  assert.equal(dims.platform, "ios"); // dimensions are only platform + appVersion
   assert.equal(dims.appVersion, "2.0.0");
   assert.equal(Object.keys(dims).length, 2);
 });
@@ -188,17 +188,17 @@ test("diagnostics:analytics 校验是使用方错误(违例一次不发);边界�
   const transport = new FakeTransport();
   const hub = DiagnosticsHub.create(only("analytics"), transport, resource());
 
-  assert.throws(() => hub.analytics.track(null as unknown as string, null)); // 空名
-  assert.throws(() => hub.analytics.track("   ", null)); // 修剪后空
-  assert.throws(() => hub.analytics.track("e".repeat(65), null)); // 超 64
-  // props 值非原始类型 / 键为空 = 使用方错误
+  assert.throws(() => hub.analytics.track(null as unknown as string, null)); // empty name
+  assert.throws(() => hub.analytics.track("   ", null)); // empty after trim
+  assert.throws(() => hub.analytics.track("e".repeat(65), null)); // over 64
+  // a non-primitive props value / an empty key is a caller error
   assert.throws(() => hub.analytics.track("evt", { obj: { nested: 1 } as unknown as string }));
   assert.throws(() => hub.analytics.track("evt", { "": 1 }));
-  // 单条 > 1KB 拒绝(不静默截断)
+  // a single entry over 1KB is rejected (no silent truncation)
   assert.throws(() => hub.analytics.track("evt", { blob: "x".repeat(1100) }));
-  assert.equal(transport.requests.length, 0); // 违例条目一次都没发
+  assert.equal(transport.requests.length, 0); // the violating entry was never sent
 
-  // 边界合法:64 字符名 + 原样键(不走 camelCase 改写)
+  // legal boundary: a 64-char name + verbatim keys (no camelCase rewriting)
   hub.analytics.track("e".repeat(64), { Level_ID: 3, ratio: 0.5, ok: true });
   assert.equal(transport.requests.length, 1);
   const body = JSON.parse(transport.requests[0].jsonBody ?? "{}") as Record<string, unknown>;
@@ -211,16 +211,16 @@ test("diagnostics:analytics 校验是使用方错误(违例一次不发);边界�
 test("diagnostics:上报失败(网络错/非 2xx)静默不反噬", async () => {
   const transport = new FakeTransport();
   transport.fallback = () => {
-    throw new Error("net down"); // 网络层异常
+    throw new Error("net down"); // a network-level error
   };
   const hub = DiagnosticsHub.create(only("analytics"), transport, resource());
-  hub.analytics.track("evt", null); // 不抛:诊断永不反噬游戏
+  hub.analytics.track("evt", null); // does not throw: diagnostics never feed back into the game
   await flush();
 
   const transport500 = new FakeTransport();
   transport500.fallback = () => ({ statusCode: 500, headers: {}, body: "" });
   const hub2 = DiagnosticsHub.create(only("crash"), transport500, resource());
-  hub2.crash.report("boom", "s", null); // 非 2xx 同样静默丢弃
+  hub2.crash.report("boom", "s", null); // a non-2xx is likewise dropped silently
   await flush();
 });
 
@@ -234,9 +234,9 @@ test("diagnostics:运行时关闭立即归零;crash 上下文随关闭清空", (
   hub.setEnabled("analytics", false);
   assert.equal(hub.isEnabled("analytics"), false);
   hub.analytics.track("evt", null);
-  assert.equal(transport.requests.length, 1); // 关闭后零上报(验收)
+  assert.equal(transport.requests.length, 1); // zero reports after disable (acceptance)
 
-  // crash 上下文随关闭清空:重开后报告无 breadcrumb。
+  // the crash context is cleared on disable: after re-enabling the report has no breadcrumbs.
   const crashHub = DiagnosticsHub.create(only("crash"), transport, resource());
   crashHub.crash.breadcrumb("ctx");
   crashHub.setEnabled("crash", false);
@@ -249,16 +249,16 @@ test("diagnostics:运行时关闭立即归零;crash 上下文随关闭清空", (
 test("diagnostics:运行时开启要求端点已配;没端点保持关", () => {
   const transport = new FakeTransport();
   const o = newDiagnosticsOptions();
-  o.trace.endpoint = "https://diag.example.com/trace"; // 只配端点不开开关
+  o.trace.endpoint = "https://diag.example.com/trace"; // endpoint configured but the switch left off
   const hub = DiagnosticsHub.create(o, transport, resource());
   assert.equal(hub.isEnabled("trace"), false);
 
-  hub.setEnabled("trace", true); // 端点已配 → 可开
+  hub.setEnabled("trace", true); // endpoint configured -> can be enabled
   assert.equal(hub.isEnabled("trace"), true);
   hub.trace.span("op", 1, "/p");
   assert.equal(transport.requests.length, 1);
 
-  hub.setEnabled("analytics", true); // 没端点 → 保持关
+  hub.setEnabled("analytics", true); // no endpoint -> stays off
   assert.equal(hub.isEnabled("analytics"), false);
   hub.analytics.track("evt", null);
   assert.equal(transport.requests.length, 1);
@@ -268,7 +268,7 @@ test("anyEnabled:开启且配端点才建实例(全关/空端点 no-op)", () => 
   assert.equal(anyEnabled(newDiagnosticsOptions()), false);
   const half = newDiagnosticsOptions();
   half.crash.enabled = true;
-  half.crash.endpoint = ""; // 开了但没端点:仍 no-op
+  half.crash.endpoint = ""; // enabled but no endpoint: still a no-op
   assert.equal(anyEnabled(half), false);
   half.crash.endpoint = "https://diag.example.com/crash";
   assert.equal(anyEnabled(half), true);
@@ -277,20 +277,20 @@ test("anyEnabled:开启且配端点才建实例(全关/空端点 no-op)", () => 
 test("reporter 空参守卫与 span 去 query", async () => {
   const transport = new FakeTransport();
   const crash = new CrashReporter(transport, resource(), "https://diag.example.com/crash");
-  crash.breadcrumb(""); // 空文本丢弃
+  crash.breadcrumb(""); // empty text dropped
   crash.breadcrumb("进入主城");
   crash.report("boom", null, null);
   await flush();
   const payload = JSON.parse(transport.requests[0].jsonBody) as { breadcrumbs: string[] };
-  assert.deepEqual(payload.breadcrumbs, ["进入主城"]); // 空面包屑不进报告
+  assert.deepEqual(payload.breadcrumbs, ["进入主城"]); // the empty breadcrumb stays out of the report
 
   const trace = new TraceReporter(transport, resource(), "https://diag.example.com/trace");
-  trace.span("", 5, "/x"); // 空名丢弃
+  trace.span("", 5, "/x"); // empty name dropped
   await flush();
-  assert.equal(transport.requests.length, 1); // 未发送
+  assert.equal(transport.requests.length, 1); // not sent
 
-  trace.span("db.query", 5, "/v1/x?a=1&b=2"); // path 只留路径
-  trace.span("boot", 30, ""); // 空 path 原样
+  trace.span("db.query", 5, "/v1/x?a=1&b=2"); // only the path part is kept
+  trace.span("boot", 30, ""); // an empty path kept as-is
   await flush();
   const spans = transport.requests.slice(1)
     .map((r) => JSON.parse(r.jsonBody) as { name: string; path: string });

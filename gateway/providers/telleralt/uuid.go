@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// newUUIDv7 生成 RFC 9562 UUIDv7(时间有序;契约 payment.md「订单 ID」)。
-// 与 account/croupier 包同构实现(跨包不引私有件;一致性由契约测试守护)。
+// newUUIDv7 generates an RFC 9562 UUIDv7 (time-ordered; contract payment.md "Order IDs").
+// Isomorphic to the account/croupier package implementations (no private cross-package imports; consistency guarded by contract tests).
 func newUUIDv7(t time.Time) string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

@@ -1,6 +1,6 @@
-# L2 Core 会话域(契约 auth.md F5–F8):冷启动恢复、refresh 单飞轮换、
-# 登出吊销、设备列表。安全事件(REFRESH_REUSED/TOKEN_REVOKED)→ 本地清场。
-# 两段装配:session 先建,api 建成后回填(环只能延迟接线)。
+# L2 Core session domain (contract auth.md F5-F8): cold-start restore, single-flight refresh rotation,
+# logout revocation, device list. Security events (REFRESH_REUSED / TOKEN_REVOKED) -> local sweep.
+# Two-stage assembly: session is created first, api is back-filled once built (a cycle can only be wired late).
 
 class_name CourierSessionService
 
@@ -17,36 +17,36 @@ func _init(s: CourierTokenStore, lc: CourierLifecycle):
 	lifecycle = lc
 
 
-## 两段装配(内部接线点)。
+## Two-stage assembly (internal wiring point).
 func attach_api(a: CourierApiClient):
 	api = a
 
 
-## 当前会话(冷启动尝试从 store 恢复)。
+## Current session (cold start tries to restore from the store).
 func current() -> Dictionary:
 	var s: Dictionary = store.load()
 	return s if not s.is_empty() else {}
 
 
-## 当前 access token。
+## Current access token.
 func access_token() -> String:
 	var s: Dictionary = store.load()
 	return str(s.get("accessToken", "")) if not s.is_empty() else ""
 
 
-## 落库新会话。
+## Persist a new session.
 func adopt(session: Dictionary):
 	store.save(session)
 	var aid := str(session.get("account", {}).get("id", ""))
 	lifecycle.report_account_id(aid)
 
 
-## 本地清场。
+## Local sweep.
 func clear():
 	store.clear()
 
 
-## refresh 轮换(单飞:并发调用共享一次请求)。返回 {ok} 或 {ok:false, error}。
+## refresh rotation (single-flight: concurrent calls share one request). Returns {ok} or {ok:false, error}.
 func refresh() -> Dictionary:
 	if _refresh_in_flight:
 		var r: Variant = await _refresh_completed
@@ -71,15 +71,15 @@ func _try_refresh() -> Dictionary:
 	var err: Dictionary = r.get("error", {})
 	var wire := CourierApiError.wire(err)
 	if wire == "AUTH_REFRESH_REUSED" or wire == "AUTH_TOKEN_REVOKED":
-		# 安全事件:本地清场 + 生命周期登出(重登;契约 auth.md「重放检测」)。
+		# Security event: local sweep + lifecycle sign-out (re-login; contract auth.md "replay detection").
 		store.clear()
 		lifecycle.try_fire(CourierLifecycle.SIGNED_OUT_TRIGGER)
 		return {"ok": false}
-	# 其他刷新失败向上抛(返回 refresh 错误,由 ApiClient 透传给调用方)。
+	# Any other refresh failure is propagated upward (the refresh error is passed through to the caller by ApiClient).
 	return {"ok": false, "error": err}
 
 
-## 登出:吊销当前会话(尽力而为)+ 本地清场。
+## Logout: revoke the current session (best effort) + local sweep.
 func logout() -> Dictionary:
 	var r: Dictionary = await api.request("POST", "/v1/identity/logout", {}, true)
 	clear()
@@ -87,16 +87,16 @@ func logout() -> Dictionary:
 	return r
 
 
-## 当前会话信息。
+## Current session info.
 func info() -> Dictionary:
 	return await api.request("GET", "/v1/identity/session", {}, true)
 
 
-## 已绑定设备列表(F8)。
+## List of bound devices (F8).
 func list_devices() -> Dictionary:
 	return await api.request("GET", "/v1/identity/devices", {}, true)
 
 
-## 解绑设备并吊销其全部会话(F9;deviceId 需 URL 编码)。
+## Unbind a device and revoke all of its sessions (F9; deviceId must be URL encoded).
 func unbind_device(device_id: String) -> Dictionary:
 	return await api.request("DELETE", "/v1/identity/devices/" + device_id.uri_encode(), {}, true)

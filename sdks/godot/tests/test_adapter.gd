@@ -1,6 +1,6 @@
-# L3 生命周期适配单测:CourierLifecycleMonitor 前后台信号 → 状态机事件
-# (可见性注入驱动,幂等去重、恢复挂起前状态、隐藏启动留帧重试、未绑定 no-op)。
-# 运行(从仓库根):
+# L3 lifecycle adapter unit tests: CourierLifecycleMonitor foreground/background signals -> state machine events
+# (driven by an injected visibility probe; idempotent dedup, restoring the pre-suspend state, hidden startup retrying a frame later, unbound no-op).
+# Run (from the repo root):
 #   godot --headless --path sdks/godot --script tests/test_adapter.gd
 extends SceneTree
 
@@ -62,7 +62,7 @@ func settle() -> void:
 		await process_frame
 
 
-## 摘除用例 monitor:先停处理再释放,避免跨用例的残留 monitor 污染计数。
+## Detach the test-case monitor: stop processing before freeing, so a leftover monitor cannot pollute counts across cases.
 func detach(mon: CourierLifecycleMonitor) -> void:
 	mon.set_process(false)
 	mon.queue_free()
@@ -72,7 +72,7 @@ func detach(mon: CourierLifecycleMonitor) -> void:
 	_resume_count = 0
 
 
-# ---- 后台/前台:挂起与恢复回到挂起前状态 ----
+# ---- background/foreground: suspend and resume back to the pre-suspend state ----
 
 func t_suspend_resume_player_ready() -> void:
 	var m := new_machine("PlayerReady")
@@ -90,7 +90,7 @@ func t_suspend_resume_player_ready() -> void:
 	detach(_monitor)
 
 
-# ---- 恢复到挂起前的深层状态 ----
+# ---- restore the deeper state as it was before suspension ----
 
 func t_restore_player_ready() -> void:
 	var m := new_machine("PlayerReady")
@@ -105,7 +105,7 @@ func t_restore_player_ready() -> void:
 	detach(_monitor)
 
 
-# ---- 幂等:重复信号不重复触发 ----
+# ---- idempotent: a repeated signal does not retrigger ----
 
 func t_idempotent() -> void:
 	var m := new_machine("PlayerReady")
@@ -120,7 +120,7 @@ func t_idempotent() -> void:
 	detach(_monitor)
 
 
-# ---- 未绑定:全 no-op 不崩 ----
+# ---- unbound: all no-op and no crash ----
 
 func t_unbound_noop() -> void:
 	_suspend_count = 0
@@ -138,7 +138,7 @@ func t_unbound_noop() -> void:
 	detach(_monitor)
 
 
-# ---- 隐藏启动:转移被拒时留帧重试,状态机就绪后补挂起 ----
+# ---- hidden startup: when a transition is rejected, retry a frame later and supplement the suspension once the state machine is ready ----
 
 func t_hidden_start_retry() -> void:
 	var m := new_machine("Uninitialized")
@@ -158,14 +158,14 @@ func t_hidden_start_retry() -> void:
 	detach(_monitor)
 
 
-# ---- 引擎通知路径:NOTIFICATION_APPLICATION_* → 状态机 ----
+# ---- engine notification path: NOTIFICATION_APPLICATION_* -> state machine ----
 
 func t_notification_path() -> void:
 	var m := new_machine("PlayerReady")
 	attach(m)
 	_visible = true
 	await settle()
-	# 通知与探测同变(真实环境一致;探测不一致会与之竞争)
+	# The notification and the probe change together (as in a real environment; an inconsistent probe would race with it)
 	_visible = false
 	_monitor.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
 	await settle()
@@ -185,7 +185,7 @@ func t_notification_path() -> void:
 	detach(_monitor)
 
 
-# ---- 缺省探测:未注入时视为可见,不臆断 ----
+# ---- default probe: treated as visible when none is injected, no guessing ----
 
 func t_default_probe() -> void:
 	_monitor = CourierLifecycleMonitor.new()

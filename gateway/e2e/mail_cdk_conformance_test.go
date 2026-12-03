@@ -1,5 +1,5 @@
-// F62 邮件/兑换码一致性 e2e(批次先例同构):同一 wire 场景对默认实现与
-// 第二实现各跑一遍、同一断言——「F62 Provider 可换」有行为证明。
+// F62 mail/CDK conformance e2e (isomorphic to the batch precedents): the same wire scenarios run once against the default
+// implementation and once against the second implementation with identical assertions — "the F62 provider is swappable" has behavioural proof.
 package e2e
 
 import (
@@ -126,14 +126,14 @@ func TestMailAndCdkConformance(t *testing.T) {
 		t.Run(map[bool]string{false: "default", true: "alt"}[alt], func(t *testing.T) {
 			h := newF62Harness(t, alt)
 			token := h.login(t)
-			// 匿名 → 401
+			// anonymous -> 401
 			if code, _ := h.do(t, "GET", "/v1/mail/", "", ""); code != 401 {
 				t.Fatalf("anon mail=%d", code)
 			}
 			if code, _ := h.do(t, "POST", "/v1/cdk/redeem", "", `{"code":"X"}`); code != 401 {
 				t.Fatalf("anon cdk=%d", code)
 			}
-			// 管理面投递(全量+个人)
+			// admin-plane delivery (broadcast + personal)
 			mailID := ""
 			if alt {
 				m, err := h.carAlt.Publish("", "服务器维护补偿", "感谢", nil, nil)
@@ -151,14 +151,14 @@ func TestMailAndCdkConformance(t *testing.T) {
 			if code, body := h.do(t, "GET", "/v1/mail/", token, ""); code != 200 || !strings.Contains(body, mailID) {
 				t.Fatalf("mail list=%d %s", code, body)
 			}
-			// 领取(幂等)
+			// claim (idempotent)
 			if code, _ := h.do(t, "POST", "/v1/mail/"+mailID+"/claim", token, "{}"); code != 200 {
 				t.Fatalf("claim=%d", code)
 			}
 			if code, _ := h.do(t, "POST", "/v1/mail/"+mailID+"/claim", token, "{}"); code != 200 {
 				t.Fatalf("claim2=%d", code)
 			}
-			// cdk 注册 + 兑换(幂等)
+			// register + redeem a CDK (idempotent)
 			if alt {
 				h.vouAlt.Register("E2E-GIFT", "coin_50", 5)
 			} else {
@@ -170,7 +170,7 @@ func TestMailAndCdkConformance(t *testing.T) {
 			if code, body := h.do(t, "POST", "/v1/cdk/redeem", token, `{"code":"E2E-GIFT"}`); code != 200 || !strings.Contains(body, `"repeated":true`) {
 				t.Fatalf("redeem2=%d %s", code, body)
 			}
-			// 未注册码 → 404 CDK_NOT_FOUND
+			// unregistered code -> 404 CDK_NOT_FOUND
 			if code, _ := h.do(t, "POST", "/v1/cdk/redeem", token, `{"code":"NOPE"}`); code != 404 {
 				t.Fatalf("nope=%d", code)
 			}

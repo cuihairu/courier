@@ -1,8 +1,8 @@
-// 举报与处罚申诉(support.md v1.1「举报与处罚申诉」节,F45):举报受理 + 处罚只读投影 +
-// 申诉入口。处罚的判定与执行全在管理面(croupier / GM / 接入方风控),网关不执行风控;
-// 投影源挡在 PenaltyStore 后(换实现 = 换配置,契约不动)。默认未配置 = fail-closed
-// 501 COMMON_CAPABILITY_DISABLED(同 Signer 口径,生产 main.go 不内置假风控数据)。
-// 举报本身是玩家侧写入,落 Provider 内存登记(与工单同),不依赖投影源。
+// Reporting and penalty appeals (support.md v1.1 "reporting and penalty appeals" section, F45): report acceptance +
+// a read-only penalty projection + an appeal entry point. Penalty adjudication and enforcement all live on the admin
+// plane (croupier / GM / the integrator's risk system); the gateway performs no risk control. The projection source sits
+// behind PenaltyStore (switching implementations = switching configuration, the contract does not move). Default unconfigured
+// = fail-closed 501 COMMON_CAPABILITY_DISABLED (the same gauge as the Signer; production main.go builds in no fake risk-control data). A report is itself a player-side write, landing in the Provider's in-memory registry (like a ticket) — it does not rely on the projection source.
 package croupier
 
 import (
@@ -18,18 +18,18 @@ import (
 	"github.com/cuihairu/courier/gateway/middleware"
 )
 
-// ErrAppealExists 投影源返回:该处罚已有进行中申诉(409 SUPPORT_APPEAL_EXISTS)。
+// ErrAppealExists returned by the projection source: the penalty already has an appeal in progress (409 SUPPORT_APPEAL_EXISTS).
 var ErrAppealExists = errors.New("appeal exists")
 
-const maxReportDetailChars = 1000 // 契约:detail ≤1000 字符
+const maxReportDetailChars = 1000 // contract: detail ≤1000 chars
 
-// 举报对象类型与理由(契约登记集合;管理面可扩,客户端容忍未知)。
+// report target types and reasons (contract-registered sets; the admin plane may extend them, clients tolerate unknown values).
 var reportTargetTypes = map[string]bool{"PLAYER": true, "MESSAGE": true, "TICKET": true}
 var reportReasons = map[string]bool{
 	"CHEATING": true, "ABUSE": true, "SPAM": true, "INAPPROPRIATE": true, "OTHER": true,
 }
 
-// reportRequest 举报请求体(契约 support.md F45)。
+// reportRequest the report request body (contract support.md F45).
 type reportRequest struct {
 	TargetType string `json:"targetType"`
 	TargetID   string `json:"targetId"`
@@ -37,19 +37,19 @@ type reportRequest struct {
 	Detail     string `json:"detail"`
 }
 
-// reportDTO 举报受理响应 data:仅 id(进展不向举报人反馈,防骚扰设计)。
+// reportDTO the report-acceptance response data: only the id (progress is never fed back to the reporter, an anti-harassment design).
 type reportDTO struct {
 	ID string `json:"id"`
 }
 
-// appealDTO 申诉状态(契约 support.md F45)。
+// appealDTO the appeal state (contract support.md F45).
 type appealDTO struct {
 	State       string `json:"state"`
 	SubmittedAt string `json:"submittedAt"`
 	DecidedAt   string `json:"decidedAt,omitempty"`
 }
 
-// penaltyDTO 处罚投影(契约 support.md F45);reason 面向玩家,不含内部与坐席信息。
+// penaltyDTO the penalty projection (contract support.md F45); reason is player-facing and carries no internal or agent information.
 type penaltyDTO struct {
 	ID        string     `json:"id"`
 	Type      string     `json:"type"`
@@ -65,7 +65,7 @@ type penaltyPageDTO struct {
 	NextCursor string       `json:"nextCursor"`
 }
 
-// PenaltyItem 管理面投影行(时间由网关统一格式化;type/reason 语义网关不解释)。
+// PenaltyItem an admin-plane projection row (timestamps are formatted uniformly by the gateway; the gateway does not interpret type/reason semantics).
 type PenaltyItem struct {
 	ID        string
 	Type      string
@@ -82,18 +82,18 @@ type AppealItem struct {
 	DecidedAt   *time.Time
 }
 
-// PenaltyStore 处罚投影源:管理面签发处罚与判定申诉,网关只读投影 + 申诉入口。
-// 实现方接 croupier 内部管理面或接入方风控系统。
+// PenaltyStore the penalty projection source: the admin plane issues penalties and decides appeals, while the gateway does a
+// read-only projection plus the appeal entry point. Implementations plug in the croupier's internal admin plane or the integrator's risk system.
 type PenaltyStore interface {
-	// List 返回该玩家全部处罚(issuedAt 倒序;分页由网关本地完成)。
+	// List returns all of the player's penalties (issuedAt descending; paging is completed locally by the gateway).
 	List(owner string) []PenaltyItem
-	// Get 单条处罚;ok=false 一律归一 404 SUPPORT_PENALTY_NOT_FOUND(不泄露存在性)。
+	// Get one penalty; ok=false is uniformly normalized to 404 SUPPORT_PENALTY_NOT_FOUND (no existence leak).
 	Get(owner, penaltyID string) (PenaltyItem, bool)
-	// Appeal 登记申诉;ErrAppealExists = 已有进行中申诉。
+	// Appeal registers an appeal; ErrAppealExists = an appeal is already in progress.
 	Appeal(owner, penaltyID string) (PenaltyItem, error)
 }
 
-// reportRecord 举报登记行(管理面侧消费;玩家侧无读端点)。
+// reportRecord a report registration row (consumed by the admin plane; the player side has no read endpoint).
 type reportRecord struct {
 	id         string
 	owner      string
@@ -104,7 +104,7 @@ type reportRecord struct {
 	createdAt  time.Time
 }
 
-// handleReport POST /v1/support/reports(Bearer):受理举报,返回 id。
+// handleReport POST /v1/support/reports (Bearer): accepts the report and returns its id.
 func (p *SupportProvider) handleReport(w http.ResponseWriter, r *http.Request) {
 	id, ok := auth.FromContext(r.Context())
 	if !ok {
@@ -131,14 +131,14 @@ func (p *SupportProvider) handleReport(w http.ResponseWriter, r *http.Request) {
 	aggregation.WriteData(w, reportDTO{ID: recID})
 }
 
-// handleListPenalties GET /v1/support/penalties(Bearer):我的处罚(issuedAt 倒序,分页)。
+// handleListPenalties GET /v1/support/penalties (Bearer): my penalties (issuedAt descending, paged).
 func (p *SupportProvider) handleListPenalties(w http.ResponseWriter, r *http.Request) {
 	id, ok := auth.FromContext(r.Context())
 	if !ok {
 		p.writeUnauthenticated(w, r)
 		return
 	}
-	if p.penalties == nil { // 未配置投影源:fail-closed
+	if p.penalties == nil { // projection source not configured: fail-closed
 		p.writeError(w, middleware.TraceID(r.Context()),
 			aggregation.CodeCapabilityDisabled, "penalty projection not configured")
 		return
@@ -157,8 +157,8 @@ func (p *SupportProvider) handleListPenalties(w http.ResponseWriter, r *http.Req
 	aggregation.WriteData(w, penaltyPageDTO{Items: page, NextCursor: next})
 }
 
-// handleGetPenalty GET /v1/support/penalties/{penaltyId}(Bearer):详情含申诉状态;
-// 非本人 / 不存在一律 404 SUPPORT_PENALTY_NOT_FOUND(不泄露存在性)。
+// handleGetPenalty GET /v1/support/penalties/{penaltyId} (Bearer): the detail, including the appeal state;
+// not the caller's own / nonexistent is uniformly 404 SUPPORT_PENALTY_NOT_FOUND (no existence leak).
 func (p *SupportProvider) handleGetPenalty(w http.ResponseWriter, r *http.Request, penaltyID string) {
 	id, ok := auth.FromContext(r.Context())
 	if !ok {
@@ -179,8 +179,8 @@ func (p *SupportProvider) handleGetPenalty(w http.ResponseWriter, r *http.Reques
 	aggregation.WriteData(w, penaltyDTOOf(item))
 }
 
-// handleAppeal POST /v1/support/penalties/{penaltyId}/appeal(Bearer):
-// 每处罚至多一个进行中申诉;已有 → 409 SUPPORT_APPEAL_EXISTS。
+// handleAppeal POST /v1/support/penalties/{penaltyId}/appeal (Bearer):
+// at most one appeal in progress per penalty; already present → 409 SUPPORT_APPEAL_EXISTS.
 func (p *SupportProvider) handleAppeal(w http.ResponseWriter, r *http.Request, penaltyID string) {
 	id, ok := auth.FromContext(r.Context())
 	if !ok {
@@ -206,7 +206,7 @@ func (p *SupportProvider) handleAppeal(w http.ResponseWriter, r *http.Request, p
 	aggregation.WriteData(w, penaltyDTOOf(item))
 }
 
-// penaltyDTOOf 投影行 → wire DTO(时间统一毫秒精度;空指针 = 字段省略)。
+// penaltyDTOOf projection row → wire DTO (timestamps at uniform millisecond precision; a nil pointer = the field is omitted).
 func penaltyDTOOf(it PenaltyItem) penaltyDTO {
 	dto := penaltyDTO{
 		ID: it.ID, Type: it.Type, Reason: it.Reason, State: it.State,
@@ -226,7 +226,7 @@ func penaltyDTOOf(it PenaltyItem) penaltyDTO {
 	return dto
 }
 
-// pageSlice 按游标切页:items 已排序(调用方保证),返回窗口与下一个游标。
+// pageSlice pages by cursor: items are already sorted (the caller guarantees this); returns the window and the next cursor.
 func pageSlice(all []PenaltyItem, limit, cursor int) ([]PenaltyItem, string) {
 	items := make([]PenaltyItem, 0, limit)
 	next := ""
@@ -243,8 +243,8 @@ func pageSlice(all []PenaltyItem, limit, cursor int) ([]PenaltyItem, string) {
 	return items, next
 }
 
-// validReportRequest 参数校验(契约:targetType/reason 登记集合;targetId 非空;
-// detail ≤1000 字符)。
+// validReportRequest parameter validation (contract: targetType/reason from the registered sets; targetId non-empty;
+// detail ≤1000 chars).
 func validReportRequest(req reportRequest) error {
 	if !reportTargetTypes[req.TargetType] {
 		return errInvalid("targetType 须为 PLAYER/MESSAGE/TICKET")
@@ -261,7 +261,7 @@ func validReportRequest(req reportRequest) error {
 	return nil
 }
 
-// sortPenalties 投影源未排序时的兜底(issuedAt 倒序)。
+// sortPenalties the fallback for an unsorted projection source (issuedAt descending).
 func sortPenalties(all []PenaltyItem) []PenaltyItem {
 	sort.Slice(all, func(i, j int) bool { return all[i].IssuedAt.After(all[j].IssuedAt) })
 	return all

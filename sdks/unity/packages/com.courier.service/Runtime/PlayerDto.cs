@@ -1,10 +1,10 @@
-// M3 玩家档案域 DTO(契约 player.md Frozen v1)。wire camelCase 由 Core Json
-// resolver 统一映射;createdAt/updatedAt 为服务端时间戳字符串,SDK 不解释。
+// M3 player profile domain DTO (contract player.md Frozen v1). wire camelCase is
+// mapped uniformly by the Core Json resolver; createdAt/updatedAt are server timestamp strings, the SDK does not interpret them.
 using System.Collections.Generic;
 
 namespace Courier.Service
 {
-    /// <summary>账号档案:懒建(默认展示名 Player),displayName 1-30 字符(服务端修剪)。</summary>
+    /// <summary>Account profile: lazily created (default display name Player), displayName 1-30 chars (server-trimmed).</summary>
     public sealed class PlayerProfileDto
     {
         public string DisplayName { get; set; }
@@ -13,14 +13,14 @@ namespace Courier.Service
         public string UpdatedAt { get; set; }
     }
 
-    /// <summary>已绑定角色:账号↔角色映射(角色数据归各游戏,本域只存映射)。</summary>
+    /// <summary>Bound character: account↔character mapping (character data belongs to each game, this domain stores only the mapping).</summary>
     public sealed class PlayerCharacterDto
     {
         public string PlayerId { get; set; }
         public string BoundAt { get; set; }
     }
 
-    /// <summary>角色映射分页:v1 网关单页返回(nextCursor 恒空,字段为向前兼容保留)。</summary>
+    /// <summary>Paged character mapping: the v1 gateway returns a single page (nextCursor is always empty, the field is kept for forward compatibility).</summary>
     public sealed class PlayerCharactersPageDto
     {
         public List<PlayerCharacterDto> Items { get; set; }

@@ -1,5 +1,5 @@
-# M2 客服域客户端(契约 support.md:玩家侧工单/消息/FAQ)。
-# 坐席回复的实时感知走 messages 通道(见 CourierSseParser);通道关闭 → 拉取详情兜底。
+# M2 support-domain client (contract support.md: player-side tickets/messages/FAQ).
+# Real-time awareness of agent replies goes through the messages channel (see CourierSseParser); when the channel is closed -> fetch detail as fallback.
 
 class_name CourierSupportService
 
@@ -12,15 +12,15 @@ func _init(a: CourierApiClient) -> void:
 	api = a
 
 
-## 提单(category 可空 = OTHER);限流超限 typed RATE_LIMITED。
-## request 形状 {title, body[, category][, context]};category 缺省键不下发;
-## context 为 v1.1 开集 map(键 1–32 位 [a-zA-Z0-9_.],≤10 键,值 string/number/boolean
-## ≤256 字符,整体 ≤1KiB),服务端零解释透传回 ticket.context。
+## File a ticket (category may be empty = OTHER); rate-limit exceeded -> typed RATE_LIMITED.
+## request shape {title, body[, category][, context]}; an absent category key is not sent;
+## context is the v1.1 open-set map (keys 1-32 chars of [a-zA-Z0-9_.], <=10 keys, values string/number/boolean
+## of <=256 chars, <=1KiB overall), passed back into ticket.context with zero server-side interpretation.
 func create_ticket(request: Dictionary) -> Dictionary:
 	return await api.request("POST", PREFIX + "tickets", request, true)
 
 
-## 我的工单列表(updatedAt 倒序)。
+## My ticket list (reverse chronological by updatedAt).
 func list_tickets(limit: int, cursor: String = "") -> Dictionary:
 	var path := PREFIX + "tickets?limit=" + str(limit)
 	if cursor != "":
@@ -28,34 +28,34 @@ func list_tickets(limit: int, cursor: String = "") -> Dictionary:
 	return await api.request("GET", path, null, true)
 
 
-## 工单详情(ticket + messages 升序);非本人 → typed SUPPORT_TICKET_NOT_FOUND。
+## Ticket detail (ticket + messages ascending); not the owner -> typed SUPPORT_TICKET_NOT_FOUND.
 func get_ticket(ticket_id: String) -> Dictionary:
 	return await api.request("GET", PREFIX + "tickets/" + ticket_id.uri_encode(), null, true)
 
 
-## 追加玩家消息;工单 CLOSED → typed SUPPORT_TICKET_CLOSED(409,不重试)。
+## Append a player message; ticket CLOSED -> typed SUPPORT_TICKET_CLOSED (409, not retried).
 func append_message(ticket_id: String, body: String) -> Dictionary:
 	return await api.request("POST",
 			PREFIX + "tickets/" + ticket_id.uri_encode() + "/messages", {"body": body}, true)
 
 
-## 申请附件直传(v1.1):登记即时,返回短时效预签名 URL(PUT 直传存储,不经网关)。
-## request 形状 {fileName, contentType, sizeBytes[, kind]};kind 缺省键不下发。
-## 超限 typed SUPPORT_ATTACHMENT_TOO_LARGE(413)/ SUPPORT_ATTACHMENT_LIMIT(409);
-## 存储未配置 → typed COMMON_CAPABILITY_DISABLED(501)。
-## 响应 data 形状 {attachmentId, uploadUrl, method, headers, expiresAt}。
+## Request a direct attachment upload (v1.1): registered immediately, returns a short-lived pre-signed URL (PUT straight to storage, bypassing the gateway).
+## request shape {fileName, contentType, sizeBytes[, kind]}; an absent kind key is not sent.
+## Over the limits -> typed SUPPORT_ATTACHMENT_TOO_LARGE (413) / SUPPORT_ATTACHMENT_LIMIT (409);
+## storage unconfigured -> typed COMMON_CAPABILITY_DISABLED (501).
+## Response data shape {attachmentId, uploadUrl, method, headers, expiresAt}.
 func request_attachment_upload(ticket_id: String, request: Dictionary) -> Dictionary:
 	return await api.request("POST",
 			PREFIX + "tickets/" + ticket_id.uri_encode() + "/attachments", request, true)
 
 
-## 提交举报(F45):受理即返回 id;进展不向举报人反馈(防骚扰设计),无查询端点。
-## request 形状 {targetType, targetId, reason[, detail]};detail 缺省键不下发。
+## Submit a report (F45): returns an id on acceptance; progress is never fed back to the reporter (anti-harassment design), no query endpoint.
+## request shape {targetType, targetId, reason[, detail]}; an absent detail key is not sent.
 func create_report(request: Dictionary) -> Dictionary:
 	return await api.request("POST", PREFIX + "reports", request, true)
 
 
-## 我的处罚列表(F45,issuedAt 倒序;处罚判定与执行全在管理面,此处只读投影)。
+## My penalty list (F45, reverse chronological by issuedAt; penalty judgment and execution live in the admin plane, this is a read-only projection).
 func list_penalties(limit: int, cursor: String = "") -> Dictionary:
 	var path := PREFIX + "penalties?limit=" + str(limit)
 	if cursor != "":
@@ -63,20 +63,20 @@ func list_penalties(limit: int, cursor: String = "") -> Dictionary:
 	return await api.request("GET", path, null, true)
 
 
-## 处罚详情(F45,含申诉状态);非本人 / 不存在一律 typed
-## SUPPORT_PENALTY_NOT_FOUND(404,不泄露存在性)。
+## Penalty detail (F45, including appeal status); not the owner / nonexistent -> typed
+## SUPPORT_PENALTY_NOT_FOUND (404, no existence leak).
 func get_penalty(penalty_id: String) -> Dictionary:
 	return await api.request("GET", PREFIX + "penalties/" + penalty_id.uri_encode(), null, true)
 
 
-## 提交申诉(F45):每处罚至多一个进行中申诉,重复 → typed
-## SUPPORT_APPEAL_EXISTS(409,不重试);判定结果以拉取详情为准。
+## Submit an appeal (F45): at most one in-flight appeal per penalty, a duplicate -> typed
+## SUPPORT_APPEAL_EXISTS (409, not retried); the outcome is authoritative via the fetched detail.
 func appeal_penalty(penalty_id: String) -> Dictionary:
 	return await api.request("POST",
 			PREFIX + "penalties/" + penalty_id.uri_encode() + "/appeal", null, true)
 
 
-## FAQ 检索(关键词命中为空是常态,不是错误);keyword 空串不带参数。
+## FAQ search (an empty keyword hit is the norm, not an error); an empty keyword carries no parameter.
 func faq(limit: int, keyword: String = "") -> Dictionary:
 	var path := PREFIX + "faq?limit=" + str(limit)
 	if keyword != "":

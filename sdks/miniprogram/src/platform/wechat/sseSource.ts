@@ -1,12 +1,12 @@
-// L3 平台适配(微信小程序):SseSource 的 wx.request enableChunked 实现。
-// 契约 messages.md:GET /v1/messages/stream,Bearer 必选(头由编排层每连现取拼入)。
-// 平台语义(结构类型真机待验,随部署面):
-//   · success 在响应头到达时触发(statusCode/header 可取),体按块经 onChunkReceived 交付;
-//   · **无"服务端净关流"回调**——wx 对 chunked 流只以 fail(或静默)呈现断流,真机表现
-//     待验;SDK 侧已按 fail 归一断流重连,静默场景依赖心跳注释与生命周期断流兜底;
-//   · 分块 ArrayBuffer 无 TextDecoder 环境安全(小程序基库不全有),UTF-8 解码走
-//     core/utf8.ts 手写增量解码器(跨块多字节不撕裂)。
-// 取消:AbortSignal → task.abort() → wx 以 fail 收场,编排层以 signal.aborted 分流。
+// L3 platform adapter (WeChat miniprogram): the wx.request enableChunked implementation of SseSource.
+// Contract messages.md: GET /v1/messages/stream, Bearer required (the orchestration layer composes the header per connection).
+// Platform semantics (structural types to be verified on a real device, along with the deployment surface):
+//   · success fires when response headers arrive (statusCode/header available); the body is delivered chunk by chunk via onChunkReceived;
+//   · **no "server closed the stream cleanly" callback** -- wx surfaces a broken chunked stream only as
+//     fail (or silently), real-device behavior to be verified; the SDK already normalizes fail into a
+//     reconnect, and the silent case relies on heartbeat notes plus the lifecycle stream-drop fallback;
+//   · chunked ArrayBuffer is safe without TextDecoder (not every base library has it), and UTF-8 decoding uses the incremental decoder in core/utf8.ts.
+// Cancellation: AbortSignal -> task.abort() -> wx ends with fail; the orchestration layer splits via signal.aborted.
 import { TransportError } from "../../core/transport.ts";
 import { IncrementalUtf8Decoder } from "../../core/utf8.ts";
 import type { SseStreamConnection, SseStreamRequest, SseSource } from "../../core/sseStream.ts";
@@ -26,7 +26,7 @@ export function createWechatSseSource(wx: WxChunkedRequester): SseSource {
           try {
             task?.abort();
           } catch {
-            // abort 归一:wx 会随后触发 fail,无需额外处理
+            // abort normalized: wx will then trigger fail, no extra handling needed
           }
         };
         const cleanupAbort = () => {
@@ -48,10 +48,10 @@ export function createWechatSseSource(wx: WxChunkedRequester): SseSource {
             },
             fail(err) {
               if (conn.settled) {
-                conn.breakStream(err.errMsg); // 流中断:归一 TransportError 走重连
+                conn.breakStream(err.errMsg); // stream broken: normalized into TransportError for reconnect
               } else {
                 cleanupAbort();
-                reject(new TransportError(err.errMsg)); // 建连失败:走重连
+                reject(new TransportError(err.errMsg)); // connect failed: goes to reconnect
               }
             },
           });
@@ -66,8 +66,8 @@ export function createWechatSseSource(wx: WxChunkedRequester): SseSource {
   };
 }
 
-/** 一次 chunked 流连接:行缓冲(解码→切行)+ 阻塞式读(块回调唤醒)。
- *  settled 公开:建连回调在工厂闭包按它分流(已建连 → 断流,未建连 → 建连失败)。 */
+/** One chunked stream connection: line buffer (decode -> split lines) + blocking reads (woken by the chunk callback).
+ *  settled is public: the factory closure's connect callbacks branch on it (connected -> stream break, else connect failed). */
 class WxChunkedConnection implements SseStreamConnection {
   statusCode = 0;
   headers: Readonly<Record<string, string>> = {};
@@ -79,7 +79,7 @@ class WxChunkedConnection implements SseStreamConnection {
   private tail = "";
   private waiter: (() => void) | null = null;
 
-  /** 头到(建连 success):回填状态码与头(键小写归一),唤醒等待中的读。 */
+  /** Headers arrived (connect success): back-fill the status code and headers (keys lowercased), wake waiting reads. */
   setHead(statusCode: number, headers: Readonly<Record<string, string>>): void {
     this.statusCode = statusCode;
     this.headers = headers;
@@ -87,7 +87,7 @@ class WxChunkedConnection implements SseStreamConnection {
     this.wake();
   }
 
-  /** 收一块(ArrayBuffer):增量解码后按行入队,唤醒等待者。 */
+  /** Receives one chunk (ArrayBuffer): incremental decode then enqueue lines, wake waiters. */
   push(data: ArrayBuffer): void {
     if (this.closed || data.byteLength === 0) {
       return;
@@ -97,7 +97,7 @@ class WxChunkedConnection implements SseStreamConnection {
     while (nl >= 0) {
       let line = this.tail.slice(0, nl);
       if (line.endsWith("\r")) {
-        line = line.slice(0, -1); // CRLF 容忍(SSE 规范行终止含 \r\n)
+        line = line.slice(0, -1); // CRLF tolerance (SSE spec line terminators include \r\n)
       }
       this.lines.push(line);
       this.tail = this.tail.slice(nl + 1);
@@ -106,7 +106,7 @@ class WxChunkedConnection implements SseStreamConnection {
     this.wake();
   }
 
-  /** 服务端关流(wx fail):记为断流,唤醒等待者。 */
+  /** Server closed the stream (wx fail): recorded as a stream break, wake waiters. */
   breakStream(message: string): void {
     if (this.closed) {
       return;
@@ -126,7 +126,7 @@ class WxChunkedConnection implements SseStreamConnection {
         throw this.failure;
       }
       if (this.closed) {
-        return null; // 净关流
+        return null; // clean end of stream
       }
       await this.wait();
     }

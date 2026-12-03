@@ -1,4 +1,4 @@
-// 批次 18:SwitchableVerifier 重定向语义(nil 忽略/切换生效)。
+// Batch 18: SwitchableVerifier redirection semantics (nil ignored / switch takes effect).
 package auth
 
 import (
@@ -18,15 +18,15 @@ func TestSwitchableRedirect(t *testing.T) {
 		t.Fatalf("切换后: %v %v", id, err)
 	}
 
-	v.SetTarget(nil) // nil 忽略,不残废
+	v.SetTarget(nil) // nil is ignored, the target survives
 	if id, err := v.Verify(context.Background(), "tok"); err != nil || id.AccountID != "acc_2" {
 		t.Fatalf("nil 后: %v %v", id, err)
 	}
 }
 
-// 路线图阶段 C「禁用/热重载不破坏在途请求」identity 侧实证:切换与在途验证并发时,
-// 每个在途调用要么拿到旧目标、要么拿到新目标的身份(捕获引用即定,不存在中间态),
-// 无 panic / 无竞态(-race 下跑)。与 router.Reload 的「在途按旧表完成」同口径。
+// Evidence for roadmap phase C ("disable/hot reload must not break in-flight requests") on the identity side:
+// when switching races in-flight verifications, each in-flight call gets either the old target's or the new target's identity
+// (the reference is captured once, no intermediate state exists, no panic / no race under -race); same bar as router.Reload's "in-flight finishes on the old table".
 func TestSwitchableSetTarget_ConcurrentInFlightCompletes(t *testing.T) {
 	a := stubVerifier{id: Identity{AccountID: "acc_a"}}
 	b := stubVerifier{id: Identity{AccountID: "acc_b"}}
@@ -36,7 +36,7 @@ func TestSwitchableSetTarget_ConcurrentInFlightCompletes(t *testing.T) {
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	wg.Add(1)
-	go func() { // 切换方:在验证进行中反复重指
+	go func() { // switcher: re-points repeatedly while verification is in progress
 		defer wg.Done()
 		for i := 0; i < 200; i++ {
 			if i%2 == 0 {

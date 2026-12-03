@@ -1,40 +1,40 @@
-// L2 Core:messages SSE 流式传输接缝(契约 messages.md)+ fetch 默认实现。
-// 与 unity Core/SseStream.cs 同构:接缝定在 Core(平台接线实现不引 Service),
-// 重连编排(依赖 SseParser)在 Service 的 SseStreamClient——core 不反向依赖。
-// 取消经 AbortSignal(与 FetchTransport 同约);网络失败统一抛 TransportError;
-// fetch 流读要求服务端 chunked/流式分框(自建网关 Go net/http 在 Content-Length
-// 缺省时自动补 chunked,天然满足);行切分按 \n 并剥尾 \r,多字节经 TextDecoder
-// (stream:true)跨 chunk 安全。
+// L2 Core: messages SSE streaming seam (contract messages.md) + the fetch default implementation.
+// Isomorphic with unity Core/SseStream.cs: the seam lives in Core (platform wiring does not import
+// Service), while reconnect orchestration (which needs SseParser) lives in Service's SseStreamClient —
+// no reverse dependency from core. Cancellation goes through AbortSignal (same convention as FetchTransport);
+// network failures uniformly throw TransportError. fetch stream reading requires the server to frame the
+// response as chunked/streaming (the in-house Go net/http gateway adds chunked automatically when
+// Content-Length is absent); lines split on \n with trailing \r stripped; multibyte stays chunk-safe via TextDecoder (stream:true).
 
 import { TransportError } from "./transport.ts";
 
-/** 一次流连接尝试的请求。client 已按每次尝试现取 token 拼入 headers 的
- *  `Authorization`(契约:新连接按当前 token 校验);source 只透传 headers,
- *  不重复调用 tokenProvider——否则首连就取走第二个 token(与 unity 同构约定)。 */
+/** The request for one stream connection attempt. The client has already fetched the current token for this
+ *  attempt and placed it in the headers `Authorization` (contract: new connections are validated against the
+ *  current token); the source only passes headers through and must not call tokenProvider again — doing so would consume the second token on first connect (as in unity). */
 export interface SseStreamRequest {
   readonly url: string;
   readonly headers?: Readonly<Record<string, string>>;
-  /** 每次连接现取 token;编排层(SseStreamClient)负责调用并拼头。 */
+  /** Fetches the token fresh per connection; the orchestrator (SseStreamClient) calls it and assembles the headers. */
   readonly tokenProvider?: () => string | null;
 }
 
-/** 一次已建立的流连接:状态码 + 头(键小写归一)+ 逐行读(流尾 resolve null)。
- *  statusCode/headers 非只读:部分平台(微信 enableChunked)响应头在 success 回调
- *  才到,接线实现需建连后回填(与 unity 的 settable 属性同口径)。 */
+/** An established stream connection: status code + headers (keys lowercased) + line-by-line reads (resolve null at stream end).
+ *  statusCode/headers are not read-only: on some platforms (WeChat enableChunked) the response headers only arrive in the success
+ *  callback, so the wiring implementation must backfill them after connecting (same semantics as unity's settable properties). */
 export interface SseStreamConnection {
   statusCode: number;
   headers: Readonly<Record<string, string>>;
-  /** 读一行(不含换行符);流尾(服务端关流)resolve null;网络中断抛 TransportError。 */
+  /** Reads one line (without the line terminator); at stream end (server closed) resolves null; on network interruption throws TransportError. */
   readLine(): Promise<string | null>;
   close(): void;
 }
 
-/** 平台接线面:单次连接尝试(网络失败抛 TransportError;建连后按响应码分流)。 */
+/** Platform wiring surface: a single connection attempt (network failure throws TransportError; after connecting, branch on the response code). */
 export interface SseSource {
   connect(request: SseStreamRequest, signal?: AbortSignal): Promise<SseStreamConnection>;
 }
 
-/** 通道收尾原因(onClosed 收)。 */
+/** Channel teardown reasons (received via onClosed). */
 export const SseCloseReasons = {
   CapabilityDisabled: "capability_disabled",
   Unauthenticated: "unauthenticated",
@@ -42,10 +42,10 @@ export const SseCloseReasons = {
   Disconnected: "disconnected",
 } as const;
 
-/** 重连退避(纯函数):base·2^(attempt-1) 封顶 max;Retry-After(毫秒)优先。 */
+/** Reconnect backoff (pure function): base·2^(attempt-1) capped at max; Retry-After (milliseconds) takes precedence. */
 export function sseBackoffDelayMs(attempt: number, retryAfterMs: number, baseMs: number, maxMs: number): number {
   if (retryAfterMs > 0) {
-    return retryAfterMs; // 契约语义规则 3:Retry-After 头优先
+    return retryAfterMs; // contract semantic rule 3: the Retry-After header wins
   }
   if (attempt < 1) attempt = 1;
   const cap = Math.max(maxMs, 1);
@@ -56,9 +56,9 @@ export function sseBackoffDelayMs(attempt: number, retryAfterMs: number, baseMs:
   return delay;
 }
 
-/** fetch 流式源(默认实现):runtime 须有 WHATWG fetch + ReadableStream 流读
- *  (Cocos 3.x web/原生 JSB、微信基础库 2.10+、Node 18+ 均可);平台特化
- *  (wx.request enableChunked 等)另实现 SseSource,编排层不变。 */
+/** fetch streaming source (the default implementation): the runtime needs WHATWG fetch + ReadableStream stream reading
+ *  (Cocos 3.x web/native JSB, WeChat base library 2.10+, and Node 18+ all qualify); platform specializations
+ *  (wx.request enableChunked etc.) implement SseSource separately, leaving the orchestration layer untouched. */
 export class FetchSseSource implements SseSource {
   private readonly fetchImpl: typeof fetch;
 
@@ -76,7 +76,7 @@ export class FetchSseSource implements SseSource {
     try {
       response = await this.fetchImpl(request.url, { method: "GET", headers, signal });
     } catch (e) {
-      // 取消与网络失败都归一 TransportError;client 以 signal.aborted 分流净停/重连。
+      // Both cancellation and network failure are normalized into TransportError; the client branches clean-stop vs reconnect on signal.aborted.
       throw new TransportError("sse connect failed: " + errorMessage(e));
     }
     if (!response.body) {
@@ -85,7 +85,7 @@ export class FetchSseSource implements SseSource {
 
     const responseHeaders: Record<string, string> = {};
     response.headers.forEach((value, key) => {
-      responseHeaders[key.toLowerCase()] = value; // 键小写归一(契约 transport)
+      responseHeaders[key.toLowerCase()] = value; // keys lowercased (contract transport)
     });
     return new FetchSseConnection(response.status, responseHeaders, response.body.getReader(), signal);
   }
@@ -122,15 +122,15 @@ class FetchSseConnection implements SseStreamConnection {
       }
       if (this.done) {
         if (this.buffer.length > 0) {
-          const rest = this.buffer; // 流尾残余半行按行吐出(SSE 规范容忍)
+          const rest = this.buffer; // flush the trailing partial line at stream end (tolerated by the SSE spec)
           this.buffer = "";
           return rest;
         }
-        return null; // 流尾 = 断流
+        return null; // stream end = stream closed
       }
       let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
-        chunk = await this.reader.read(); // abort 时以 AbortError 拒绝,下方归一
+        chunk = await this.reader.read(); // rejects with AbortError on abort; normalized below
       } catch (e) {
         this.failure = new TransportError("sse stream broken: " + errorMessage(e));
         throw this.failure;
@@ -144,7 +144,7 @@ class FetchSseConnection implements SseStreamConnection {
       while (nl >= 0) {
         let line = this.buffer.slice(0, nl);
         if (line.endsWith("\r")) {
-          line = line.slice(0, -1); // CRLF 容忍(SSE 规范行终止含 \r\n)
+          line = line.slice(0, -1); // CRLF tolerance (SSE spec line termination includes \r\n)
         }
         this.lines.push(line);
         this.buffer = this.buffer.slice(nl + 1);
@@ -158,7 +158,7 @@ class FetchSseConnection implements SseStreamConnection {
       return;
     }
     this.done = true;
-    this.reader.cancel().catch(() => {}); // 净停:未决 read 拒绝由调用方经 signal.aborted 分流
+    this.reader.cancel().catch(() => {}); // clean stop: pending reads reject; the caller branches via signal.aborted
   }
 }
 

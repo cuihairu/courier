@@ -1,5 +1,5 @@
-# L3 平台令牌存储(Godot FileAccess):L2 TokenStore 抽象的平台实现,落 user://
-# (引擎按平台映射应用专属存储目录)。JSON 序列化整会话;clear 即删文件。
+# L3 platform token store (Godot FileAccess): the platform implementation of the L2 TokenStore abstraction,
+# persisting to user:// (the engine maps it to the app-specific storage directory per platform). The whole session is JSON-serialized; clear deletes the file.
 
 class_name CourierFileTokenStore
 extends CourierTokenStore

@@ -1,14 +1,14 @@
-// L3 平台适配(Layabox):SseSource 的 XMLHttpRequest 流式实现(LayaAir Web/小游戏壳)。
-// 契约 messages.md:GET /v1/messages/stream,Bearer 必选(头由编排层每连现取拼入)。
-// 语义(与微信 enableChunked 相对):
-//   · XHR LOADING 态体增量经 onprogress 可见——responseText 已含全部已收字节
-//     (浏览器内建流式解码,跨块多字节不撕裂),源按消费偏移切增量;
-//   · **有净关流回调**:onload = 服务端关流(DONE),归一为流尾(readLine → null)
-//     走编排层重连;onerror/ontimeout 归一断流;onabort 归一取消路径;
-//   · 头与状态码在 onprogress/onload 首拍回填连接(XHR 无"头到"独立回调,
-//     慢体服务端会延后建连解析——SSE 服务端心跳即首发,实际不构成等待);
-//   · timeout 置 0(长连不禁超时;超时归 ontimeout = 断流)。
-// 取消:AbortSignal → xhr.abort() → onabort,编排层以 signal.aborted 分流。
+// L3 platform adaptation (Layabox): XMLHttpRequest streaming implementation of SseSource (LayaAir
+// Web / mini-game shells). Contract messages.md: GET /v1/messages/stream, Bearer required (the
+// header is built by the orchestration layer, fetched fresh per connection). Semantics (vs WeChat
+// enableChunked):
+//   - Body increments in the XHR LOADING state are visible through onprogress — responseText already
+//     holds every received byte (the browser's built-in streaming decode keeps multi-byte sequences
+//     intact across chunks), and the source slices increments by the consumed offset;
+//   - there IS a clean-close callback: onload = the server closed the stream (DONE), normalized to
+//     end-of-stream (readLine -> null) driving the reconnect; onerror/ontimeout = a broken stream;
+//     onabort = the cancellation path; headers and status are backfilled on the first snapshot;
+//   - timeout stays 0 (long-lived connections); a timeout = broken stream. Cancel: AbortSignal -> xhr.abort() -> onabort; the orchestration layer branches on signal.aborted.
 import { TransportError } from "../../core/transport.ts";
 import type { SseStreamConnection, SseStreamRequest, SseSource } from "../../core/sseStream.ts";
 import type { XhrFactory } from "./layaApi.ts";
@@ -33,7 +33,7 @@ export function createLayaSseSource(factory: XhrFactory): SseSource {
           try {
             xhr.abort();
           } catch {
-            // abort 归一:xhr 会随后触发 onabort,无需额外处理
+            // normalize the abort: xhr will fire onabort right after, nothing else to do
           }
         };
         const cleanupAbort = () => {
@@ -44,26 +44,26 @@ export function createLayaSseSource(factory: XhrFactory): SseSource {
         const settleFail = (message: string) => {
           if (!conn.settled) {
             cleanupAbort();
-            reject(new TransportError(message)); // 建连失败:走重连
+            reject(new TransportError(message)); // connect failed: goes through reconnect
           } else {
-            conn.breakStream(message); // 流中断:归一 TransportError 走重连
+            conn.breakStream(message); // stream broken: normalized to TransportError, goes through reconnect
           }
         };
         xhr.onprogress = () => {
           if (conn.settleIfNeed(xhr)) {
-            resolve(conn); // 首拍:建连完成(状态码/头已回填)
+            resolve(conn); // first snapshot: connection established (status/headers backfilled)
           }
           conn.absorb(xhr.responseText);
           if (xhr.readyState === 4) {
-            conn.endStream(); // progress 携 DONE:体已尽
+            conn.endStream(); // progress carried DONE: the body is exhausted
           }
         };
         xhr.onload = () => {
           if (conn.settleIfNeed(xhr)) {
-            resolve(conn); // 无体直收尾:同样先建连再交流尾
+            resolve(conn); // finished with no body: still connect first, then signal end-of-stream
           }
           conn.absorb(xhr.responseText);
-          conn.endStream(); // 净关流:流尾 → 重连
+          conn.endStream(); // clean stream close: end-of-stream -> reconnect
         };
         xhr.onerror = () => settleFail("xhr network error");
         xhr.ontimeout = () => settleFail("xhr timeout");
@@ -76,7 +76,7 @@ export function createLayaSseSource(factory: XhrFactory): SseSource {
           for (const [key, value] of Object.entries(request.headers ?? {})) {
             xhr.setRequestHeader(key, value);
           }
-          xhr.timeout = 0; // 长连不设超时
+          xhr.timeout = 0; // no timeout on a long-lived connection
           xhr.send(null);
         } catch (e) {
           cleanupAbort();
@@ -88,7 +88,7 @@ export function createLayaSseSource(factory: XhrFactory): SseSource {
   };
 }
 
-/** 流式源用到的 XHR 面(XhrLike + abort;真实 XHR 天然满足)。 */
+/** The XHR face used by the streaming source (XhrLike + abort; a real XHR satisfies it naturally). */
 interface XhrStreamLike {
   open(method: string, url: string): void;
   setRequestHeader(name: string, value: string): void;
@@ -105,8 +105,8 @@ interface XhrStreamLike {
   onabort: (() => void) | null;
 }
 
-/** 一次 XHR 流连接:状态码/头延迟回填(settleIfNeed)+ responseText 增量行缓冲。
- *  settled 公开:建连回调在工厂闭包按它分流(已建连 → 断流,未建连 → 建连失败)。 */
+/** One XHR stream connection: status/headers backfilled late (settleIfNeed) + responseText increment line buffering. settled is public: the connect callback
+  * in the factory closure branches on it (already connected -> broken stream, not yet connected -> connect failure). */
 class LayaXhrConnection implements SseStreamConnection {
   statusCode = 0;
   headers: Readonly<Record<string, string>> = {};
@@ -120,7 +120,7 @@ class LayaXhrConnection implements SseStreamConnection {
   private waiter: (() => void) | null = null;
   private xhr: XhrStreamLike | null = null;
 
-  /** 头/状态码首拍回填(onprogress/onload 触发;键小写归一)。首拍返回 true。 */
+  /** Backfills headers/status on the first snapshot (fired by onprogress/onload; keys lowercased). Returns true on the first snapshot. */
   settleIfNeed(xhr: XhrStreamLike): boolean {
     if (this.settled) {
       return false;
@@ -131,7 +131,7 @@ class LayaXhrConnection implements SseStreamConnection {
     return true;
   }
 
-  /** 吸收 responseText 新增段:切行入队,唤醒等待者。 */
+  /** Absorbs the newly added segment of responseText: splits lines into the queue and wakes the waiter. */
   absorb(responseText: string): void {
     if (this.ended || responseText.length <= this.consumed) {
       return;
@@ -142,7 +142,7 @@ class LayaXhrConnection implements SseStreamConnection {
     while (nl >= 0) {
       let line = this.tail.slice(0, nl);
       if (line.endsWith("\r")) {
-        line = line.slice(0, -1); // CRLF 容忍(SSE 规范行终止含 \r\n)
+        line = line.slice(0, -1); // CRLF tolerance (SSE spec line terminators include \r\n)
       }
       this.lines.push(line);
       this.tail = this.tail.slice(nl + 1);
@@ -151,7 +151,7 @@ class LayaXhrConnection implements SseStreamConnection {
     this.wake();
   }
 
-  /** 流尾(onload/DONE):置净尽,唤醒等待者(readLine → null → 编排层重连)。 */
+  /** End of stream (onload/DONE): marks the stream cleanly finished and wakes the waiter (readLine -> null -> orchestration reconnect). */
   endStream(): void {
     if (this.ended) {
       return;
@@ -160,7 +160,7 @@ class LayaXhrConnection implements SseStreamConnection {
     this.wake();
   }
 
-  /** 断流(onerror/ontimeout/onabort):记为失败,唤醒等待者。 */
+  /** Broken stream (onerror/ontimeout/onabort): recorded as a failure, wakes the waiter. */
   breakStream(message: string): void {
     if (this.ended) {
       return;
@@ -180,7 +180,7 @@ class LayaXhrConnection implements SseStreamConnection {
         throw this.failure;
       }
       if (this.ended) {
-        return null; // 净关流
+        return null; // clean stream close
       }
       await this.wait();
     }
@@ -189,9 +189,9 @@ class LayaXhrConnection implements SseStreamConnection {
   close(): void {
     this.endStream();
     try {
-      this.xhr?.abort(); // 净停:随后 onabort 落 breakStream,已 ended 幂等
+      this.xhr?.abort(); // clean stop: the following onabort lands in breakStream, idempotent once ended
     } catch {
-      // abort 归一
+      // normalize the abort
     }
   }
 
@@ -212,7 +212,7 @@ class LayaXhrConnection implements SseStreamConnection {
   }
 }
 
-/** 原始响应头("\r\n" 分隔的 "name: value")→ 小写键映射(与 transport 同口径)。 */
+/** Raw response headers ("\r\n"-separated "name: value") -> lowercase-key mapping (same stance as transport). */
 function parseHeaders(raw: string): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const line of raw.split("\r\n")) {

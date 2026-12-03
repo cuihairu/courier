@@ -1,4 +1,4 @@
-// v1.1 验收:身份域注销与撤销 wire 面(POST account/delete + /account/delete/cancel)。
+// v1.1 acceptance: identity-domain delete and revocation wire surface (POST account/delete + /account/delete/cancel).
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -69,7 +69,7 @@ namespace Courier.CoreTests
             var req = transport.Requests.Last();
             Assert.Equal("POST", req.Method);
             Assert.Equal("https://api.example.com/v1/identity/account/delete/cancel", req.Url);
-            Assert.False(req.Headers.ContainsKey("Authorization")); // 匿名端点
+            Assert.False(req.Headers.ContainsKey("Authorization")); // anonymous endpoint
             Assert.Equal("{\"cancelToken\":\"deltok_a\"}", req.JsonBody);
         }
     }

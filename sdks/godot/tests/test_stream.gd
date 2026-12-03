@@ -1,6 +1,6 @@
-# L3 平台流式传输单测:CourierSseStream 对 TCPServer mock 的真 SSE 长连——
-# 帧解析上抛/心跳忽略、断线重连(token 每连现取)、501 降级收尾、401 收尾、
-# 跨 chunk 行缓冲。运行(从仓库根):
+# L3 platform stream transport unit tests: CourierSseStream real SSE long-lived connections against a TCPServer mock --
+# frame parsing raised / heartbeats ignored, disconnect-reconnect (token fetched per reconnect), 501 degradation finish,
+# 401 finish, cross-chunk line buffering. Run (from the repo root):
 #   godot --headless --path sdks/godot --script tests/test_stream.gd
 extends SceneTree
 
@@ -12,7 +12,7 @@ var _closed_reason: String = ""
 var _stop_flag: bool = false
 var _stream_done: bool = false
 var _tok_count: int = 0
-var _stream: CourierSseStream  # GDScript Callable 弱引用目标:持活被点火协程的宿主
+var _stream: CourierSseStream  # GDScript Callable weak-reference target: keeps the host of the fired coroutine alive
 
 
 func check(cond: bool, msg: String) -> void:
@@ -70,7 +70,7 @@ func new_stream() -> CourierSseStream:
 	return s
 
 
-# ---- 帧上抛 + 心跳忽略 + 断线重连(重连现取 token) ----
+# ---- frame raised + heartbeat ignored + disconnect-reconnect (token fetched fresh on reconnect) ----
 
 func t_stream_frames_reconnect() -> void:
 	var mock := MockServer.new()
@@ -84,12 +84,12 @@ func t_stream_frames_reconnect() -> void:
 		check(str(e0.get("type")) == "announcement.published", "event 字段应成 type")
 		check(str(e0.get("id")) == "1", "id 字段应透传")
 		check(str(e0.get("data")).contains("ann_1"), "data 应为单行 JSON 原文")
-	# 流内推送第二帧(mock 长连 held 不断)
+	# push the second frame in-stream (the mock long-lived connection's held stays connected)
 	mock.pushes.append("id: 2\nevent: support.ticket_replied\ndata: {\"ticketId\":\"tkt_1\"}\n\n")
 	await pump_until(mock, func(): return _events.size() >= 2)
 	if _events.size() >= 2:
 		check(str(_events[1].get("type")) == "support.ticket_replied", "第二帧应上抛")
-	# 服务端断流 → 退避重连(backoff 0)→ 重连现取 token(契约:新连接按当前 token 校验)
+	# server cuts the stream -> reconnect with backoff (backoff 0) -> token fetched fresh on reconnect (contract: a new connection is validated against the current token)
 	mock.hangup()
 	mock.enqueue_stream("id: 3\nevent: config.updated\ndata: {\"configVersion\":7}\n\n")
 	await pump_until(mock, func(): return _events.size() >= 3)
@@ -100,7 +100,7 @@ func t_stream_frames_reconnect() -> void:
 		check(str(req1["headers"].get("x-courier-game-id", "")) == "game_demo", "scope 头应随流连接")
 	if _events.size() >= 3:
 		check(str(_events[2].get("type")) == "config.updated", "重连后帧应续上")
-	# 净停:stop 置真,协程收尾,不再重连
+	# clean stop: stop set to true, the coroutine finishes, no more reconnects
 	_stop_flag = true
 	await pump_until(mock, func(): return _stream_done)
 	check(_closed_reason == "", "主动停止不应报终态")
@@ -108,7 +108,7 @@ func t_stream_frames_reconnect() -> void:
 	mock.stop()
 
 
-# ---- 501 能力关:降级收尾,不重试 ----
+# ---- 501 capability off: degradation finish, no retry ----
 
 func t_stream_capability_off() -> void:
 	var mock := MockServer.new()
@@ -123,7 +123,7 @@ func t_stream_capability_off() -> void:
 	mock.stop()
 
 
-# ---- 401 未认证:收尾不重试 ----
+# ---- 401 unauthenticated: finish, no retry ----
 
 func t_stream_unauthenticated() -> void:
 	var mock := MockServer.new()
@@ -137,7 +137,7 @@ func t_stream_unauthenticated() -> void:
 	mock.stop()
 
 
-# ---- 跨 chunk 行缓冲:字段名被切段也应正确结算 ----
+# ---- cross-chunk line buffering: a field name split across chunks must still settle correctly ----
 
 func t_stream_chunked_lines() -> void:
 	var mock := MockServer.new()

@@ -88,11 +88,11 @@ func TestBearerToken(t *testing.T) {
 	if _, ok := BearerToken(r); ok {
 		t.Fatal("无 header 应返回 false")
 	}
-	r.Header.Set("Authorization", "bearer tok") // 大小写不敏感
+	r.Header.Set("Authorization", "bearer tok") // case-insensitive
 	if tok, ok := BearerToken(r); !ok || tok != "tok" {
 		t.Fatalf("tok=%q ok=%v", tok, ok)
 	}
-	r.Header.Set("Authorization", "Bearer  ") // 纯空白
+	r.Header.Set("Authorization", "Bearer  ") // whitespace only
 	if _, ok := BearerToken(r); ok {
 		t.Fatal("空白 token 应返回 false")
 	}

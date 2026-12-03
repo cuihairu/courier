@@ -7,15 +7,15 @@ import (
 	"github.com/cuihairu/courier/gateway/aggregation"
 )
 
-// Maintenance 维护模式拦截(app.md 契约:维护开启 → 新会话的认证/业务请求
-// 一律 503 APP_MAINTENANCE)。
+// Maintenance is the maintenance-mode gate (app.md contract: maintenance on → authentication/business requests
+// of new sessions get 503 APP_MAINTENANCE).
 //
-// 白名单契约固定,不做成配置:
-//   - /v1/app/*:维护时客户端仍需能查询 /v1/app/maintenance 得知恢复,否则死锁;
-//   - 非 /v1 路径(/healthz):运维探活在维护期必须照常。
+// The whitelist is fixed by the contract, not configurable:
+//   - /v1/app/*: during maintenance the client must still be able to query /v1/app/maintenance to learn when service recovers, otherwise deadlock;
+//   - non-/v1 paths (/healthz): the operator liveness probe must keep working during maintenance.
 //
-// 只拦新请求;已建立的连接(SSE 流)不经本门,自然不踢(契约:已建立的会话
-// 不强制踢出)。enabled 为 nil = 永不拦截(未装配)。
+// Only new requests are gated; already-established connections (SSE streams) do not pass through this gate and are therefore not dropped.
+// (contract: established sessions are not forcefully kicked). enabled == nil = never intercept (not assembled).
 func Maintenance(enabled func() bool) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

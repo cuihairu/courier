@@ -1,7 +1,7 @@
-// L2 Service:支付客户端(契约 payment.md Frozen v1.1)。玩家侧四端点全 Bearer;
-// POST /v1/payments/callback 为 S2S 渠道回调(HMAC 签名即认证),不经客户端 SDK 封装。
-// 下单只收 skuId(服务端定价红线:客户端不下发/不计算金额)。
-// v1.1 发货感知:推送为提示(payment.paid/delivered 载荷只含 orderId)+ 轮询为准。
+// L2 Service: payment client (contract payment.md Frozen v1.1). All four player-side endpoints are Bearer;
+// POST /v1/payments/callback is the S2S channel callback (the HMAC signature is the authentication) and is not wrapped by the client SDK.
+// Order creation takes only a skuId (server-side pricing red line: amounts are neither delivered to nor computed by the client).
+// v1.1 delivery awareness: the push is a hint (payment.paid/delivered payloads carry only orderId) and polling is authoritative.
 #ifndef COURIER_SERVICE_PAYMENT_SERVICE_HPP
 #define COURIER_SERVICE_PAYMENT_SERVICE_HPP
 
@@ -18,7 +18,7 @@
 
 namespace courier {
 
-/// 可购 SKU(服务端价格表投影;金额原样展示,客户端不做金额计算)。
+/// Purchasable SKU (a projection of the server price table; amounts are displayed as-is, the client does no amount math).
 struct PaymentSkuDto {
     std::string id;
     std::string productId;
@@ -27,8 +27,8 @@ struct PaymentSkuDto {
     std::string currency;
 };
 
-/// 订单快照。payToken 仅下单响应出现一次(消费归渠道 SDK,SDK 不解释);
-/// 详情/列表不下发。发货感知 = 轮询 status 到 DELIVERED。
+/// Order snapshot. payToken appears exactly once, in the order-creation response (consuming it belongs to the channel SDK; this SDK does not interpret it);
+/// detail/list do not deliver it. Delivery awareness = poll status until DELIVERED.
 struct PaymentOrderDto {
     std::string id;
     std::string status;  // CREATED / PAID / DELIVERED / CLOSED
@@ -76,7 +76,7 @@ class PaymentService {
 public:
     explicit PaymentService(ApiClient* api) : api_(api) {}
 
-    /// 可购 SKU 列表(价格表投影;金额原样展示)。
+    /// Purchasable SKU list (a projection of the price table; amounts are displayed as-is).
     ServiceOutcome<std::optional<Page<PaymentSkuDto>>> get_skus() {
         RequestOutcome out = api_->request("GET", "/v1/payments/skus", nullptr, true);
         ServiceOutcome<std::optional<Page<PaymentSkuDto>>> result;
@@ -92,7 +92,7 @@ public:
         return result;
     }
 
-    /// 下单:服务端按 skuId 定价 → CREATED + payToken(仅本次响应出现)。
+    /// Create an order: the server prices by skuId → CREATED + payToken (appears in this response only).
     ServiceOutcome<std::optional<PaymentOrderDto>> create_order(const std::string& sku_id) {
         json::Value body = json::Value::object();
         body.set("skuId", json::Value::str(sku_id));
@@ -110,7 +110,7 @@ public:
         return result;
     }
 
-    /// 我的订单(updatedAt 倒序;不含 payToken)。
+    /// My orders (updatedAt descending; no payToken).
     ServiceOutcome<std::optional<Page<PaymentOrderDto>>> list_orders() {
         RequestOutcome out = api_->request("GET", "/v1/payments/orders", nullptr, true);
         ServiceOutcome<std::optional<Page<PaymentOrderDto>>> result;
@@ -126,7 +126,7 @@ public:
         return result;
     }
 
-    /// 订单详情(发货感知 = 轮询 status;不属当前玩家 → 404 不泄露存在性)。
+    /// Order detail (delivery awareness = poll status; not owned by the current player → 404, no existence leak).
     ServiceOutcome<std::optional<PaymentOrderDto>> get_order(const std::string& order_id) {
         RequestOutcome out =
             api_->request("GET", "/v1/payments/orders/" + url_encode(order_id), nullptr, true);

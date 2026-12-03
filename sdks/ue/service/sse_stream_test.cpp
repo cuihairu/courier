@@ -1,6 +1,6 @@
-// L2 Service 单测(cocos stream.test.ts 同构):SSE 流编排——帧上抛/心跳静默/
-// 断线退避重连(Authorization 每连现取)/501/401 终态不重试/Retry-After 优先/
-// 健康连重置退避/连接失败重试/净停;退避纯函数封顶/钳制。运行:
+// L2 Service unit tests (isomorphic to cocos stream.test.ts): SSE stream orchestration — frame delivery / heartbeat silence /
+// disconnect backoff reconnect (Authorization fetched fresh per connection) / 501/401 terminal, no retry / Retry-After wins /
+// healthy connection resets backoff / connect failure retries / graceful stop; backoff pure function cap/clamp. Run:
 //   cd sdks/ue/service
 //   g++ -std=c++17 -Wall -Wextra -I. -I../core -I../contract -o /tmp/courier_ue_sse_stream_test sse_stream_test.cpp && /tmp/courier_ue_sse_stream_test
 #include <cstdio>
@@ -25,7 +25,7 @@ static int gFailed = 0;
 
 using namespace courier;
 
-/// 脚本化连接:按序回放行;行尽 = 流尾;failure 非空 = 读时网络中断。
+/// Scripted connection: replays lines in order; exhausted lines = end of stream; non-empty failure = network interruption on read.
 class FakeStream : public SseStream {
 public:
     std::vector<std::string> lines;
@@ -53,7 +53,7 @@ public:
     void close() override { closed = true; }
 };
 
-/// 脚本化接缝:按序回放连接(FakeStream / 失败消息);记录每次请求头。
+/// Scripted seam: replays connections in order (FakeStream / failure messages); records every request's headers.
 class FakeSource : public SseSource {
 public:
     std::vector<SseStreamRequest> requests;
@@ -90,7 +90,7 @@ static SseStreamRequest MakeRequest() {
     return req;
 }
 
-// ---- 退避纯函数(契约 messages.md 语义规则 3) ----
+// ---- Backoff pure function (contract messages.md semantics rule 3) ----
 
 static void TestBackoff() {
     CHECK(sse_backoff_delay_ms(1, 0, 1000, 60000) == 1000, "base");
@@ -105,7 +105,7 @@ static void TestBackoff() {
     CHECK(sse_backoff_delay_ms(0, 0, 0, 0) == 1, "zero config");
 }
 
-// ---- 编排(契约 messages.md 客户端要求) ----
+// ---- Orchestration (contract messages.md client requirements) ----
 
 static void TestRunFramesReconnectToken() {
     FakeSource source;
@@ -131,7 +131,7 @@ static void TestRunFramesReconnectToken() {
     req.token_provider = [&token]() { return "tok-" + std::to_string(++token); };
     client.run(req, [&](const SseEvent& e) { events.push_back(e); },
         [&](const std::string& r) { reasons.push_back(r); },
-        [&]() { return sleeps.size() >= 4; });  // 四次退避后净停
+        [&]() { return sleeps.size() >= 4; });  // graceful stop after four backoffs
 
     CHECK(events.size() == 2, "two events");
     CHECK(events[0].type == "announcement.published", "event 1 type");
@@ -185,7 +185,7 @@ static void TestRunRetryAfter() {
     FakeSource source;
     auto conn = std::make_unique<FakeStream>();
     conn->status_code = 429;
-    conn->headers["retry-after"] = "7";  // 契约:头键小写归一(实现侧)
+    conn->headers["retry-after"] = "7";  // contract: header keys normalized to lowercase (implementation side)
     source.streams.push_back(std::move(conn));
     std::vector<int> sleeps;
     SseStreamClientOptions options;
@@ -217,7 +217,7 @@ static void TestRunConnectFailureRetries() {
     CHECK(events.size() == 1, "one event after retry");
     CHECK(events[0].type == "support.ticket_replied", "event type");
     CHECK(source.connect_count == 2, "retried once");
-    // 事件后下一读循环顶即触发净停(should_stop 以事件为据):不再重连,仅一次失败退避。
+    // The next read-loop tick after the event triggers the graceful stop (should_stop keys off the event): no more reconnects, only one failure backoff.
     CHECK(sleeps.size() == 1, "one backoff wait");
     CHECK(sleeps[0] == 1000, "failure backoff base");
 }
@@ -232,7 +232,7 @@ static void TestRunStoppedBeforeStart() {
     CHECK(source.connect_count == 0, "no connect");
 }
 
-/// 流中断(读失败非流尾)→ 退避重连,不算终态。
+/// Mid-stream interruption (a read failure that is not EOF) → backoff and reconnect, not a terminal state.
 static void TestRunStreamInterrupted() {
     FakeSource source;
     auto broken = std::make_unique<FakeStream>();
@@ -262,7 +262,7 @@ static void TestRunStreamInterrupted() {
     CHECK(!sleeps.empty() && sleeps[0] == 1000, "interruption backs off from base");
 }
 
-/// 头键小写归一(契约 transport 键规范)。
+/// Header keys normalized to lowercase (contract transport key spec).
 static void TestLowercasedHeaders() {
     const std::map<std::string, std::string> lowered =
         lowercased({{"Retry-After", "7"}, {"X-Courier-Game-Id", "game_demo"}});
@@ -271,14 +271,14 @@ static void TestLowercasedHeaders() {
     CHECK(lowered.count("X-Courier-Game-Id") == 0, "original key removed after normalization");
 }
 
-/// 未注入 sleep:构造期装缺省占位(不真阻塞调用方线程)。
+/// No sleep injected: a default placeholder is installed at construction (does not actually block the caller's thread).
 static void TestDefaultSleepPlaceholder() {
     FakeSource source;
     auto conn = std::make_unique<FakeStream>();
     conn->status_code = 501;
     source.streams.push_back(std::move(conn));
     SseStreamClientOptions options;
-    options.source = &source;  // 不设 sleep
+    options.source = &source;  // no sleep set
     SseStreamClient client(options);
     std::vector<std::string> reasons;
     client.run(MakeRequest(), [](const SseEvent&) {},
@@ -287,7 +287,7 @@ static void TestDefaultSleepPlaceholder() {
           "default-sleep client still reaches terminal state");
 }
 
-/// 无冒号行:整行作字段名(SSE 规范);未知字段忽略,不污染帧状态。
+/// Line without a colon: the whole line is the field name (SSE spec); unknown fields are ignored and do not pollute frame state.
 static void TestParserFieldWithoutColon() {
     SseParser p;
     CHECK(!p.feed_line("data"), "bare field name yields no frame");

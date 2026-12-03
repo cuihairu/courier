@@ -1,18 +1,18 @@
-// Courier UE SDK 最小可跑示例:接入 → 登录 → 收公告 → 发工单。
+// Courier UE SDK minimal runnable example: setup → login → fetch announcements → file a ticket.
 //
-// SDK 纯逻辑层(contract/core/service)零引擎依赖,ISO C++17 独立编译,故本示例
-// 在 g++ 下即可实测全链路;进引擎时只换一件:Transport 换引擎 Http 模块适配,
-// 形态不变(收 TransportRequest,回 TransportResult,网络异常归一 TransportError)。
+// The SDK pure-logic layer (contract/core/service) has zero engine dependencies and compiles standalone as ISO C++17, so this example
+// exercises the whole chain under g++; when moving into the engine, only one piece changes: swap Transport for the engine Http module adapter,
+// keeping the same shape (takes a TransportRequest, returns a TransportResult, network anomalies normalized to TransportError).
 //
-// 运行:
-//   1) 起本地网关:cd gateway && go build -o /tmp/courier-gateway ./cmd/gateway
-//      && /tmp/courier-gateway(默认 :8080,COURIER_GATEWAY_ADDR 可覆盖)
+// Run:
+//   1) start the local gateway: cd gateway && go build -o /tmp/courier-gateway ./cmd/gateway
+//      && /tmp/courier-gateway (default :8080, overridable via COURIER_GATEWAY_ADDR)
 //   2) g++ -std=c++17 -Wall -Wextra examples/ue/example.cpp
 //        -Isdks/ue/service -Isdks/ue/core -Isdks/ue/contract -o /tmp/ue_example
-//      /tmp/ue_example <endpoint>   # 例:/tmp/ue_example http://127.0.0.1:18099
+//      /tmp/ue_example <endpoint>   # e.g.: /tmp/ue_example http://127.0.0.1:18099
 //
-// 接入点只有两个:CourierConfig(gameId/env = scope 头)+ Transport 适配。
-// 注:UE 端暂无 CourierServices 门面,域服务直接以 ApiClient* 构造(同 TS 构造法)。
+// There are only two integration points: CourierConfig (gameId/env = scope headers) + the Transport adapter.
+// Note: the UE side has no CourierServices facade yet, so domain services are constructed directly with ApiClient* (same as the TS construction).
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <sys/socket.h>
@@ -33,8 +33,8 @@ namespace {
 
 using namespace courier;
 
-// 示例用 POSIX socket 传输:HTTP/1.1 + Connection: close,支持 chunked 响应。
-// 引擎内换成 UE Http 模块(异步回调桥到游戏线程),本类即弃。
+// Example POSIX socket transport: HTTP/1.1 + Connection: close, with chunked response support.
+// In the engine, swap it for the UE Http module (async callbacks bridged onto the game thread); this class is then discarded.
 class SocketTransport final : public Transport {
 public:
     TransportResult send(const TransportRequest& request) override {
@@ -72,7 +72,7 @@ public:
             return result;
         }
 
-        // 请求行 + 头(SDK 已带 scope/Authorization/UA)+ 可选 JSON 体。
+        // Request line + headers (the SDK already supplies scope/Authorization/UA) + an optional JSON body.
         std::string wire = request.method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\n";
         for (const auto& kv : request.headers) {
             wire += kv.first + ": " + kv.second + "\r\n";
@@ -109,7 +109,7 @@ private:
     static bool split_url(const std::string& url, std::string& host, std::string& port,
                           std::string& path) {
         const std::string scheme = "http://";
-        if (url.rfind(scheme, 0) != 0) return false;  // 示例只走明文;线上网关挂 TLS 反代
+        if (url.rfind(scheme, 0) != 0) return false;  // the example only speaks plaintext; the online gateway sits behind a TLS reverse proxy
         const size_t slash = url.find('/', scheme.size());
         const std::string authority =
             slash == std::string::npos ? url.substr(scheme.size()) : url.substr(scheme.size(), slash - scheme.size());
@@ -148,7 +148,7 @@ private:
 
         size_t line_end = head.find("\r\n");
         const std::string status_line = line_end == std::string::npos ? head : head.substr(0, line_end);
-        // "HTTP/1.1 200 OK" → 取中间段
+        // "HTTP/1.1 200 OK" → take the middle segment
         const size_t sp1 = status_line.find(' ');
         const size_t sp2 = status_line.find(' ', sp1 + 1);
         if (sp1 == std::string::npos || sp2 == std::string::npos) return false;
@@ -181,9 +181,9 @@ private:
             const size_t eol = in.find("\r\n", pos);
             if (eol == std::string::npos) break;
             const size_t size = std::strtoul(in.substr(pos, eol - pos).c_str(), nullptr, 16);
-            if (size == 0) break;  // 末块
+            if (size == 0) break;  // last chunk
             out.append(in, eol + 2, size);
-            pos = eol + 2 + size + 2;  // 跳过块体 + CRLF
+            pos = eol + 2 + size + 2;  // skip the chunk body + CRLF
         }
         return out;
     }
@@ -194,22 +194,22 @@ private:
 int main(int argc, char** argv) {
     const std::string endpoint = argc > 1 ? argv[1] : "http://127.0.0.1:8080";
 
-    // 1) 接入:config 是 scope(gameId/env),传输为接入方适配件;
-    //    token_store 传 nullptr = 内置内存存储,正式接入换平台安全存储。
+    // 1) Setup: config is the scope (gameId/env), and the transport is the integrator's adapter;
+    //    passing nullptr for token_store = the built-in in-memory store; a real integration swaps in the platform secure store.
     SocketTransport transport;
     CourierClientOptions opts;
     opts.config = CourierConfig{endpoint, "game_demo", "prod"};
     opts.transport = &transport;
-    opts.sleep = [](int) {};  // 示例不等重试间隔
+    opts.sleep = [](int) {};  // the example does not wait out retry intervals
     CourierClient client(opts);
 
-    // 初始化:空存储不发请求,只是把生命周期机置 Ready(后续登录编排需要)。
+    // Init: with an empty store no request is sent; it only puts the lifecycle machine into Ready (needed by the login orchestration that follows).
     if (!client.init()) {
         std::cerr << "init failed" << std::endl;
         return 1;
     }
 
-    // 2) 登录:游客静默登录(不阻断进游戏);响应 data 为会话(account + tokens)。
+    // 2) Login: silent guest login (does not block entry into the game); the response data is the session (account + tokens).
     GuestRequest guest;
     guest.device_id = "example-device-1";
     const RequestOutcome login = client.guest_login(guest);
@@ -222,7 +222,7 @@ int main(int argc, char** argv) {
     std::cout << "login: type=" << (account != nullptr ? json::get_str(*account, "type") : "")
               << " id=" << acc_id << std::endl;
 
-    // 3) 收公告:匿名可见;本地网关无发布数据时空列表属正常。
+    // 3) Fetch announcements: anonymously visible; an empty list is normal when the local gateway has no published data.
     AnnouncementService announcements(&client.api());
     const auto page = announcements.list(20);
     if (!page.ok) {
@@ -234,7 +234,7 @@ int main(int argc, char** argv) {
         std::cout << "  [" << item.severity << "] " << item.title << std::endl;
     }
 
-    // 4) 发工单:提交后拉详情,消息含玩家首条正文。
+    // 4) File a ticket: after submitting, pull the detail; the messages include the player's first body.
     SupportService support(&client.api());
     CreateTicketRequest create;
     create.title = "示例:闪退反馈";

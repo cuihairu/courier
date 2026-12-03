@@ -1,6 +1,6 @@
-// L2 Core:生命周期状态机(architecture.md「SDK 生命周期状态机」;事件面契约
-// events.md Frozen v1)。状态机平台无关:平台差异(前后台/进程信号)由 L3
-// Adapter 注入 Trigger(cocos lifecycle.ts / unity Lifecycle.cs 同构)。
+// L2 Core: lifecycle state machine (architecture.md "SDK Lifecycle State Machine"; event surface contract
+// events.md Frozen v1). The state machine is platform-agnostic: platform differences (foreground/background/process signals)
+// are injected as Triggers by the L3 Adapter (isomorphic to cocos lifecycle.ts / unity Lifecycle.cs).
 //
 //   Uninitialized → Initializing → Ready → Authenticating → Authenticated → PlayerReady
 //                                    ▲                        │              │
@@ -8,8 +8,8 @@
 //                                    │        ▼                              ▼
 //                                    └── SignedOut                Suspended ⇄ Resuming
 //
-// UE 无异常口径:fire/try_fire 均返回 bool,非法转移 false 且状态不变
-// (业务流用 fire 判返,平台信号用 try_fire 幂等否决)。
+// UE has no exception contract: fire/try_fire both return bool; an illegal transition returns false and leaves the state unchanged
+// (business flows use fire and judge the return; platform signals use try_fire for an idempotent no-op veto).
 #ifndef COURIER_CORE_LIFECYCLE_HPP
 #define COURIER_CORE_LIFECYCLE_HPP
 
@@ -34,7 +34,7 @@ enum class LifecycleState {
     kSignedOut,
 };
 
-/// 状态机触发器(平台信号与业务动作的统一入口)。
+/// State machine triggers (the unified entry point for platform signals and business actions).
 enum class LifecycleTrigger {
     kInitStarted,
     kInitCompleted,
@@ -48,8 +48,8 @@ enum class LifecycleTrigger {
     kResumeCompleted,
 };
 
-/// 契约生命周期事件(events.md「生命周期事件」之五;token_expired 由
-/// SessionService 在自动 refresh 开始时发出)。
+/// Contract lifecycle events (events.md "Lifecycle Events" #5; token_expired is raised by
+/// SessionService when an automatic refresh starts).
 struct LifecycleEvent {
     std::string type;
     LifecycleState from;
@@ -87,8 +87,8 @@ inline const char* lifecycle_trigger_name(LifecycleTrigger t) {
     return "?";
 }
 
-/// 合法迁移表(architecture.md 状态图全表;表外一律非法)。
-/// Resuming → kResumeCompleted 特判:回挂起前稳定态(见 LifecycleMachine)。
+/// Legal transition table (the full table from the architecture.md state diagram; anything off the table is illegal).
+/// Resuming → kResumeCompleted is special-cased: it returns to the stable state held before Suspended (see LifecycleMachine).
 inline bool lifecycle_transition(LifecycleState from, LifecycleTrigger trigger,
                                  LifecycleState& to) {
     switch (from) {
@@ -118,7 +118,7 @@ inline bool lifecycle_transition(LifecycleState from, LifecycleTrigger trigger,
             if (trigger == LifecycleTrigger::kResumeStarted) { to = LifecycleState::kResuming; return true; }
             return false;
         case LifecycleState::kResuming:
-            return false;  // kResumeCompleted 特判(回挂起前稳定态)
+            return false;  // kResumeCompleted is special-cased (returns to the stable state held before Suspended)
         case LifecycleState::kSignedOut:
             if (trigger == LifecycleTrigger::kAuthStarted) { to = LifecycleState::kAuthenticating; return true; }
             return false;
@@ -126,25 +126,25 @@ inline bool lifecycle_transition(LifecycleState from, LifecycleTrigger trigger,
     return false;
 }
 
-/// 状态机触发 → 契约事件 type 映射;非契约触发返回 nullptr(不对外发)。
+/// Maps a state-machine trigger to a contract event type; non-contract triggers return nullptr (not emitted externally).
 inline const char* lifecycle_event_of(LifecycleTrigger trigger) {
     switch (trigger) {
-        case LifecycleTrigger::kInitCompleted: return "lifecycle.initialized";  // Init 完成,进入 Ready
-        case LifecycleTrigger::kSignedOut: return "lifecycle.signed_out";       // 登出/被踢
-        case LifecycleTrigger::kSuspended: return "lifecycle.suspended";        // 切后台/断网
-        case LifecycleTrigger::kResumeCompleted: return "lifecycle.resumed";    // 恢复,重新可用
-        default: return nullptr;  // AuthStarted/Succeeded/Failed/EnterPlayerReady 非契约事件
+        case LifecycleTrigger::kInitCompleted: return "lifecycle.initialized";  // Init completed, entering Ready
+        case LifecycleTrigger::kSignedOut: return "lifecycle.signed_out";       // logout / kicked out
+        case LifecycleTrigger::kSuspended: return "lifecycle.suspended";        // backgrounded / network lost
+        case LifecycleTrigger::kResumeCompleted: return "lifecycle.resumed";    // resumed, usable again
+        default: return nullptr;  // AuthStarted/Succeeded/Failed/EnterPlayerReady are not contract events
     }
 }
 
-/// 生命周期状态机:严格表;非法转移 false 且状态不变(业务流 fire / 平台信号 try_fire)。
+/// Lifecycle state machine: strict table; an illegal transition returns false and leaves the state unchanged (business flows use fire / platform signals use try_fire).
 class LifecycleMachine {
 public:
     using Listener = std::function<void(const LifecycleEvent&)>;
 
     LifecycleState current() const { return state_; }
 
-    /// 订阅契约生命周期事件;返回订阅号(remove_listener 退订)。
+    /// Subscribe to contract lifecycle events; returns a subscription id (remove_listener unsubscribes).
     int add_listener(Listener listener) {
         const int id = next_listener_id_++;
         listeners_.emplace_back(id, std::move(listener));
@@ -160,10 +160,10 @@ public:
         }
     }
 
-    /// 推进状态机;成功发出对应契约事件。业务流用(失败 = 编程错误,判返)。
+    /// Advance the state machine; on success the corresponding contract event is emitted. For business flows (failure = programming error, judge the return).
     bool fire(LifecycleTrigger trigger) { return try_fire(trigger); }
 
-    /// 非抛版:非法转移返回 false 且状态不变(Adapter 平台信号幂等用)。
+    /// Non-throwing variant: an illegal transition returns false and leaves the state unchanged (used by the Adapter for idempotent platform signals).
     bool try_fire(LifecycleTrigger trigger) {
         LifecycleState target = state_;
         if (state_ == LifecycleState::kResuming && trigger == LifecycleTrigger::kResumeCompleted) {
@@ -177,8 +177,8 @@ public:
         return true;
     }
 
-    /// 切号检测:新账号与上次不同 → account_switched(SessionService 调用)。
-    /// 首次登录不算切换;同号重登不算切换。
+    /// Account-switch detection: a new account different from the last one → account_switched (called by SessionService).
+    /// The first login is not a switch; re-login on the same account is not a switch.
     bool report_account_id(const std::string& account_id) {
         const bool switched = !last_account_id_.empty() && !account_id.empty() &&
                               last_account_id_ != account_id;
@@ -191,7 +191,7 @@ public:
         return switched;
     }
 
-    /// access 过期,自动 refresh 开始(SessionService 调用);状态不变。
+    /// Access token expired, an automatic refresh starts (called by SessionService); state unchanged.
     void raise_token_expired() { emit("lifecycle.token_expired"); }
 
 private:
@@ -209,7 +209,7 @@ private:
     void emit(const char* type) { dispatch(LifecycleEvent{type, state_, state_}); }
 
     void dispatch(const LifecycleEvent& event) {
-        // 拷贝分发:监听器内增删订阅不影响本轮。
+        // Snapshot dispatch: adding/removing subscriptions inside a listener does not affect this round.
         const std::vector<std::pair<int, Listener>> snapshot = listeners_;
         for (const auto& kv : snapshot) {
             kv.second(event);
@@ -217,8 +217,8 @@ private:
     }
 
     LifecycleState state_ = LifecycleState::kUninitialized;
-    LifecycleState pre_suspend_ = LifecycleState::kUninitialized;  // Suspended 前的稳定态
-    std::string last_account_id_;                                  // 切号检测
+    LifecycleState pre_suspend_ = LifecycleState::kUninitialized;  // stable state held before Suspended
+    std::string last_account_id_;                                  // account-switch detection
     std::vector<std::pair<int, Listener>> listeners_;
     int next_listener_id_ = 1;
 };

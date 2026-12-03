@@ -1,5 +1,5 @@
-// L2 Service:邮件客户端(契约 mail.md Frozen v1)。玩家侧三端点全 Bearer;
-// 邮件只是附件载体(发放走接入方钩子);mail.updated 推送为提示,列表为准。
+// L2 Service: mail client (contract mail.md Frozen v1). All three player-side endpoints are Bearer;
+// mail is only an attachment carrier (grants go through integrator hooks); the mail.updated push is a hint, and the list is authoritative.
 #ifndef COURIER_SERVICE_MAIL_SERVICE_HPP
 #define COURIER_SERVICE_MAIL_SERVICE_HPP
 
@@ -15,7 +15,7 @@
 
 namespace courier {
 
-/// 附件(不透明物品描述;无第二价值单位)。
+/// Attachment (an opaque item description; there is no second unit of value).
 struct MailAttachmentDto {
     std::string id;
     std::string type;
@@ -23,7 +23,7 @@ struct MailAttachmentDto {
     std::optional<std::string> currency;
 };
 
-/// 邮件(列表/详情;createdAt 倒序)。
+/// Mail (list/detail; createdAt descending).
 struct MailDto {
     std::string id;
     std::string title;
@@ -63,7 +63,7 @@ class MailService {
 public:
     explicit MailService(ApiClient* api) : api_(api) {}
 
-    /// 我的邮件列表(个人+全量,最新在前;501 → nullopt)。
+    /// My mail list (personal + broadcast, newest first; 501 → nullopt).
     ServiceOutcome<std::optional<Page<MailDto>>> list(int limit = 20,
         const std::string& cursor = "") {
         std::string path = "/v1/mail?limit=" + std::to_string(limit);
@@ -78,13 +78,13 @@ public:
         return result;
     }
 
-    /// 邮件详情;不存在/非本人 → typed MAIL_NOT_FOUND。
+    /// Mail detail; absent/not the player's own → typed MAIL_NOT_FOUND.
     ServiceOutcome<std::optional<MailDto>> get(const std::string& mail_id) {
         RequestOutcome out = api_->request("GET", "/v1/mail/" + mail_id, nullptr, true);
         return single(out);
     }
 
-    /// 领取附件(幂等:重复领取同结果,不二次发放)。
+    /// Claim attachments (idempotent: claiming again yields the same result, no second grant).
     ServiceOutcome<std::optional<MailDto>> claim(const std::string& mail_id) {
         json::Value body = json::Value::object();
         RequestOutcome out = api_->request("POST", "/v1/mail/" + mail_id + "/claim", &body, true);

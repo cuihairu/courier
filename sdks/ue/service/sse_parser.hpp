@@ -1,6 +1,6 @@
-// L2 Service:SSE 帧解析(契约 messages.md;cocos sseParser.ts 同构)。
-// 逐行喂入(引擎侧网络回调按行切分),空行结算一帧;注释帧(:)与未知字段容忍;
-// 多行 data 按 SSE 规范以 "\n" 连接。推送为提示,业务事实以拉取端点为准。
+// L2 Service: SSE frame parsing (contract messages.md; isomorphic to cocos sseParser.ts).
+// Feed line by line (the engine-side network callback splits on lines); an empty line settles one frame; comment frames (:) and unknown fields are tolerated;
+// multi-line data is joined with "\n" per the SSE spec. The push is a hint, and the pull endpoints are authoritative for business facts.
 #ifndef COURIER_SERVICE_SSE_PARSER_HPP
 #define COURIER_SERVICE_SSE_PARSER_HPP
 
@@ -10,25 +10,25 @@
 namespace courier {
 
 struct SseEvent {
-    std::string type;  // event 字段(缺省 = "")
-    std::string data;  // data 字段(多行以 "\n" 连接)
-    std::string id;    // id 字段(缺省 = "")
+    std::string type;  // the event field (default = "")
+    std::string data;  // the data field (multi-line joined with "\n")
+    std::string id;    // the id field (default = "")
 };
 
 class SseParser {
 public:
-    /// 喂入一行(不含换行);返回结算出的帧(空行且帧内有内容时)。
+    /// Feed one line (without the newline); returns the settled frame (when the line is empty and the frame has content).
     std::optional<SseEvent> feed_line(const std::string& line) {
         if (line.empty()) {
             if (!in_frame_) {
-                return std::nullopt;  // 纯注释后的空行:无帧结算
+                return std::nullopt;  // an empty line after pure comments: no frame settles
             }
             SseEvent event{event_type_, data_, id_};
             reset();
             return event;
         }
         if (line[0] == ':') {
-            return std::nullopt;  // 心跳/注释:忽略,不置帧
+            return std::nullopt;  // heartbeat/comment: ignored, no frame started
         }
         std::string field;
         std::string value;
@@ -39,7 +39,7 @@ public:
             field = line.substr(0, colon);
             value = line.substr(colon + 1);
             if (!value.empty() && value[0] == ' ') {
-                value.erase(0, 1);  // 仅剥冒号后单个空格(SSE 规范)
+                value.erase(0, 1);  // strip only the single space after the colon (SSE spec)
             }
         }
         if (field == "event") {
@@ -52,11 +52,11 @@ public:
             id_ = value;
             in_frame_ = true;
         }
-        // 未知字段(retry 等)容忍忽略(契约 versioning.md)。
+        // Unknown fields (retry etc.) are tolerated and ignored (contract versioning.md).
         return std::nullopt;
     }
 
-    /// 断线重连前清空半帧残留。
+    /// Clear half-frame residue before reconnecting.
     void reset() {
         in_frame_ = false;
         event_type_.clear();

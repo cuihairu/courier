@@ -1,6 +1,6 @@
-// Courier UE SDK 门面(cocos courierClient.ts / unity CourierClient 同构):装配
-// 生命周期状态机 + ApiClient + 身份/会话,域服务随批次挂入(与 unity CourierServices
-// 门面对齐)。依赖方向 service→core;core 零平台引用(平台差异收敛在 Transport/TokenStore)。
+// Courier UE SDK facade (isomorphic to cocos courierClient.ts / unity CourierClient): assembles the
+// lifecycle state machine + ApiClient + identity/session; domain services are wired in per batch (aligned with the
+// unity CourierServices facade). Dependency direction is service→core; core has zero platform references (platform differences are confined to Transport/TokenStore).
 #ifndef COURIER_CORE_COURIER_CLIENT_HPP
 #define COURIER_CORE_COURIER_CLIENT_HPP
 
@@ -20,9 +20,9 @@ namespace courier {
 struct CourierClientOptions {
     CourierConfig config;
     Transport* transport = nullptr;
-    TokenStore* token_store = nullptr;  // 空 = 内存实现(测试/无持久化)
+    TokenStore* token_store = nullptr;  // null = in-memory implementation (tests / no persistence)
     RetryPolicy retry;
-    std::function<void(int)> sleep;  // 退避睡眠注入(测试)
+    std::function<void(int)> sleep;  // backoff sleep injection (tests)
 };
 
 class CourierClient {
@@ -51,39 +51,39 @@ public:
     IdentityService& identity() { return *identity_; }
     SessionService& session() { return session_; }
 
-    /// 配置是否有效(gameId/env 必填非空白,契约 scope.md)。
+    /// Whether the config is valid (gameId/env must be present and non-blank, contract scope.md).
     bool config_valid() const {
         return non_blank(config_.game_id) && non_blank(config_.env);
     }
 
-    /// 初始化(Uninitialized→Initializing→Ready):校验配置后推进状态机。
-    /// 返回是否成功(配置无效/重复 init → false,状态不变)。
+    /// Init (Uninitialized→Initializing→Ready): validates the config, then advances the state machine.
+    /// Returns whether it succeeded (invalid config / repeated init → false, state unchanged).
     bool init() {
         if (!config_valid()) {
             return false;
         }
         if (!lifecycle_.fire(LifecycleTrigger::kInitStarted)) {
-            return false;  // 重复 init:已过 Uninitialized
+            return false;  // repeated init: already past Uninitialized
         }
         return lifecycle_.fire(LifecycleTrigger::kInitCompleted);
     }
 
-    /// 游客登录完整流(Ready/SignedOut → Authenticating → PlayerReady)。
+    /// Full guest login flow (Ready/SignedOut → Authenticating → PlayerReady).
     RequestOutcome guest_login(const GuestRequest& request) {
         return auth_flow([this, &request] { return identity_->guest(request); });
     }
 
-    /// 邮箱+密码登录完整流。
+    /// Full email + password login flow.
     RequestOutcome login(const CredentialsRequest& request) {
         return auth_flow([this, &request] { return identity_->login(request); });
     }
 
-    /// 邮箱+密码注册并登录完整流。
+    /// Full email + password register-and-login flow.
     RequestOutcome register_account(const CredentialsRequest& request) {
         return auth_flow([this, &request] { return identity_->register_account(request); });
     }
 
-    /// 第三方凭证换会话完整流(v1.1 oauth.md;登录族编排同 login/guest)。
+    /// Full third-party credential exchange flow (v1.1 oauth.md; the login-family orchestration is the same as login/guest).
     RequestOutcome oauth_exchange(const OAuthExchangeRequest& request) {
         return auth_flow([this, &request] { return identity_->oauth_exchange(request); });
     }
@@ -91,7 +91,7 @@ public:
 private:
     TokenStore* store() { return external_store_ != nullptr ? external_store_ : owned_store_.get(); }
 
-    /// 非空白判定(空白字符均 < 0x21,无需转义序列)。
+    /// Non-blank check (all whitespace characters are < 0x21, so no escape sequences are needed).
     static bool non_blank(const std::string& s) {
         for (const char c : s) {
             if (c > ' ') {
@@ -101,8 +101,8 @@ private:
         return false;
     }
 
-    // 认证状态流(unity LoginAsync 同构):守卫 Ready/SignedOut 才可发起;
-    // AuthFailed 只在仍处 Authenticating 时回退(成功后失败不存在)。
+    // Auth state flow (isomorphic to unity LoginAsync): guarded — may only start from Ready/SignedOut;
+    // AuthFailed rolls back only while still Authenticating (a failure after success cannot exist).
     RequestOutcome auth_flow(const std::function<RequestOutcome()>& send) {
         const LifecycleState state = lifecycle_.current();
         if (state != LifecycleState::kReady && state != LifecycleState::kSignedOut) {

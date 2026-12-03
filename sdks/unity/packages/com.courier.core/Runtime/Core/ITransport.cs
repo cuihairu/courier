@@ -1,12 +1,12 @@
-// L2 Core:传输接口(平台无关)。L3 Adapter 以各平台网络栈实现
-// (Unity:UnityWebRequest;HTTP/JSON 见 docs/contract/primitives.md)。
+// L2 Core: transport interface (platform agnostic). L3 Adapter implements it with each platform's network stack
+// (Unity: UnityWebRequest; HTTP/JSON per docs/contract/primitives.md).
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Courier.Core
 {
-    /// <summary>一次 HTTP 请求(JSON 线格式,契约 primitives.md)。</summary>
+    /// <summary>A single HTTP request (JSON wire format, contract primitives.md).</summary>
     public sealed class TransportRequest
     {
         public string Method { get; set; }
@@ -16,7 +16,7 @@ namespace Courier.Core
         public int TimeoutMs { get; set; }
     }
 
-    /// <summary>一次 HTTP 响应(原样文本,信封解析归 Core)。</summary>
+    /// <summary>A single HTTP response (raw text; envelope parsing stays in Core).</summary>
     public sealed class TransportResponse
     {
         public int StatusCode { get; set; }
@@ -26,11 +26,11 @@ namespace Courier.Core
 
     public interface ITransport
     {
-        /// <summary>发送请求;网络层异常由 Adapter 归一为 TransportException,Core 按 COMMON_UNAVAILABLE 语义重试。</summary>
+        /// <summary>Sends the request; network-layer failures are normalized by the Adapter into TransportException, and Core retries under COMMON_UNAVAILABLE semantics.</summary>
         Task<TransportResponse> SendAsync(TransportRequest request, CancellationToken cancellationToken);
     }
 
-    /// <summary>网络层异常(Adapter 抛出,Core 捕获后按 retryable 处理)。</summary>
+    /// <summary>Network-layer exception (thrown by the Adapter; Core catches it and handles it as retryable).</summary>
     public class TransportException : System.Exception
     {
         public TransportException(string message, System.Exception inner) : base(message, inner) { }

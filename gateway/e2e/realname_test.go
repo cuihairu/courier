@@ -1,6 +1,6 @@
-// 批次 7(M2 后段)实名验收:默认关闭 501;开启后游客 → 实名 → 状态/时段/
-// 额度/S2S 上报全链;降级链经 HTTP 生效(主挂走备,全挂 PENDING_REVIEW 安全态);
-// 路由表热重载不中断服务。对齐 docs/contract/realname.md Frozen v1。
+// Batch 7 (M2 second half) realname acceptance: off by default → 501; once enabled, guest → realname → status/curfew/
+// quota/S2S reporting full chain; the degradation chain works over HTTP (primary down → fallback; all down → PENDING_REVIEW safe state);
+// routing table hot reload without service interruption. Aligned with docs/contract/realname.md Frozen v1.
 package e2e
 
 import (
@@ -28,12 +28,12 @@ import (
 	"github.com/cuihairu/courier/gateway/routing"
 )
 
-// 2026-10-08 周四 15:00(未成年不可玩,下一窗口周五 20:00)。
+// 2026-10-08 Thursday 15:00 (minor not playable, next window Friday 20:00).
 var rnClock = func() time.Time { return time.Date(2026, 10, 8, 15, 0, 0, 0, time.UTC) }
 
 const rnS2SToken = "e2e-s2s-secret"
 
-// rnHarness 实名场景装配:mode 决定 realname 能力形态。
+// rnHarness is the realname scenario assembly: mode decides the realname capability shape.
 type rnHarness struct {
 	srv       *httptest.Server
 	warden    *warden.Warden
@@ -42,18 +42,18 @@ type rnHarness struct {
 }
 
 const (
-	rnDisabled  = iota // 不配置 → 501 降级
-	rnWarden           // warden(自建核验)
-	rnFake             // fakeRealName(治理链演示:可整体替换的 Provider)
-	rnWardenAlt        // warden-alt(托管核验,批次 64 第二实现)
-	// consent 开启模式(realname.md v1.1,F31):同上两实现 + Consent 配置
-	// (nil = 能力关闭 501)。一致性场景见 realname_conformance_test.go。
+	rnDisabled  = iota // unconfigured → 501 degradation
+	rnWarden           // warden (self-built verification)
+	rnFake             // fakeRealName (governance chain demonstration: a wholesale-replaceable provider)
+	rnWardenAlt        // warden-alt (hosted verification, batch 64 second implementation)
+	// consent-enabled mode (realname.md v1.1, F31): the same two implementations as above + a Consent configuration
+	// (nil = capability off → 501). The conformance scenarios live in realname_conformance_test.go.
 	rnWardenConsent
 	rnWardenAltConsent
 )
 
-// rnConsentCfg consent 测试夹具(纯缺省阈值:数字同意 13 / 成年 18 / VPC 72h;
-// 契约 v1.1「法域中立」——缺省口径即验收面,minimumAge 分档由两实现单测覆盖)。
+// rnConsentCfg is the consent test fixture (pure default thresholds: digital consent 13 / adult 18 / VPC 72h;
+// contract v1.1 "jurisdiction neutral" — the default values are the acceptance face; minimumAge brackets are covered by the two implementations' unit tests).
 func rnConsentCfg(mode int) *warden.ConsentConfig {
 	if mode == rnWardenConsent {
 		return &warden.ConsentConfig{}
@@ -98,8 +98,8 @@ func newRealNameHarness(t *testing.T, mode int, sinks ...audit.AuditSink) *rnHar
 		}
 		cfg[providers.CapRealname] = providers.CapabilityConfig{Primary: fakeRealNameName}
 	case rnWardenAlt, rnWardenAltConsent:
-		// 托管核验脚本:与 warden 本地解析同判定(成人/未成年),判定源不同
-		// (脚本注入 vs 证件号解析)——一致性 e2e 的同断言基础;未登记 = 拒绝。
+		// hosted verification script: same verdicts as warden's local parsing (adult/minor), different verdict source
+		// (script injection vs ID number parsing) — the shared-assertion basis of the conformance e2e; unregistered = rejected.
 		var auditSink audit.AuditSink
 		if len(sinks) > 0 {
 			auditSink = sinks[0]
@@ -128,7 +128,7 @@ func newRealNameHarness(t *testing.T, mode int, sinks ...audit.AuditSink) *rnHar
 	return h
 }
 
-// login 游客登录取 token(按设备幂等,同 harness 内重复登录同账号)。
+// login performs guest login for a token (idempotent per device; repeat logins within one harness hit the same account).
 func (h *rnHarness) login(t *testing.T) string {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/v1/identity/guest",
@@ -151,7 +151,7 @@ func (h *rnHarness) login(t *testing.T) string {
 	return out.Data.AccessToken
 }
 
-// call 带玩家凭证的 JSON 请求;返回状态码、错误码(无错误为空)与 data 反序列化目标。
+// call sends a JSON request with player credentials; returns the status code, error code (empty when none) and the data unmarshal target.
 func (h *rnHarness) call(t *testing.T, method, path, token, body string, out any) (int, string) {
 	t.Helper()
 	var reader *strings.Reader
@@ -194,7 +194,7 @@ func (h *rnHarness) call(t *testing.T, method, path, token, body string, out any
 
 func TestRealName_DisabledByDefault_501(t *testing.T) {
 	h := newRealNameHarness(t, rnDisabled)
-	// 匿名即断:能力关闭是路由级降级,不进认证/业务。
+	// anonymous asserts immediately: capability-off is a route-level degradation, never reaching auth/business.
 	code, errCode := h.call(t, http.MethodPost, "/v1/realname/verify", "",
 		`{"name":"张三","idNumber":"110101199001011234"}`, nil)
 	if code != http.StatusNotImplemented {
@@ -209,7 +209,7 @@ func TestRealName_VerifyStatusCurfewCharge_S2SAccumulation(t *testing.T) {
 	h := newRealNameHarness(t, rnWarden)
 	token := h.login(t)
 
-	// 未提交:UNVERIFIED。
+	// nothing submitted: UNVERIFIED.
 	var st struct {
 		State string `json:"state"`
 	}
@@ -218,7 +218,7 @@ func TestRealName_VerifyStatusCurfewCharge_S2SAccumulation(t *testing.T) {
 		t.Fatalf("initial status = %d %q", code, st.State)
 	}
 
-	// 成年提交 → VERIFIED, isMinor=false。
+	// adult submission → VERIFIED, isMinor=false.
 	var verify struct {
 		State   string `json:"state"`
 		IsMinor *bool  `json:"isMinor"`
@@ -231,7 +231,7 @@ func TestRealName_VerifyStatusCurfewCharge_S2SAccumulation(t *testing.T) {
 		t.Fatalf("verify = %+v", verify)
 	}
 
-	// 成年:恒可玩、充值无限额。
+	// adult: always playable, charge without limit.
 	var curfew struct {
 		Playable bool `json:"playable"`
 	}
@@ -260,7 +260,7 @@ func TestRealName_Minor_CurfewBlocked_WithNextWindow(t *testing.T) {
 		t.Fatalf("minor verify = %d %+v", code, verify)
 	}
 
-	// 周四 15:00:不可玩,下一窗口周五 20:00(F28)。
+	// Thursday 15:00: not playable, next window Friday 20:00 (F28).
 	var curfew struct {
 		Playable     bool    `json:"playable"`
 		NextWindowAt *string `json:"nextWindowAt"`
@@ -278,21 +278,21 @@ func TestRealName_S2SReport_ChargeAccumulates(t *testing.T) {
 	h := newRealNameHarness(t, rnWarden)
 	token := h.login(t)
 	h.call(t, http.MethodPost, "/v1/realname/verify", token,
-		`{"name":"小明","idNumber":"110101201506201234"}`, nil) // 11 岁
+		`{"name":"小明","idNumber":"110101201506201234"}`, nil) // age 11
 
-	// 玩家 token 走 S2S:401。
+	// player token on S2S: 401.
 	if code, _ := h.call(t, http.MethodPost, "/v1/realname/playtime-report", token,
 		`{"accountId":"x","date":"2026-10-07","playMinutes":1,"chargeAmountCents":0}`, nil); code != 401 {
 		t.Fatalf("player token on s2s = %d, want 401", code)
 	}
-	// 接入方凭证上报月消费 180 元。
+	// the integrator's credentials report 180 yuan of monthly spend.
 	if code, _ := h.call(t, http.MethodPost, "/v1/realname/playtime-report", rnS2SToken,
 		`{"accountId":"`+rnAccountID(t, h, token)+`","date":"2026-10-07","playMinutes":90,"chargeAmountCents":18000}`,
 		nil); code != 200 {
 		t.Fatalf("s2s report = %d, want 200", code)
 	}
 
-	// 月累计 180 → 再充 30 元超月上限 200:拒绝并回带额度字段(F29)。
+	// monthly accumulation 180 → charging 30 more exceeds the 200 monthly cap: rejected with the quota fields echoed back (F29).
 	var charge struct {
 		Allowed           bool `json:"allowed"`
 		MonthlyUsedCents  *int `json:"monthlyUsedCents"`
@@ -306,10 +306,10 @@ func TestRealName_S2SReport_ChargeAccumulates(t *testing.T) {
 	}
 }
 
-// rnAccountID 经 identity 会话解析账号 id(S2S 上报键)。
+// rnAccountID resolves the account id via the identity session (the S2S reporting key).
 func rnAccountID(t *testing.T, h *rnHarness, token string) string {
 	t.Helper()
-	// warden 核验记录按 AccountID 键;guest 登录响应 account.id 即账号 ID——重登一次拿。
+	// warden verification records are keyed by AccountID; the guest login response's account.id is the account ID — log in once more to grab it.
 	req, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/v1/identity/guest",
 		strings.NewReader(`{"deviceId":"e2e-dev","platform":"linux"}`))
 	req.Header.Set("X-Courier-Game-Id", "game_demo")
@@ -336,7 +336,7 @@ func TestRealName_FallbackChain_OverHTTP(t *testing.T) {
 	h := newRealNameHarness(t, rnFake)
 	token := h.login(t)
 
-	// 主挂 → 走备:VERIFIED(降级链对玩家透明)。
+	// primary down → fallback: VERIFIED (the degradation chain is transparent to the player).
 	var verify struct {
 		State string `json:"state"`
 	}
@@ -346,7 +346,7 @@ func TestRealName_FallbackChain_OverHTTP(t *testing.T) {
 		t.Fatalf("fallback verify = %d %q", code, verify.State)
 	}
 
-	// 热重载:链换成全挂 → 安全态 PENDING_REVIEW(契约:不通过也不拒绝放量)。
+	// hot reload: the chain switches to all-down → safe state PENDING_REVIEW (contract: neither pass nor reject, hold the rollout).
 	h.fake.reloadAll(rnFail)
 	if code, _ := h.call(t, http.MethodPost, "/v1/realname/verify", token,
 		`{"name":"张三","idNumber":"110101199001011234"}`, &verify); code != 200 ||
@@ -368,12 +368,12 @@ func TestRealName_HotReloadFallbacks_ServiceContinues(t *testing.T) {
 		t.Fatalf("before reload = %d %q", code, verify.State)
 	}
 
-	// 热重载降级链(路由表原子替换,不重启;契约「热切换」)。
+	// hot-reload the degradation chain (routing table replaced atomically, no restart; contract "hot switch").
 	h.warden.ReloadFallbacks([]router.RealNameProvider{&rnStub{Name_: "aliyun"}})
 	if chain := h.warden.Chain(); len(chain) != 2 || chain[1] != "aliyun" {
 		t.Fatalf("chain after reload = %v, want [warden aliyun]", chain)
 	}
-	// 重载后服务不中断:状态查询与核验照常。
+	// no service interruption after reload: status queries and verification work as usual.
 	var st struct {
 		State string `json:"state"`
 	}
@@ -383,16 +383,16 @@ func TestRealName_HotReloadFallbacks_ServiceContinues(t *testing.T) {
 	}
 }
 
-// --- 测试用 Provider(fakeRealName:治理链经 HTTP 的演示替换件)---
+// --- Test provider (fakeRealName: a demonstration replacement exercising the governance chain over HTTP) ---
 
 const fakeRealNameName = "rnfake"
 
-// rnMode fake 供应商行为。
+// rnMode controls the fake provider's behaviour.
 type rnMode int32
 
 const (
-	rnOK   rnMode = iota // 健康:VERIFIED
-	rnFail               // 调用失败(计熔断)
+	rnOK   rnMode = iota // healthy: VERIFIED
+	rnFail               // invocation failed (counts toward the breaker)
 )
 
 type rnStub struct {
@@ -436,7 +436,7 @@ type errRN struct{}
 
 func (errRN) Error() string { return "rn provider down" }
 
-// fakeRealName 可整体替换的实名 Provider(演示:接入方可自建同名替换默认供应商)。
+// fakeRealName is a wholesale-replaceable realname provider (demonstration: an integrator can register a same-named provider to replace the default).
 type fakeRealName struct {
 	auth func(http.Handler) http.Handler
 	rt   *router.Router
@@ -447,12 +447,12 @@ type fakeRealName struct {
 func newFakeRealName(reqAuth func(http.Handler) http.Handler) *fakeRealName {
 	f := &fakeRealName{auth: reqAuth,
 		pri: &rnStub{Name_: "rn-primary"}, fb: &rnStub{Name_: "rn-fallback"}}
-	f.pri.Mode.Store(int32(rnFail)) // 主恒挂:验证降级链
+	f.pri.Mode.Store(int32(rnFail)) // primary always down: exercising the degradation chain
 	f.rt = router.New(router.Config{Primary: f.pri, Fallbacks: []router.RealNameProvider{f.fb}})
 	return f
 }
 
-// reloadAll 热重载为全挂链(PENDING_REVIEW 演示)。
+// reloadAll hot-reloads into an all-down chain (PENDING_REVIEW demonstration).
 func (f *fakeRealName) reloadAll(mode rnMode) {
 	f.fb.Mode.Store(int32(mode))
 	f.rt.Reload(router.Config{Primary: f.pri, Fallbacks: []router.RealNameProvider{f.fb}})
@@ -484,8 +484,8 @@ func (f *fakeRealName) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})).ServeHTTP(w, r)
 }
 
-// captureAudit 事件捕获(测试装配面;生产 main.go 同源注入,经
-// COURIER_REALNAME_AUDIT=log 时为 LogSink)。
+// captureAudit records audit events (test assembly face; production main.go injects the same source —
+// COURIER_REALNAME_AUDIT=log selects the LogSink).
 type captureAudit struct {
 	mu     sync.Mutex
 	events []audit.AuditEvent
@@ -503,10 +503,10 @@ func (s *captureAudit) snapshot() []audit.AuditEvent {
 	return append([]audit.AuditEvent(nil), s.events...)
 }
 
-// 批次 62 F33 事件面 e2e:审计事件经完整中间件链(trace → 结构化错误 → 限流 →
-// scope)与真实装配面(registry → capability → provider)产出,TraceID 取自链上
-// 上下文;身份输入走真实请求体后仍不进事件(realname.md 红线)。单测(audit_test.go)
-// 直调 handler,本测补装配路径实证。
+// Batch 62 F33 event-face e2e: audit events are produced through the full middleware chain (trace → structured error → rate limit →
+// scope) and the real assembly face (registry → capability → provider); the TraceID comes from the chain's
+// context; identity input traverses a real request body and still never enters the events (realname.md red line). Unit tests (audit_test.go)
+// call the handler directly; this test adds proof over the assembly path.
 func TestRealName_AuditEventsThroughChain_Redaction(t *testing.T) {
 	sink := &captureAudit{}
 	h := newRealNameHarness(t, rnWarden, sink)
@@ -537,7 +537,7 @@ func TestRealName_AuditEventsThroughChain_Redaction(t *testing.T) {
 	events := sink.snapshot()
 	want := []struct{ action, outcome string }{
 		{audit.AuditActionVerify, "VERIFIED"},
-		{audit.AuditActionCurfew, audit.AuditOutcomeDenied}, // 周四 15:00 未成年 → 不可玩
+		{audit.AuditActionCurfew, audit.AuditOutcomeDenied}, // Thursday 15:00 minor → not playable
 		{audit.AuditActionChargeCheck, audit.AuditOutcomeAllowed},
 		{audit.AuditActionPlaytimeReport, audit.AuditOutcomeOK},
 	}
@@ -555,7 +555,7 @@ func TestRealName_AuditEventsThroughChain_Redaction(t *testing.T) {
 			t.Errorf("事件[%d] TraceID = %q, want 32-hex", i, e.TraceID)
 		}
 	}
-	// 玩家侧三事件同账号;S2S 上报账号来自请求体。
+	// the three player-side events share one account; the S2S-reported account comes from the request body.
 	for i := 0; i < 2; i++ {
 		if events[i].AccountID == "" || events[i].AccountID != events[0].AccountID {
 			t.Errorf("事件[%d] 账号 %q 与事件[0] %q 不一致", i, events[i].AccountID, events[0].AccountID)
@@ -565,7 +565,7 @@ func TestRealName_AuditEventsThroughChain_Redaction(t *testing.T) {
 		t.Errorf("S2S 事件账号 = %q, want acc_e2e", events[3].AccountID)
 	}
 
-	// 红线:身份输入经真实请求体进出后,事件序列化形状仍不含姓名/证件号/指纹。
+	// red line: after identity input traverses a real request body, the events' serialized shape still contains no name/ID number/fingerprint.
 	encoded, err := json.Marshal(events)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -577,10 +577,10 @@ func TestRealName_AuditEventsThroughChain_Redaction(t *testing.T) {
 	}
 }
 
-// 批次 65 F33 直写半边 e2e:HTTPSink 作为生产类型经完整装配面(registry →
-// capability → provider → 审计接缝)产出,SIEM 摄取端(此处测试 HTTP 服务器)
-// 收到事件 POST 与 Bearer 凭证;网关不持有任何存储。红线同上一测:身份输入
-// 经真实请求体进出后仍不进事件体。单测(audit_test.go)直调 sink,本测补装配路径实证。
+// Batch 65 F33 direct-write half e2e: HTTPSink, as a production type, emits through the full assembly face (registry →
+// capability → provider → audit seam); the SIEM ingestion endpoint (a test HTTP server here)
+// receives the event POSTs with Bearer credentials; the gateway holds no storage. Red line as in the previous test: identity input
+// traverses a real request body and still never enters the event body. Unit tests (audit_test.go) call the sink directly; this test adds proof over the assembly path.
 func TestRealName_AuditHTTPSinkThroughChain(t *testing.T) {
 	type siemCapture struct {
 		mu       sync.Mutex
@@ -629,7 +629,7 @@ func TestRealName_AuditHTTPSinkThroughChain(t *testing.T) {
 
 	cap_.mu.Lock()
 	defer cap_.mu.Unlock()
-	// status 为纯读,不留痕。
+	// status is a pure read and leaves no audit trail.
 	if len(cap_.actions) != 2 || cap_.actions[0] != audit.AuditActionVerify ||
 		cap_.actions[1] != audit.AuditActionChargeCheck {
 		t.Fatalf("SIEM 收到事件 = %v", cap_.actions)
@@ -644,12 +644,12 @@ func TestRealName_AuditHTTPSinkThroughChain(t *testing.T) {
 	}
 }
 
-// 批次 66 F33 续:审计事件面是「同契约可换」的行为面之一——两实现(warden 自建
-// / warden-alt 托管)经同一共享接缝(gateway/audit)产出同一事件序列。切换
-// Provider 不得静默丢合规留痕(否则接入方为合规切到 warden-alt 即失举证面)。
+// Batch 66 F33 continued: the audit event face is one of the "same contract, swappable" behavioural faces — both implementations
+// (warden self-built / warden-alt hosted) produce the same event sequence through the one shared seam (gateway/audit). Switching
+// providers must not silently drop compliance audit trails (otherwise an integrator switching to warden-alt for compliance would lose the evidentiary face).
 func TestRealName_AuditParity_BothImplementations(t *testing.T) {
-	// 未成年链路:verify → curfew(denied) → charge-check(allowed) →
-	// playtime-report(ok);status 纯读不留痕。
+	// minor chain: verify → curfew (denied) → charge-check (allowed) →
+	// playtime-report (ok); status is a pure read and leaves no audit trail.
 	auditTrail := func(t *testing.T, mode int) []audit.AuditEvent {
 		t.Helper()
 		sink := &captureAudit{}
@@ -708,7 +708,7 @@ func TestRealName_AuditParity_BothImplementations(t *testing.T) {
 	}
 }
 
-// hex32 32 位小写 hex(primitives.md「TraceID」口径)。
+// hex32 is 32 lowercase hex chars (primitives.md "TraceID" semantics).
 func hex32(s string) bool {
 	if len(s) != 32 {
 		return false

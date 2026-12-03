@@ -1,8 +1,8 @@
-// L3 Adapter:令牌安全存储(layers.md L3「存储」——非明文 PlayerPrefs)。
-// AES-256-CBC + HMAC-SHA256(encrypt-then-MAC),密钥经 PBKDF2-SHA256 从
-// 设备标识 + gameId 派生,密文 base64 落 PlayerPrefs。
-// 威胁模型:静态混淆级(防明文落盘);硬件级安全(Keychain/Keystore)经 ITokenStore
-// 换实现即可,L2 不变。
+// L3 Adapter: secure token storage (layers.md L3 "Storage" -- not plaintext PlayerPrefs).
+// AES-256-CBC + HMAC-SHA256 (encrypt-then-MAC); the key is derived via PBKDF2-SHA256 from
+// the device identifier + gameId, and the ciphertext is stored base64 in PlayerPrefs.
+// Threat model: obfuscation at rest (prevents plaintext on disk); hardware-grade security
+// (Keychain/Keystore) only needs swapping the ITokenStore implementation, L2 stays unchanged.
 using System;
 using System.Security.Cryptography;
 using System.Text;
@@ -48,7 +48,7 @@ namespace Courier.Adapter
             }
             catch (Exception)
             {
-                // 不可解(换设备/换密钥/被篡改):按无会话处理并清残骸,让 L2 走重新登录。
+                // Undecryptable (device/key changed or tampered): treat as no session, clear the residue, and let L2 go through re-login.
                 Clear();
                 return null;
             }
@@ -71,7 +71,7 @@ namespace Courier.Adapter
             PlayerPrefs.Save();
         }
 
-        // 格式:base64(iv(16) || ciphertext || hmac(32))。
+        // Format: base64(iv(16) || ciphertext || hmac(32)).
         string Encrypt(string plaintext)
         {
             var iv = new byte[16];
@@ -115,7 +115,7 @@ namespace Courier.Adapter
             Buffer.BlockCopy(data, iv.Length, ciphertext, 0, ciphertext.Length);
             Buffer.BlockCopy(data, iv.Length + ciphertext.Length, mac, 0, mac.Length);
 
-            // 先验 MAC(encrypt-then-MAC):密文不可信前不进解密器。
+            // Verify the MAC first (encrypt-then-MAC): the ciphertext does not reach the decryptor until proven trusted.
             var expected = ComputeMac(iv, ciphertext);
             if (!FixedTimeEquals(expected, mac))
             {

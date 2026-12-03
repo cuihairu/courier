@@ -19,7 +19,7 @@ func TestNewUUIDv7(t *testing.T) {
 		}
 		seen[id] = true
 	}
-	// version 与 variant 位
+	// version and variant bits
 	id := newUUIDv7(now)
 	if id[14] != '7' {
 		t.Fatalf("version nibble = %q, 期望 7", id[14])
@@ -27,7 +27,7 @@ func TestNewUUIDv7(t *testing.T) {
 	if id[19] != '8' && id[19] != '9' && id[19] != 'a' && id[19] != 'b' {
 		t.Fatalf("variant nibble = %q, 期望 8/9/a/b", id[19])
 	}
-	// 时间有序(毫秒前缀随时间推进)
+	// time ordered (the millisecond prefix advances with time)
 	later := newUUIDv7(now.Add(2 * time.Millisecond))
 	if later <= id {
 		t.Fatalf("uuidv7 应时间有序: %q !> %q", later, id)

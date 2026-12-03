@@ -1,7 +1,7 @@
-// 批次 8(M3)网关级验收:改远程配置 → 命中条件的客户端热生效(config.updated
-// 5s 内广播 → 重拉生效)、未命中客户端内容不受影响;维护开启 → 新会话一律
-// 503 APP_MAINTENANCE,/v1/app/* 与 /healthz 照常,已建立的推送流不断。
-// 装配与 cmd/gateway/main.go 同构(account + chirp + scribe,维护门包入口)。
+// Batch 8 (M3) gateway-level acceptance: editing remote config hot-applies to clients matching the condition (config.updated
+// broadcast within 5s -> re-pull applies it), while non-matching clients see no content change; maintenance on -> new sessions all get
+// 503 APP_MAINTENANCE, /v1/app/* and /healthz keep working, established push streams stay connected.
+// Assembly is isomorphic to cmd/gateway/main.go (account + chirp + scribe, maintenance gate wrapping the entry).
 package e2e
 
 import (
@@ -24,7 +24,7 @@ import (
 	"github.com/cuihairu/courier/gateway/routing"
 )
 
-// m3Harness M3 装配:scribe(config/app)+ chirp 推送 + 维护门。
+// m3Harness is the M3 assembly: scribe (config/app) + chirp push + the maintenance gate.
 type m3Harness struct {
 	srv    *httptest.Server
 	scribe *scribe.AppProvider
@@ -54,7 +54,7 @@ func newM3Harness(t *testing.T) *m3Harness {
 	return &m3Harness{srv: srv, scribe: scribeP}
 }
 
-// login 游客登录取 token(deviceId 区分客户端)。
+// login logs in as a guest to get a token (deviceId distinguishes clients).
 func (h *m3Harness) login(t *testing.T, deviceId string) string {
 	t.Helper()
 	body := `{"deviceId":"` + deviceId + `","platform":"linux"}`
@@ -85,7 +85,7 @@ func (h *m3Harness) scopeHeaders(r *http.Request) {
 	r.Header.Set("X-Courier-Env", "prod")
 }
 
-// openM3Stream 开 SSE 流(Bearer + scope),返回事件通道(解析同 m2)。
+// openM3Stream opens the SSE stream (Bearer + scope), returns an event channel (parsing as in m2).
 func (h *m3Harness) openM3Stream(t *testing.T, token string) (<-chan sseEvent, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -127,7 +127,7 @@ func (h *m3Harness) openM3Stream(t *testing.T, token string) (<-chan sseEvent, c
 	return events, cancel
 }
 
-// getConfig 拉配置投影。
+// getConfig pulls the config projection.
 func (h *m3Harness) getConfig(t *testing.T, token, query string) (int64, map[string]any) {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/v1/app/config"+query, nil)
@@ -154,7 +154,7 @@ func (h *m3Harness) getConfig(t *testing.T, token, query string) (int64, map[str
 	return out.Data.ConfigVersion, out.Data.Items
 }
 
-// getJSON 匿名 GET(维护/版本/环境端点),返回状态码与解析后的 data。
+// getJSON does an anonymous GET (maintenance/version/env endpoints), returning status code and the parsed data.
 func (h *m3Harness) getJSON(t *testing.T, path string, out any) int {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+path, nil)
@@ -174,7 +174,7 @@ func (h *m3Harness) getJSON(t *testing.T, path string, out any) int {
 	return resp.StatusCode
 }
 
-// errorCode 读失败信封的 error.code。
+// errorCode reads error.code from a failure envelope.
 func errorCode(t *testing.T, resp *http.Response) string {
 	t.Helper()
 	var env struct {
@@ -188,12 +188,12 @@ func errorCode(t *testing.T, resp *http.Response) string {
 	return env.Error.Code
 }
 
-// TestM3ConfigHotEffect 验收:改远程配置 → 命中客户端热生效、未命中不受影响。
+// TestM3ConfigHotEffect acceptance: editing remote config -> hot-applies to matching clients, non-matching ones unaffected.
 func TestM3ConfigHotEffect(t *testing.T) {
 	h := newM3Harness(t)
 	token := h.login(t, "e2e-ios")
 
-	// v1:无门槛键 + iOS 条件键。
+	// v1: no gate keys + one iOS-conditioned key.
 	if _, err := h.scribe.Publish([]scribe.Entry{
 		{Key: "shop_switch", Value: false},
 		{Key: "ios_banner", Value: "summer_a", Conditions: []scribe.Condition{
@@ -212,11 +212,11 @@ func TestM3ConfigHotEffect(t *testing.T) {
 		t.Fatalf("android 不应命中 ios_banner: %v", androidItems)
 	}
 
-	// v1 之后才开流:首个 config.updated 必属 v2(热生效验收不混入历史事件)。
+	// open the stream only after v1: the first config.updated must belong to v2 (keeps historical events out of the hot-effect acceptance).
 	events, cancel := h.openM3Stream(t, token)
 	defer cancel()
 
-	// v2:只改 iOS 条件键的值。
+	// v2: only change the iOS-conditioned key's value.
 	if _, err := h.scribe.Publish([]scribe.Entry{
 		{Key: "shop_switch", Value: false},
 		{Key: "ios_banner", Value: "summer_b", Conditions: []scribe.Condition{
@@ -226,7 +226,7 @@ func TestM3ConfigHotEffect(t *testing.T) {
 		t.Fatalf("publish v2: %v", err)
 	}
 
-	// 热生效:config.updated 5s 内广播,只带 version。
+	// hot effect: config.updated broadcast within 5s, carrying only the version.
 	ev := awaitEvent(t, events, "config.updated")
 	var data struct {
 		ConfigVersion int64 `json:"configVersion"`
@@ -235,12 +235,12 @@ func TestM3ConfigHotEffect(t *testing.T) {
 		t.Fatalf("config.updated data = %q", ev.Data)
 	}
 
-	// 命中客户端重拉热生效。
+	// the matching client re-pulls and it hot-applies.
 	v, iosItems = h.getConfig(t, token, "?platform=ios")
 	if v != 2 || iosItems["ios_banner"] != "summer_b" {
 		t.Fatalf("ios v2 = %d %v(应热生效)", v, iosItems)
 	}
-	// 未命中客户端:内容与 v1 完全一致(version 全局前进,items 不变)。
+	// the non-matching client: content identical to v1 (version advances globally, items unchanged).
 	v2, androidItems2 := h.getConfig(t, androidToken, "?platform=android")
 	if v2 != 2 {
 		t.Fatalf("android v2 = %d, want 2(全局 version 前进)", v2)
@@ -250,17 +250,17 @@ func TestM3ConfigHotEffect(t *testing.T) {
 	}
 }
 
-// TestM3MaintenanceBlocksNewSessions 验收:维护开启 → 新会话 503 APP_MAINTENANCE;
-// 本域端点与探活照常;恢复后放行。
+// TestM3MaintenanceBlocksNewSessions acceptance: maintenance on -> new sessions get 503 APP_MAINTENANCE;
+// this domain's endpoints and the liveness probe keep working; after recovery they let traffic through.
 func TestM3MaintenanceBlocksNewSessions(t *testing.T) {
 	h := newM3Harness(t)
-	token := h.login(t, "e2e-m3") // 维护前登录(已建立会话)
+	token := h.login(t, "e2e-m3") // login before maintenance (the session is already established)
 
-	// 维护开启(带预计恢复时间)。
+	// maintenance on (with an expected recovery time).
 	recAt := time.Date(2026, 10, 10, 2, 0, 0, 0, time.UTC)
 	h.scribe.SetMaintenance(scribe.MaintenanceState{InMaintenance: true, EstimatedRecoveryAt: &recAt})
 
-	// 新会话(登录)→ 503 APP_MAINTENANCE。
+	// new session (login) -> 503 APP_MAINTENANCE.
 	req, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/v1/identity/guest", strings.NewReader(`{"deviceId":"e2e-new"}`))
 	h.scopeHeaders(req)
 	resp, err := http.DefaultClient.Do(req)
@@ -275,7 +275,7 @@ func TestM3MaintenanceBlocksNewSessions(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// 维护中本域端点与探活照常(否则客户端无从得知恢复)。
+	// during maintenance this domain's endpoints and the liveness probe keep working (otherwise clients could never learn of recovery).
 	var maint struct {
 		Data struct {
 			InMaintenance       bool    `json:"inMaintenance"`
@@ -292,19 +292,19 @@ func TestM3MaintenanceBlocksNewSessions(t *testing.T) {
 		t.Fatalf("healthz: %d", code)
 	}
 
-	// 维护中:配置端点在本域白名单内,已认证客户端仍可拉。
+	// during maintenance: the config endpoint is inside this domain's whitelist, authenticated clients can still pull.
 	if v, _ := h.getConfig(t, token, ""); v != 0 {
 		t.Fatalf("config in maintenance: v=%d(应可用)", v)
 	}
 
-	// 维护关闭 → 新会话恢复。
+	// maintenance off -> new sessions work again.
 	h.scribe.SetMaintenance(scribe.MaintenanceState{})
 	if tok := h.login(t, "e2e-new2"); tok == "" {
 		t.Fatal("恢复后登录失败")
 	}
 }
 
-// TestM3MaintenanceKeepsEstablishedStream 已建立的推送流不受维护影响(不强制踢出)。
+// TestM3MaintenanceKeepsEstablishedStream: established push streams are unaffected by maintenance (not forcefully kicked).
 func TestM3MaintenanceKeepsEstablishedStream(t *testing.T) {
 	h := newM3Harness(t)
 	token := h.login(t, "e2e-stream")
@@ -313,7 +313,7 @@ func TestM3MaintenanceKeepsEstablishedStream(t *testing.T) {
 
 	h.scribe.SetMaintenance(scribe.MaintenanceState{InMaintenance: true})
 
-	// 已建立流上仍收到 config.updated(踢出会收不到)。
+	// config.updated still arrives on the established stream (a kick would cut it off).
 	if _, err := h.scribe.Publish([]scribe.Entry{{Key: "k", Value: 1}}); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
@@ -322,7 +322,7 @@ func TestM3MaintenanceKeepsEstablishedStream(t *testing.T) {
 		t.Fatalf("event data = %q", ev.Data)
 	}
 
-	// 但新开流被维护门拦(503,非 401/200)。
+	// but a newly opened stream is blocked by the maintenance gate (503, not 401/200).
 	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/v1/messages/stream", nil)
 	h.scopeHeaders(req)
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -336,7 +336,7 @@ func TestM3MaintenanceKeepsEstablishedStream(t *testing.T) {
 	}
 }
 
-// TestM3AppEndpoints version/maintenance/environment 经网关全链。
+// TestM3AppEndpoints covers version/maintenance/environment through the full gateway chain.
 func TestM3AppEndpoints(t *testing.T) {
 	h := newM3Harness(t)
 	h.scribe.SetVersion(scribe.VersionInfo{
@@ -367,15 +367,15 @@ func TestM3AppEndpoints(t *testing.T) {
 	}
 }
 
-// TestM3BrandingHotSwitch 验收:品牌配置变更 → branding.updated 广播 → 重拉热切换;
-// 品牌端点匿名可达(登录页就要显示品牌)。
+// TestM3BrandingHotSwitch acceptance: a branding config change -> branding.updated broadcast -> re-pull hot-switches;
+// the branding endpoint is reachable anonymously (the login page already needs the branding).
 func TestM3BrandingHotSwitch(t *testing.T) {
 	h := newM3Harness(t)
 	token := h.login(t, "e2e-brand")
 	events, cancel := h.openM3Stream(t, token)
 	defer cancel()
 
-	// 匿名(无 Bearer)可达,初始为空物料 + version 0。
+	// reachable anonymously (no Bearer), initially empty assets + version 0.
 	req, _ := http.NewRequest(http.MethodGet, h.srv.URL+"/v1/app/branding", nil)
 	h.scopeHeaders(req)
 	resp, err := http.DefaultClient.Do(req)
@@ -393,7 +393,7 @@ func TestM3BrandingHotSwitch(t *testing.T) {
 		t.Fatalf("initial branding = %v", initial.Data)
 	}
 
-	// 管理面变更 → 事件 + 重拉热切换。
+	// admin-plane change -> event + re-pull hot-switches.
 	if _, err := h.scribe.SetBranding([]byte(
 		`{"companyName":"示例互娱","theme":{"primaryColor":"#4C8DFF"}}`)); err != nil {
 		t.Fatalf("set branding: %v", err)

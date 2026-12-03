@@ -1,5 +1,5 @@
-// M2 公告域客户端(契约 announcement.md:玩家侧只读投影)。
-// 列表/详情经 ApiClient(scope 头、Bearer、信封、重试全部归 L2)。
+// M2 announcement-domain client (contract announcement.md: read-only projection for players).
+// List/detail go through ApiClient (scope header, Bearer, envelope and retry all belong to L2).
 using System.Threading;
 using System.Threading.Tasks;
 using Courier.Core;
@@ -18,15 +18,15 @@ namespace Courier.Service
             _defaultLanguage = defaultLanguage;
         }
 
-        /// <summary>可见公告列表(分页;limit 默认 20 最大 100,游标回传 nextCursor)。</summary>
+        /// <summary>List of visible announcements (paged; limit defaults to 20 and maxes at 100, cursor echoed back as nextCursor).</summary>
         public Task<PageDto<AnnouncementDto>> ListAsync(int limit, string cursor,
             CancellationToken ct)
         {
             return ListAsync(limit, cursor, null, ct);
         }
 
-        /// <summary>可见公告列表(v1.1 定向):query 缺省维度不过滤;详情被过滤出局
-        /// → typed ANNOUNCEMENT_NOT_FOUND。</summary>
+        /// <summary>List of visible announcements (v1.1 targeting): omitted query dimensions are not filtered; a detail
+        /// filtered out -> typed ANNOUNCEMENT_NOT_FOUND.</summary>
         public async Task<PageDto<AnnouncementDto>> ListAsync(int limit, string cursor,
             AnnouncementQuery query, CancellationToken ct)
         {
@@ -39,8 +39,8 @@ namespace Courier.Service
             {
                 path += query.ToQueryString();
             }
-            // F76 多语内容:配置 locale 自动附带 language(仅列表);显式 query.Language 覆写,
-            // 配置缺省不附带(与 v1 行为一致)。行内 language 元数据不参与匹配。
+            // F76 multilingual content: a configured locale is attached automatically as language (list only); an explicit
+            // query.Language overrides it, and no configured locale attaches nothing (v1 behavior). Row language metadata does not match.
             if (string.IsNullOrEmpty(query?.Language) && !string.IsNullOrEmpty(_defaultLanguage))
             {
                 path += "&language=" + _defaultLanguage;
@@ -50,7 +50,7 @@ namespace Courier.Service
             return Json.Deserialize<PageDto<AnnouncementDto>>(json);
         }
 
-        /// <summary>公告详情;不可见/不存在 → typed ANNOUNCEMENT_NOT_FOUND(404,不重试)。</summary>
+        /// <summary>Announcement detail; invisible/absent -> typed ANNOUNCEMENT_NOT_FOUND (404, no retry).</summary>
         public async Task<AnnouncementDto> GetAsync(string announcementId, CancellationToken ct)
         {
             var json = await _api.SendAsync("GET", Prefix + "/" + announcementId, null, true, ct)

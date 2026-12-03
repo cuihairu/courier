@@ -1,17 +1,17 @@
-# M3/M4/M5 服务域单测(cocos service2.test.ts 同构):app/config/branding/player/
-# assistant/payment/realname(含 consent v1.1)的 wire 形状、501 降级语义(data:null)、
-# typed 错误、缓存判据。运行(从仓库根):
+# M3/M4/M5 service-domain unit tests (isomorphic to cocos service2.test.ts): the wire shapes of app/config/branding/player/
+# assistant/payment/realname (including consent v1.1), 501 degradation semantics (data:null),
+# typed errors, cache criteria. Run (from the repo root):
 #   godot --headless --path sdks/godot --script tests/test_service2.gd
 extends SceneTree
 
 var failed: int = 0
-# GDScript 语义:Callable 弱引用目标(client 被回收则 token_provider 失效,
-# Bearer 预检即失败)。用例帧经此持活当前 client(与接入方持 CourierClient 同构)。
+# GDScript semantics: Callable weak-reference target (if the client is reclaimed, token_provider goes dead and the
+# Bearer pre-check fails). The test-case frame keeps the current client alive through this (isomorphic to an integrator holding a CourierClient).
 var _client: CourierClient
 
 
 class FakeTransport extends CourierTransport:
-	# 脚本化假传输:记录请求,按队列回放响应;每次 send 让出一帧。
+	# Scripted fake transport: records requests, replays responses from a queue; each send yields one frame.
 	var tree: SceneTree
 	var requests: Array = []
 	var queue: Array = []
@@ -71,7 +71,7 @@ func new_services(transport: FakeTransport) -> CourierServices:
 	return CourierServices.new(_client)
 
 
-# ---- App 域(匿名可,501 → data:null) ----
+# ---- App domain (anonymous allowed, 501 -> data:null) ----
 
 func t_app_anonymous_501() -> void:
 	var transport := FakeTransport.new(self)
@@ -86,7 +86,7 @@ func t_app_anonymous_501() -> void:
 	check(bool(version["data"]["forceUpdate"]) == false, "forceUpdate 应解析")
 
 	transport.enqueue(501, disabled_body())
-	transport.enqueue(501, disabled_body())  # 每端点一份(非 retryable,单次)
+	transport.enqueue(501, disabled_body())  # one per endpoint (non-retryable, a single attempt)
 	var m: Dictionary = await svc.app.check_maintenance()
 	var e: Dictionary = await svc.app.get_environment()
 	check(bool(m.get("ok", true)) and m["data"] == null, "维护查询 501 应 data:null")
@@ -103,7 +103,7 @@ func t_app_maintenance_typed() -> void:
 	check(int(r.get("error", {}).get("http", 0)) == 503, "http 应 503")
 
 
-# ---- Config 域(缓存 + 重拉判据 + 501 → 空结果) ----
+# ---- Config domain (caching + refetch criteria + 501 -> empty result) ----
 
 func t_config_cache() -> void:
 	var transport := FakeTransport.new(self)
@@ -130,7 +130,7 @@ func t_config_cache() -> void:
 	check(int(svc.config.cached_config["configVersion"]) == 7, "失败应沿用缓存")
 
 
-# ---- Branding 域(匿名,501 → data:null,version 判据) ----
+# ---- Branding domain (anonymous, 501 -> data:null, version criterion) ----
 
 func t_branding() -> void:
 	var transport := FakeTransport.new(self)
@@ -151,7 +151,7 @@ func t_branding() -> void:
 	check(bool(off.get("ok", true)) and off["data"] == null, "501 应 data:null(UI 全默认)")
 
 
-# ---- Player 域 ----
+# ---- Player domain ----
 
 func t_player() -> void:
 	var transport := FakeTransport.new(self)
@@ -173,7 +173,7 @@ func t_player() -> void:
 	check(bool(off.get("ok", true)) and off["data"] == null, "501 应 data:null(隐藏档案 UI)")
 
 
-# ---- Assistant 域 ----
+# ---- Assistant domain ----
 
 func t_assistant() -> void:
 	var transport := FakeTransport.new(self)
@@ -198,7 +198,7 @@ func t_assistant() -> void:
 	check(bool(off.get("ok", true)) and off["data"] == null, "501 应 data:null(隐藏入口)")
 
 
-# ---- Payment 域 ----
+# ---- Payment domain ----
 
 func t_payment_flow() -> void:
 	var transport := FakeTransport.new(self)
@@ -236,7 +236,7 @@ func t_payment_typed() -> void:
 	check(bool(off.get("ok", true)) and off["data"] == null, "501 应 data:null(隐藏商城)")
 
 
-# ---- RealName 域 ----
+# ---- RealName domain ----
 
 func t_realname() -> void:
 	var transport := FakeTransport.new(self)
@@ -266,13 +266,13 @@ func t_realname() -> void:
 	check(bool(off.get("ok", true)) and off["data"] == null, "501 应 data:null(隐藏实名 UI)")
 
 
-# ---- RealName.Consent 域(v1.1,F31) ----
+# ---- RealName.Consent domain (v1.1, F31) ----
 
 func t_realname_consent() -> void:
 	var transport := FakeTransport.new(self)
 	var svc := await new_services(transport)
 
-	# 申报即判定:响应 data = 同意状态(六态原样下发,SDK 不推断)。
+	# Declaration is the verdict: the response data is the consent state (the six states are sent down verbatim, the SDK does not infer).
 	transport.enqueue(200, success('{"state":"PENDING_PARENT","declaredAt":"t1"}'))
 	var declared: Dictionary = await svc.realname.consent.declare_age("2015-06-20")
 
@@ -293,7 +293,7 @@ func t_realname_consent() -> void:
 	check(not status_r["data"].has("revokedAt") and not status_r["data"].has("requestExpiresAt"),
 			"非对应态字段缺省即缺键")
 
-	# VPC 请求:空体;回执 requestId + requestExpiresAt(PENDING_PARENT 期间幂等)。
+	# VPC request: empty body; the receipt carries requestId + requestExpiresAt (idempotent while PENDING_PARENT).
 	transport.enqueue(200, success('{"requestId":"req_1","requestExpiresAt":"exp"}'))
 	var vpc: Dictionary = await svc.realname.consent.request_parent_consent()
 	check(str(transport.requests[3]["url"]) == "https://api.example.com/v1/realname/consent/parent-consent/request",
@@ -302,13 +302,13 @@ func t_realname_consent() -> void:
 	check(str(vpc["data"]["requestId"]) == "req_1", "requestId 应回传")
 	check(str(vpc["data"]["requestExpiresAt"]) == "exp", "到期点应回传")
 
-	# 501 → data:null(隐藏年龄门 UI,不进报错路径)。
+	# 501 -> data:null (hides the age-gate UI, never enters the error path).
 	transport.enqueue(501, disabled_body())
 	var consent_off: Dictionary = await svc.realname.consent.status()
 	check(bool(consent_off.get("ok", true)) and consent_off["data"] == null,
 			"501 应 data:null(隐藏年龄门 UI)")
 
-	# 非降级错误照常 typed(不吞,同实名域 v1)。
+	# Non-degradation errors are still typed (never swallowed, same as the realname domain v1).
 	transport.enqueue(400, '{"error":{"code":"COMMON_INVALID_ARGUMENT","message":"bad birthDate","retryable":false}}')
 	var bad: Dictionary = await svc.realname.consent.declare_age("bad")
 	check(not bool(bad.get("ok", true)) and err_code(bad) == "CommonInvalidArgument",
@@ -316,13 +316,13 @@ func t_realname_consent() -> void:
 	check(int(bad.get("error", {}).get("http", 0)) == 400, "http 应 400")
 
 
-# ---- Mail 域(F62,契约 mail.md Frozen v1):列表/详情/领取附件 + 501 降级 ----
+# ---- Mail domain (F62, contract mail.md Frozen v1): list/detail/claim attachment + 501 degradation ----
 
 func t_mail() -> void:
 	var transport := FakeTransport.new(self)
 	var svc := await new_services(transport)
 
-	# 列表(个人+全量,最新在前)。
+	# List (personal + broadcast, newest first).
 	transport.enqueue(200, success('{"items":[{"id":"mail_1","title":"t","body":"b"}],"nextCursor":null}'))
 	var page: Dictionary = await svc.mail.list(20)
 	check(str(transport.requests[1]["method"]) == "GET", "列表应 GET")
@@ -330,7 +330,7 @@ func t_mail() -> void:
 			"列表 URL 不符:" + str(transport.requests[1]["url"]))
 	check(bool(page["data"]["items"][0]["id"] == "mail_1"), "列表项应解析")
 
-	# 详情(经 get_mail;不得覆盖原生 Object.get)。
+	# Detail (via get_mail; the native Object.get must never be shadowed).
 	transport.enqueue(200, success('{"id":"mail_1","title":"t","body":"b"}'))
 	var detail: Dictionary = await svc.mail.get_mail("mail_1")
 	check(str(transport.requests[2]["url"]) == "https://api.example.com/v1/mail/mail_1",
@@ -338,7 +338,7 @@ func t_mail() -> void:
 	check(bool(detail.get("ok", true)) and str(detail["data"]["id"]) == "mail_1",
 			"详情应解析")
 
-	# 领取附件(幂等)。
+	# Claim attachment (idempotent).
 	transport.enqueue(200, success('{"id":"mail_1","title":"t","body":"b","claimed":true}'))
 	var claimed: Dictionary = await svc.mail.claim("mail_1")
 	check(str(transport.requests[3]["method"]) == "POST", "领取应 POST")
@@ -346,7 +346,7 @@ func t_mail() -> void:
 			"领取 URL 不符:" + str(transport.requests[3]["url"]))
 	check(bool(claimed["data"]["claimed"]) == true, "领取应回传")
 
-	# 501 → data:null(能力未接,隐藏邮件入口)。
+	# 501 -> data:null (capability not wired, hides the mail entry).
 	transport.enqueue(501, disabled_body())
 	var off: Dictionary = await svc.mail.list(20)
 	check(bool(off.get("ok", true)) and off["data"] == null, "邮件 501 应 data:null")

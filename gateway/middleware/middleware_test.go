@@ -17,7 +17,7 @@ import (
 
 var traceIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// getJSON 发请求并解析响应信封字段。
+// getJSON sends a request and parses the response envelope fields.
 type resp struct {
 	status    int
 	body      []byte
@@ -86,15 +86,15 @@ func TestChainOrder(t *testing.T) {
 	})
 
 	t.Run("限流先于 scope:桶空 + 缺 scope → 429", func(t *testing.T) {
-		// 独立 limiter(burst=2),避免与其它子测试共享令牌桶。
+		// dedicated limiter (burst=2) to avoid sharing the token bucket with other subtests.
 		limited := Chain(NewRateLimiter(60, 2))(ok)
-		for i := 0; i < 2; i++ { // 消耗完 burst=2
+		for i := 0; i < 2; i++ { // consume the burst=2
 			got := do(t, limited, scopeReq("/v1/app/"))
 			if got.status != http.StatusNoContent {
 				t.Fatalf("第 %d 次请求 status = %d, 期望 204", i+1, got.status)
 			}
 		}
-		bare := httptest.NewRequest(http.MethodGet, "/v1/app/", nil) // 无 scope
+		bare := httptest.NewRequest(http.MethodGet, "/v1/app/", nil) // no scope
 		got := do(t, limited, bare)
 		if got.status != http.StatusTooManyRequests || got.errCode != "RATE_LIMITED" || !got.retryable {
 			t.Fatalf("status=%d code=%s retryable=%v, 期望 429 RATE_LIMITED retryable=true",
@@ -176,7 +176,7 @@ func TestTraceEchoesRequestID(t *testing.T) {
 		t.Fatalf("X-Request-Id = %q, 期望原样回传", got)
 	}
 
-	// 未携带时不伪造回传
+	// do not fake the echo when the client did not send one
 	rec2 := httptest.NewRecorder()
 	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/", nil))
 	if got := rec2.Header().Get("X-Request-Id"); got != "" {
@@ -198,7 +198,7 @@ func TestPruneRemovesIdleBuckets(t *testing.T) {
 		t.Fatalf("prune 后 stale=%v fresh=%v, want false/true", hasStale, hasFresh)
 	}
 
-	// 触发路径:满表(maxBuckets)时 Allow 先清退再进新桶,不拒流。
+	// trigger path: with the table full (maxBuckets), Allow prunes first before admitting a new bucket, so it never rejects traffic.
 	l2 := NewRateLimiter(60, 60)
 	l2.mu.Lock()
 	for i := 0; i < maxBuckets; i++ {
@@ -225,24 +225,24 @@ func TestMaxBody(t *testing.T) {
 		}
 		_, _ = w.Write(b)
 	}))
-	// 超限:读取时报 *http.MaxBytesError,业务侧得以及时 400
+	// over limit: the read surfaces *http.MaxBytesError so the business side can return 400 in time
 	r := httptest.NewRequest(http.MethodPost, "/v1/x", strings.NewReader(strings.Repeat("x", 64)))
 	out := do(t, h, r)
 	if out.status != http.StatusBadRequest || !strings.Contains(string(out.body), "too large") {
 		t.Fatalf("超限 body: status=%d body=%q, 期望 400 too large", out.status, out.body)
 	}
-	// 未超限原样放行
+	// under limit: passes through untouched
 	r2 := httptest.NewRequest(http.MethodPost, "/v1/x", strings.NewReader("ok"))
 	out2 := do(t, h, r2)
 	if out2.status != http.StatusOK || string(out2.body) != "ok" {
 		t.Fatalf("合法 body: status=%d body=%q", out2.status, out2.body)
 	}
-	// GET 无 body 零影响
+	// GET without body: zero effect
 	out3 := do(t, h, httptest.NewRequest(http.MethodGet, "/v1/x", nil))
 	if out3.status != http.StatusOK {
 		t.Fatalf("GET: status=%d body=%q", out3.status, out3.body)
 	}
-	// limit<=0 = 不限制
+	// limit<=0 = unlimited
 	h0 := MaxBody(0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		_, _ = w.Write(b)
@@ -253,8 +253,8 @@ func TestMaxBody(t *testing.T) {
 	}
 }
 
-// TestRateLimiterBoundedBuckets 审核整改(2026-10-18 表一#4):全活跃桶持续
-// 新增时,桶数必须封顶(prune 清不掉活跃桶 → 淘汰最久未活跃者)。
+// TestRateLimiterBoundedBuckets is the audit remediation (2026-10-18 table 1 item #4): while every bucket stays active,
+// the bucket count must still be capped (prune cannot clear active buckets → evict the least recently active one).
 func TestRateLimiterBoundedBuckets(t *testing.T) {
 	l := NewRateLimiter(1_000_000, 10)
 	for i := 0; i < maxBuckets+200; i++ {
@@ -266,7 +266,7 @@ func TestRateLimiterBoundedBuckets(t *testing.T) {
 	if n != maxBuckets {
 		t.Fatalf("桶数 %d, 期望封顶 %d", n, maxBuckets)
 	}
-	// 再来一波,上限依然成立(淘汰可持续)
+	// another wave: the cap still holds (eviction is sustainable)
 	for i := 0; i < 500; i++ {
 		l.Allow(fmt.Sprintf("11.%d.%d.%d", i>>8&0xff, i&0xff, i%251))
 	}

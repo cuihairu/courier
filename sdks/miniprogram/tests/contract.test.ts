@@ -1,5 +1,5 @@
-// 契约测试骨架:错误枚举/DTO 与 fixture 对齐断言(node:test,零依赖)。
-// 运行:node --test tests/contract.test.ts(Node ≥ 23.6,原生 TS 直接跑)
+// Contract test skeleton: error enum / DTO assertions aligned with the fixtures (node:test, zero dependencies).
+// Run: node --test tests/contract.test.ts (Node >= 23.6, native TS runs directly)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

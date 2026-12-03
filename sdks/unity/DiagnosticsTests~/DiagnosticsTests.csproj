@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- 批次 8 diagnostics 可选包纯逻辑单测:dotnet test,不依赖 Unity 运行时。
-       被测源码 = Core(Runtime 去 Adapter)+ Diagnostics 包全量;本地极简 FakeTransport
-       (诊断直发端点不经 CourierClient/网关,不共享 CoreTests~/Fakes.cs)。 -->
+  <!-- Batch 8 diagnostics optional-package pure-logic unit tests: dotnet test, no Unity runtime dependency.
+       Sources under test = Core (Runtime minus Adapter) + the full Diagnostics package; a local minimal FakeTransport
+       (diagnostics post straight to the endpoint without CourierClient/gateway, so it does not share CoreTests~/Fakes.cs). -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>

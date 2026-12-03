@@ -1,6 +1,6 @@
-// Package auth 网关认证:凭证 → 身份(M1,批次 3)。
+// Package auth is gateway authentication: credentials → identity (M1, batch 3).
 //
-// 职责:校验 access token / 游客凭证,向请求上下文注入身份;
-// 边界:注册/登录业务经 AccountProvider 接入(providers/),scope 校验见 scope/、middleware/,
-// 契约在 docs/contract/auth.md 冻结后在此实现。批次 2 仅立目录。
+// Responsibility: validate the access token / guest credentials and inject the identity into the request context;
+// boundary: registration/login go through AccountProvider (providers/), scope validation lives in scope/ and middleware/,
+// implemented here once the contract in docs/contract/auth.md is frozen; batch 2 only created the directory.
 package auth

@@ -1,7 +1,7 @@
-// 批次 10(M5)网关级验收:支付全链——服务端定价下单(只收 skuId)、渠道回调
-// HMAC 签名面(签名即认证,伪造/错钥/篡改一律 403)、CREATED→PAID→DELIVERED
-// 状态机、回调幂等不二次发货、发货失败停 PAID 经管理面对账恢复、风控前置拒绝。
-// 装配与 cmd/gateway/main.go 同构(account + teller)。
+// Batch 10 (M5) gateway-level acceptance: the full payment chain — server-priced order creation (only skuId accepted),
+// channel callback HMAC signature surface (the signature is the authentication: forged / wrong key / tampered all 403), CREATED→PAID→DELIVERED
+// state machine, idempotent callbacks without double delivery, delivery failure stuck at PAID recovered via admin-plane reconciliation, risk-control pre-check rejection.
+// Assembly is isomorphic to cmd/gateway/main.go (account + teller).
 package e2e
 
 import (
@@ -29,7 +29,7 @@ import (
 
 const m5ChannelSecret = "e2e_pay_secret"
 
-// m5Harness M5 装配:teller(payments)+ account。
+// m5Harness is the M5 assembly: teller (payments) + account.
 type m5Harness struct {
 	srv      *httptest.Server
 	teller   *teller.PaymentsProvider
@@ -74,7 +74,7 @@ func newM5Harness(t *testing.T, deliver func(teller.Delivery) error, risk func(s
 	return h
 }
 
-// login 游客登录取 token(复用 M4 同构链路)。
+// login performs guest login for a token (reusing the M4-isomorphic chain).
 func (h *m5Harness) login(t *testing.T, deviceId string) string {
 	t.Helper()
 	body := `{"deviceId":"` + deviceId + `","platform":"linux"}`
@@ -101,13 +101,13 @@ func (h *m5Harness) login(t *testing.T, deviceId string) string {
 	return out.Data.AccessToken
 }
 
-// m5Do 带 Bearer + scope 的 JSON 请求。
+// m5Do sends a JSON request with Bearer + scope.
 func (h *m5Harness) m5Do(t *testing.T, token, method, path, body string) (int, string) {
 	t.Helper()
 	return h.rawDo(t, token, method, path, body, nil)
 }
 
-// rawDo 不带 Bearer 的裸请求(S2S 回调走渠道签名,不走 Bearer 链)。
+// rawDo sends a bare request without Bearer (S2S callbacks use the channel signature, not the Bearer chain).
 func (h *m5Harness) rawDo(t *testing.T, token, method, path, body string, hdr map[string]string) (int, string) {
 	t.Helper()
 	req, _ := http.NewRequest(method, h.srv.URL+path, strings.NewReader(body))
@@ -128,14 +128,14 @@ func (h *m5Harness) rawDo(t *testing.T, token, method, path, body string, hdr ma
 	return resp.StatusCode, string(b)
 }
 
-// m5Sign 按契约算法签名:X-Payment-Signature = hex HMAC-SHA256(secret, rawBody)。
+// m5Sign signs per the contract algorithm: X-Payment-Signature = hex HMAC-SHA256(secret, rawBody).
 func m5Sign(secret string, body string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(body))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// m5CreateOrder 买家下单,返回订单 id。
+// m5CreateOrder places a buyer order and returns the order id.
 func m5CreateOrder(t *testing.T, h *m5Harness, token, skuID string) string {
 	t.Helper()
 	code, body := h.m5Do(t, token, http.MethodPost, "/v1/payments/orders", `{"skuId":"`+skuID+`"}`)
@@ -162,11 +162,11 @@ func TestM5PaymentFullChain(t *testing.T) {
 	buyer := h.login(t, "m5-buyer")
 	other := h.login(t, "m5-other")
 
-	// 管理面登记价格表(接入方定义 SKU;服务端定价事实来源)。
+	// admin-plane price table registration (the integrator defines SKUs; source of truth for server-side pricing).
 	h.teller.AddSku("sku_gem_60", "com.demo.gem60", "DIRECT_PURCHASE", 600, "CNY")
 	h.teller.AddSku("sku_pass", "com.demo.pass", "GAME_WALLET", 3000, "CNY")
 
-	// 可购 SKU 列表:价格表投影,登记序。
+	// purchasable SKU list: a projection of the price table in registration order.
 	code, body := h.m5Do(t, buyer, http.MethodGet, "/v1/payments/skus", "")
 	if code != http.StatusOK {
 		t.Fatalf("skus: %d %s", code, body)
@@ -188,7 +188,7 @@ func TestM5PaymentFullChain(t *testing.T) {
 		t.Fatalf("sku 投影 = %s", body)
 	}
 
-	// 下单:服务端定价(请求体只有 skuId)→ CREATED + payToken(仅下单响应)。
+	// order creation: server-priced (request body only skuId) → CREATED + payToken (order-creation response only).
 	code, body = h.m5Do(t, buyer, http.MethodPost, "/v1/payments/orders", `{"skuId":"sku_gem_60"}`)
 	if code != http.StatusOK {
 		t.Fatalf("order: %d %s", code, body)
@@ -208,26 +208,26 @@ func TestM5PaymentFullChain(t *testing.T) {
 	if created.Data.AmountCents != 600 || created.Data.PayToken == "" {
 		t.Fatalf("下单快照(应含服务端定价与 payToken) = %s", body)
 	}
-	// 客户端伪造价格字段不生效(服务端只认 skuId)。
+	// client-forged price fields have no effect (the server only trusts skuId).
 	code, body = h.m5Do(t, buyer, http.MethodPost, "/v1/payments/orders",
 		`{"skuId":"sku_gem_60","amountCents":1}`)
 	if code != http.StatusOK || !strings.Contains(body, `"amountCents":600`) {
 		t.Fatalf("伪造价格应被忽略: %d %s", code, body)
 	}
 
-	// 未知 SKU → 404 PAYMENT_SKU_NOT_FOUND。
+	// unknown SKU → 404 PAYMENT_SKU_NOT_FOUND.
 	code, body = h.m5Do(t, buyer, http.MethodPost, "/v1/payments/orders", `{"skuId":"sku_nope"}`)
 	if code != http.StatusNotFound || !strings.Contains(body, "PAYMENT_SKU_NOT_FOUND") {
 		t.Fatalf("未知 sku: %d %s", code, body)
 	}
 
-	// 归属红线:他人查单 → 404 PAYMENT_ORDER_NOT_FOUND,不泄露存在性。
+	// ownership red line: another player's order lookup → 404 PAYMENT_ORDER_NOT_FOUND, no existence leak.
 	code, body = h.m5Do(t, other, http.MethodGet, "/v1/payments/orders/"+orderID, "")
 	if code != http.StatusNotFound || !strings.Contains(body, "PAYMENT_ORDER_NOT_FOUND") {
 		t.Fatalf("他人查单: %d %s", code, body)
 	}
 
-	// 渠道回调(签名即认证)→ PAID → DELIVERED;发货指令含服务端定价事实。
+	// channel callback (signature is the authentication) → PAID → DELIVERED; the delivery instruction carries the server-priced fact.
 	cbBody := `{"orderId":"` + orderID + `","paidAt":"2026-10-09T12:00:01Z"}`
 	code, body = h.rawDo(t, "", http.MethodPost, "/v1/payments/callback", cbBody,
 		map[string]string{"X-Payment-Signature": m5Sign(m5ChannelSecret, cbBody)})
@@ -242,21 +242,21 @@ func TestM5PaymentFullChain(t *testing.T) {
 		t.Fatalf("发货指令 = %+v", h.delivers)
 	}
 
-	// 发货感知 = 轮询:详情 DELIVERED,详情/列表均不再下发 payToken。
+	// delivery awareness = polling: detail DELIVERED; neither detail nor list hands out payToken any more.
 	code, body = h.m5Do(t, buyer, http.MethodGet, "/v1/payments/orders/"+orderID, "")
 	if code != http.StatusOK || !strings.Contains(body, `"status":"DELIVERED"`) ||
 		strings.Contains(body, "payToken") {
 		t.Fatalf("详情 = %d %s", code, body)
 	}
 
-	// 重复回调:幂等受理 200,不二次发货(契约红线 3)。
+	// duplicate callback: idempotent 200 acceptance, no second delivery (contract red line 3).
 	code, body = h.rawDo(t, "", http.MethodPost, "/v1/payments/callback", cbBody,
 		map[string]string{"X-Payment-Signature": m5Sign(m5ChannelSecret, cbBody)})
 	if code != http.StatusOK || len(h.delivers) != 1 {
 		t.Fatalf("重复回调: %d 发货数 %d body=%s", code, len(h.delivers), body)
 	}
 
-	// 我的订单列表:本人可见,updatedAt 倒序,无 payToken。
+	// my-orders list: visible to the owner only, updatedAt descending, no payToken.
 	code, body = h.m5Do(t, buyer, http.MethodGet, "/v1/payments/orders", "")
 	if code != http.StatusOK || strings.Contains(body, "payToken") {
 		t.Fatalf("列表 = %d %s", code, body)
@@ -271,7 +271,7 @@ func TestM5PaymentFullChain(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &list); err != nil {
 		t.Fatalf("list decode: %v", err)
 	}
-	if len(list.Data.Items) != 2 { // 正常单 + 伪造价格单;未知 sku 被拒不入列
+	if len(list.Data.Items) != 2 { // the normal order + the forged-price order; the unknown sku was rejected and not listed
 		t.Fatalf("列表项 = %d body=%s", len(list.Data.Items), body)
 	}
 }
@@ -298,7 +298,7 @@ func TestM5PaymentSignatureRejected(t *testing.T) {
 		if code != http.StatusForbidden || !strings.Contains(body, "PAYMENT_INVALID_SIGNATURE") {
 			t.Fatalf("%s: %d %s", tc.name, code, body)
 		}
-		// 订单停 CREATED:伪造回调不能推进状态。
+		// the order stays CREATED: a forged callback cannot advance the state.
 		code, body = h.m5Do(t, buyer, http.MethodGet, "/v1/payments/orders/"+orderID, "")
 		if !strings.Contains(body, `"status":"CREATED"`) {
 			t.Fatalf("%s 后状态应停 CREATED: %s", tc.name, body)
@@ -321,7 +321,7 @@ func TestM5DeliverFailReconcile(t *testing.T) {
 	h.teller.AddSku("sku_gem_60", "com.demo.gem60", "DIRECT_PURCHASE", 600, "CNY")
 	orderID := m5CreateOrder(t, h, buyer, "sku_gem_60")
 
-	// 回调受理 200,但发货失败:订单停 PAID 不丢单(契约红线 6)。
+	// callback accepted with 200 but delivery fails: the order stays PAID without being lost (contract red line 6).
 	cbBody := `{"orderId":"` + orderID + `"}`
 	code, body := h.rawDo(t, "", http.MethodPost, "/v1/payments/callback", cbBody,
 		map[string]string{"X-Payment-Signature": m5Sign(m5ChannelSecret, cbBody)})
@@ -329,7 +329,7 @@ func TestM5DeliverFailReconcile(t *testing.T) {
 		t.Fatalf("断单回调 = %d %s", code, body)
 	}
 
-	// 管理面对账:停 PAID 订单重发 → DELIVERED(断单可对账恢复)。
+	// admin-plane reconciliation: re-delivering a PAID-stuck order → DELIVERED (a broken order is recoverable via reconciliation).
 	fail = false
 	attempted, delivered := h.teller.Reconcile()
 	if attempted != 1 || delivered != 1 {
@@ -356,7 +356,7 @@ func TestM5RiskRejectAndUnknownCallbackOrder(t *testing.T) {
 	h.teller.AddSku("sku_gem_60", "com.demo.gem60", "DIRECT_PURCHASE", 600, "CNY")
 	h.teller.AddSku("sku_pass", "com.demo.pass", "GAME_WALLET", 3000, "CNY")
 
-	// 风控前置拒绝:大额 SKU → 403 PAYMENT_RISK_REJECTED,订单不落库。
+	// risk-control pre-check rejection: large-amount SKU → 403 PAYMENT_RISK_REJECTED, the order is not persisted.
 	code, body := h.m5Do(t, buyer, http.MethodPost, "/v1/payments/orders", `{"skuId":"sku_pass"}`)
 	if code != http.StatusForbidden || !strings.Contains(body, "PAYMENT_RISK_REJECTED") {
 		t.Fatalf("风控拒绝: %d %s", code, body)
@@ -366,10 +366,10 @@ func TestM5RiskRejectAndUnknownCallbackOrder(t *testing.T) {
 		t.Fatalf("被拒订单不应入列: %s", body)
 	}
 
-	// 小额 SKU 正常下单(风控不拦)。
+	// small-amount SKU orders normally (risk control does not block).
 	m5CreateOrder(t, h, buyer, "sku_gem_60")
 
-	// 回调指向不存在订单 → 404 PAYMENT_ORDER_NOT_FOUND(签名正确仍 404)。
+	// callback pointing at a missing order → 404 PAYMENT_ORDER_NOT_FOUND (still 404 with a correct signature).
 	cbBody := `{"orderId":"order_missing","paidAt":"2026-10-09T12:00:01Z"}`
 	code, body = h.rawDo(t, "", http.MethodPost, "/v1/payments/callback", cbBody,
 		map[string]string{"X-Payment-Signature": m5Sign(m5ChannelSecret, cbBody)})
@@ -378,13 +378,13 @@ func TestM5RiskRejectAndUnknownCallbackOrder(t *testing.T) {
 	}
 }
 
-// m5SseEvent SSE 单事件(帧解析,同 m2 形状)。
+// m5SseEvent is one SSE event (frame parsing, same shape as m2).
 type m5SseEvent struct {
 	Type string
 	Data string
 }
 
-// m5OpenStream 打开 SSE 流;返回事件通道。
+// m5OpenStream opens the SSE stream; returns the event channel.
 func (h *m5Harness) m5OpenStream(t *testing.T, token string) (<-chan m5SseEvent, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -425,7 +425,7 @@ func (h *m5Harness) m5OpenStream(t *testing.T, token string) (<-chan m5SseEvent,
 	return events, cancel
 }
 
-// m5AwaitEvent 等指定类型事件(5s 上限)。
+// m5AwaitEvent waits for an event of the given type (5s cap).
 func m5AwaitEvent(t *testing.T, events <-chan m5SseEvent, typ string) m5SseEvent {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
@@ -444,7 +444,7 @@ func m5AwaitEvent(t *testing.T, events <-chan m5SseEvent, typ string) m5SseEvent
 	}
 }
 
-// m5AwaitQuiet 静默窗断言:窗口内不得出现指定类型事件(负向:伪造不推送)。
+// m5AwaitQuiet is the quiet-window assertion: no event of the given type may appear within the window (negative: a forged callback pushes nothing).
 func m5AwaitQuiet(t *testing.T, events <-chan m5SseEvent, typ string) {
 	t.Helper()
 	deadline := time.After(600 * time.Millisecond)
@@ -463,8 +463,8 @@ func m5AwaitQuiet(t *testing.T, events <-chan m5SseEvent, typ string) {
 	}
 }
 
-// TestM5PushEvents v1.1 验收:paid/delivered 经 SSE 送达(载荷只含 orderId);
-// 伪造回调不推送;断单只发 paid,对账恢复补发 delivered。
+// TestM5PushEvents is the v1.1 acceptance: paid/delivered arrive over SSE (payload contains only orderId);
+// a forged callback pushes nothing; a broken order only pushes paid, and reconciliation recovery re-pushes delivered.
 func TestM5PushEvents(t *testing.T) {
 	fail := true
 	h := newM5Harness(t, func(teller.Delivery) error {
@@ -479,12 +479,12 @@ func TestM5PushEvents(t *testing.T) {
 
 	h.teller.AddSku("sku_gem_60", "com.demo.gem60", "DIRECT_PURCHASE", 600, "CNY")
 
-	// 全链:下单 → 签名回调 → paid + delivered 先后送达。
+	// full chain: order → signed callback → paid + delivered arriving in order.
 	orderID := m5CreateOrder(t, h, buyer, "sku_gem_60")
 	cbBody := `{"orderId":"` + orderID + `","paidAt":"2026-10-09T12:00:01Z"}`
 
-	// 断单场景先行:发货失败,回调只推 paid。
-	// (改用第二笔订单走全链,本笔先验证断单推送语义。)
+	// broken-order scenario first: delivery fails, the callback only pushes paid.
+	// (a second order runs the full chain; this one verifies the broken-order push semantics first.)
 	failOrder := m5CreateOrder(t, h, buyer, "sku_gem_60")
 	failBody := `{"orderId":"` + failOrder + `"}`
 	code, body := h.rawDo(t, "", http.MethodPost, "/v1/payments/callback", failBody,
@@ -499,9 +499,9 @@ func TestM5PushEvents(t *testing.T) {
 	if strings.Contains(paidEv.Data, "amountCents") || strings.Contains(paidEv.Data, "sku") {
 		t.Fatalf("paid 载荷不应含业务字段(广播): %s", paidEv.Data)
 	}
-	m5AwaitQuiet(t, events, "payment.delivered") // 断单不发 delivered
+	m5AwaitQuiet(t, events, "payment.delivered") // a broken order pushes no delivered
 
-	// 对账恢复 → delivered 补发。
+	// reconciliation recovery → delivered is re-pushed.
 	fail = false
 	if attempted, delivered := h.teller.Reconcile(); attempted != 1 || delivered != 1 {
 		t.Fatalf("Reconcile = (%d,%d)", attempted, delivered)
@@ -511,7 +511,7 @@ func TestM5PushEvents(t *testing.T) {
 		t.Fatalf("delivered 载荷 = %s", delivEv.Data)
 	}
 
-	// 正常全链(paid+delivered)+ 幂等重复回调不重发。
+	// normal full chain (paid+delivered) + idempotent duplicate callback without re-push.
 	cbBody = `{"orderId":"` + orderID + `","paidAt":"2026-10-09T12:00:02Z"}`
 	code, body = h.rawDo(t, "", http.MethodPost, "/v1/payments/callback", cbBody,
 		map[string]string{"X-Payment-Signature": m5Sign(m5ChannelSecret, cbBody)})
@@ -522,9 +522,9 @@ func TestM5PushEvents(t *testing.T) {
 	m5AwaitEvent(t, events, "payment.delivered")
 	_, _ = h.rawDo(t, "", http.MethodPost, "/v1/payments/callback", cbBody,
 		map[string]string{"X-Payment-Signature": m5Sign(m5ChannelSecret, cbBody)})
-	m5AwaitQuiet(t, events, "payment.paid") // 幂等受理不重发
+	m5AwaitQuiet(t, events, "payment.paid") // idempotent acceptance does not re-push
 
-	// 伪造签名:不推送(订单状态不变,无事件帧)。
+	// forged signature: no push (order state unchanged, no event frame).
 	forgeBody := `{"orderId":"` + orderID + `"}`
 	_, _ = h.rawDo(t, "", http.MethodPost, "/v1/payments/callback", forgeBody,
 		map[string]string{"X-Payment-Signature": m5Sign("attacker", forgeBody)})

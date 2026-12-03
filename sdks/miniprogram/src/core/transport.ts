@@ -1,6 +1,6 @@
-// L2 Core 传输抽象(unity ITransport 同构):平台各自实现,SDK 其余部分零平台引用。
-// Cocos Creator / 小程序 / Node 各自换 Transport 实现;FetchTransport 为默认
-// (运行时须有 WHATWG fetch:Cocos 3.x web/原生 JSB、微信基础库 2.10+ 均可)。
+// L2 Core transport abstraction (isomorphic with unity ITransport): each platform implements its own; the
+// rest of the SDK holds zero platform references. Cocos Creator / miniprogram / Node swap in Transport
+// implementations; FetchTransport is the default (requires WHATWG fetch: Cocos 3.x web/native JSB, WeChat base lib 2.10+).
 
 export interface TransportRequest {
   readonly method: string;
@@ -22,7 +22,7 @@ export interface Transport {
 
 const defaultTimeoutMs = 10000;
 
-/** fetch 适配(默认实现);超时经 AbortSignal,网络失败统一抛 TypeError 形态异常。 */
+/** fetch adapter (the default implementation); timeouts via AbortSignal, network failures uniformly thrown as TypeError-shaped errors. */
 export class FetchTransport implements Transport {
   private readonly fetchImpl: typeof fetch;
 
@@ -41,7 +41,7 @@ export class FetchTransport implements Transport {
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
-      // 网络失败/超时归一为 TransportError(ApiClient 映射 COMMON_UNAVAILABLE 重试)。
+      // Network failure/timeout is normalized into TransportError (ApiClient maps it to COMMON_UNAVAILABLE and retries).
       throw new TransportError(e instanceof Error ? e.message : String(e));
     }
     const headers: Record<string, string> = {};

@@ -97,9 +97,9 @@ type Provider struct {
 	mu      sync.RWMutex
 	journal []journalEvent
 
-	// inflight 按邮件登记交付中的信号量:claimHook 在锁外执行期间,同邮件
-	// 并发领取在此等待、定局后重查——与原锁内执行的外部可观察行为一致;
-	// 钩子本身零锁,可安全回调本 Provider(审核 2026-11-12 P1)。
+	// inflight per-mail delivery-in-progress semaphore: while claimHook runs outside the lock, concurrent claims of
+	// the same mail wait here and re-check once the outcome settles — externally identical to the original in-lock
+	// execution; the hook itself takes no lock and may safely call back into this Provider (audit 2026-11-12 P1).
 	inflight map[string]chan struct{}
 }
 
@@ -174,7 +174,7 @@ func (p *Provider) route(w http.ResponseWriter, r *http.Request) {
 		aggregation.CodeNotFound, "no route for "+r.URL.Path)
 }
 
-// snapshot 重放账本 → 投影(所有者索引 + 已领集合)。
+// snapshot replays the journal into a projection (owner filter + visibility).
 func (p *Provider) snapshot(accountID string, now time.Time) []mailDTO {
 	var mails []Mail
 	for _, e := range p.journal {
@@ -190,8 +190,8 @@ func (p *Provider) snapshot(accountID string, now time.Time) []mailDTO {
 		}
 		mails = append(mails, m)
 	}
-	// 契约 mail.md: createdAt 为列表排序键(最新在前);同毫秒内按 ID 升序作全序,
-	// 使键集游标(primitives.md 不透明)下翻页稳定。
+	// contract mail.md: createdAt is the list sort key (newest first); within the same millisecond, ascending IDs form a
+	// total order, keeping pagination stable under keyset cursors (opaque per primitives.md).
 	sort.Slice(mails, func(i, j int) bool {
 		if !mails[i].CreatedAt.Equal(mails[j].CreatedAt) {
 			return mails[i].CreatedAt.After(mails[j].CreatedAt)
@@ -217,10 +217,10 @@ func (p *Provider) handleList(w http.ResponseWriter, r *http.Request) {
 	p.mu.RUnlock()
 	start := 0
 	if anchor.id != "" {
-		start = len(items) // 锚点失效 → 空页(与既有 croupieralt 越界同形)。
+		start = len(items) // anchor invalidated → empty page (same shape as the existing croupieralt out-of-range).
 		for i, it := range items {
 			if it.ID == anchor.id {
-				// 快照仅含 DTO;按创建毫秒比较需还原。锚点以 ID+毫秒匹配。
+				// the snapshot holds DTOs only; creation-ms comparison needs a round-trip. The anchor matches on ID+ms.
 				if anchor.ms != -1 && createdAtMs(it.CreatedAt) == anchor.ms {
 					start = i + 1
 					break
@@ -254,11 +254,11 @@ func (p *Provider) handleDetail(w http.ResponseWriter, r *http.Request, id strin
 		aggregation.CodeMailNotFound, "mail not found")
 }
 
-// handleClaim 领取(一次性发放,同账号同邮件重复 = 同结果)。
-// claimHook 在锁外执行(审核 2026-11-12 P1:原实现持 p.mu 调接入方代码,
-// 钩子回调本 Provider 即自锁死锁)。同邮件并发领取经 inflight 信号串行化:
-// 后到者等待交付定局后整轮重查——先到成功则幂等返回、先到失败由后到者
-// 接手,与原锁内执行的外部可观察行为一致。
+// handleClaim claim (one-shot fulfillment; the same account repeating the same mail = the same result).
+// claimHook runs outside the lock (audit 2026-11-12 P1: the original implementation held p.mu while calling
+// integrator code, so a hook calling back into this Provider self-deadlocked). Concurrent claims of the same mail
+// are serialized by the inflight signal: later arrivals wait for the delivery to settle, then re-check the whole
+// round — same externally observable behavior as the original in-lock execution.
 func (p *Provider) handleClaim(w http.ResponseWriter, r *http.Request, id string) {
 	account, _ := auth.FromContext(r.Context())
 	for {
@@ -277,7 +277,7 @@ func (p *Provider) handleClaim(w http.ResponseWriter, r *http.Request, id string
 				aggregation.CodeMailNotFound, "mail not found")
 			return
 		}
-		snap := *found // 快照锁内捕获:响应值不随钩子期间新事件漂移
+		snap := *found // snapshot captured inside the lock: the response value does not drift with events appended during the hook
 		repeated := false
 		for _, e := range p.journal {
 			if e.Kind == "claim" && e.Mail.ID == id && e.Account == account.AccountID {
@@ -291,7 +291,7 @@ func (p *Provider) handleClaim(w http.ResponseWriter, r *http.Request, id string
 			return
 		}
 		if f, busy := p.inflight[id]; busy {
-			// 同邮件交付进行中:等定局后重查(钩子在锁外执行期间)。
+			// delivery of the same mail in progress: wait for it to settle, then re-check (while the hook runs outside the lock).
 			p.mu.Unlock()
 			<-f
 			continue
@@ -365,12 +365,12 @@ func createdAtMs(s string) int64 {
 	return t.UnixMilli()
 }
 
-// encodeCursor 锚点编码:`<毫秒>|<ID>`(wire 不透明,契约 primitives.md)。
+// encodeCursor anchor encoding: `<ms>|<ID>` (opaque on the wire, contract primitives.md).
 func encodeCursor(it mailDTO) string {
 	return strconv.FormatInt(createdAtMs(it.CreatedAt), 10) + "|" + it.ID
 }
 
-// decodeCursor 锚点解码:格式非法 → COMMON_INVALID_ARGUMENT。
+// decodeCursor anchor decoding: illegal format → COMMON_INVALID_ARGUMENT.
 func decodeCursor(v string) (cursorAnchor, error) {
 	i := strings.Index(v, "|")
 	if i <= 0 || i == len(v)-1 {
@@ -414,7 +414,7 @@ func errInvalid(msg string) error    { return invalidError(msg) }
 func newUUIDv7(t time.Time) string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		// crypto/rand 不可用属致命环境问题;退化为零基仍保形状。
+		// crypto/rand being unavailable is a fatal environment problem; degrade to a zero base while keeping the shape.
 		for i := range b {
 			b[i] = 0
 		}

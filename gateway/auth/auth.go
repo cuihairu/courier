@@ -1,7 +1,7 @@
-// Package auth 网关认证:凭证 → 身份注入(M1,契约 docs/contract/auth.md)。
+// Package auth is gateway authentication: credentials → identity injection (M1, contract docs/contract/auth.md).
 //
-// 职责:校验 access token,向请求上下文注入身份;边界:注册/登录业务经
-// AccountProvider 接入(providers/account),会话验证逻辑见 session 包。
+// Responsibility: validate the access token and inject the identity into the request context;
+// boundary: registration/login go through AccountProvider (providers/account), session verification lives in the session package.
 package auth
 
 import (
@@ -14,16 +14,16 @@ import (
 	"github.com/cuihairu/courier/gateway/middleware"
 )
 
-// Identity 已认证身份(会话维度,见 auth.md「数据模型:sessions」)。
+// Identity is an authenticated identity (session-scoped, see auth.md "data model: sessions").
 type Identity struct {
 	AccountID string
 	SessionID string
-	DeviceID  string // 可空:未绑定设备的会话
+	DeviceID  string // optional: sessions not bound to a device
 	GameID    string
 	Env       string
 }
 
-// 认证失败哨兵(错误码冻结于 docs/contract/errors.md;RequireAuth 按此映射信封)。
+// Authentication failure sentinels (error codes frozen in docs/contract/errors.md; RequireAuth maps envelopes from them).
 var (
 	ErrUnauthenticated    = errors.New("auth: missing or malformed credentials")
 	ErrInvalidCredentials = errors.New("auth: invalid credentials")
@@ -31,17 +31,17 @@ var (
 	ErrTokenRevoked       = errors.New("auth: token revoked")
 	ErrScopeMismatch      = errors.New("auth: token scope mismatch")
 	ErrAccountDisabled    = errors.New("auth: account disabled")
-	ErrAccountPendingDel  = errors.New("auth: account pending delete") // auth.md v1.1 注销宽限期
-	ErrDeleteTokenInvalid = errors.New("auth: invalid delete token")   // auth.md v1.1 撤销 token 无效
+	ErrAccountPendingDel  = errors.New("auth: account pending delete") // auth.md v1.1 deletion grace period
+	ErrDeleteTokenInvalid = errors.New("auth: invalid delete token")   // auth.md v1.1 revocation token invalid
 )
 
-// Verifier access token 验证抽象;由会话实现方(session 包 + 存储方)提供。
-// 实现读取 ctx 中的 scope(scope 中间件在链上先于 auth)做绑定比对。
+// Verifier is the access token validation abstraction; provided by the session implementation (session package + storage side).
+// Implementations read the scope from ctx (the scope middleware precedes auth on the chain) to do the binding comparison.
 type Verifier interface {
 	Verify(ctx context.Context, accessToken string) (Identity, error)
 }
 
-// BearerToken 提取 Authorization: Bearer <token>;缺失/格式错返回 false。
+// BearerToken extracts Authorization: Bearer <token>; false when missing or malformed.
 func BearerToken(r *http.Request) (string, bool) {
 	h := r.Header.Get("Authorization")
 	const prefix = "Bearer "
@@ -55,10 +55,10 @@ func BearerToken(r *http.Request) (string, bool) {
 	return token, true
 }
 
-// RequireAuth 认证中间件:Bearer token → Verifier → 身份注入 ctx。
-// 失败按冻结码写结构化错误:无/格式错 → COMMON_UNAUTHENTICATED;
-// 过期 → AUTH_TOKEN_EXPIRED;吊销 → AUTH_TOKEN_REVOKED;无效 →
-// AUTH_INVALID_CREDENTIALS;scope 不符 → SCOPE_MISMATCH;账号禁用 → AUTH_ACCOUNT_DISABLED。
+// RequireAuth is the authentication middleware: Bearer token → Verifier → identity injected into ctx.
+// On failure it writes a structured error with the frozen code: missing/malformed → COMMON_UNAUTHENTICATED;
+// expired → AUTH_TOKEN_EXPIRED; revoked → AUTH_TOKEN_REVOKED; invalid → AUTH_INVALID_CREDENTIALS;
+// scope mismatch → SCOPE_MISMATCH; account disabled → AUTH_ACCOUNT_DISABLED.
 func RequireAuth(v Verifier) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -100,12 +100,12 @@ func codeFor(err error) string {
 
 type ctxKey struct{}
 
-// WithIdentity 把身份注入请求上下文。
+// WithIdentity injects the identity into the request context.
 func WithIdentity(ctx context.Context, id Identity) context.Context {
 	return context.WithValue(ctx, ctxKey{}, id)
 }
 
-// FromContext 读取身份;未认证返回 false。
+// FromContext reads the identity; false when unauthenticated.
 func FromContext(ctx context.Context) (Identity, bool) {
 	id, ok := ctx.Value(ctxKey{}).(Identity)
 	return id, ok

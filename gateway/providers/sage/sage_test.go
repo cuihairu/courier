@@ -1,4 +1,4 @@
-// sage 单元测试:检索命中/未命中语义、条目原样快照、校验、fail-closed、路由形状。
+// sage unit tests: retrieval hit/miss semantics, verbatim entry snapshot, validation, fail-closed, routing shape.
 package sage
 
 import (
@@ -55,7 +55,7 @@ func TestQueryHit_ReturnsSnapshotVerbatim(t *testing.T) {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	// 命中:matched=true + suggestTransfer=false + answer 原样
+	// hit: matched=true + suggestTransfer=false + verbatim answer
 	if !strings.Contains(body, `"matched":true`) || !strings.Contains(body, `"suggestTransfer":false`) {
 		t.Fatalf("hit flags = %s", body)
 	}
@@ -98,9 +98,9 @@ func TestQueryEmptyKB_AlwaysMiss(t *testing.T) {
 
 func TestQueryScoring_QuestionBeatsAnswer(t *testing.T) {
 	p := newP()
-	// 两条都含「活动」;问题命中应优于答案命中。
-	p.AddEntry("活动怎么参加", "见公告", []string{"活动"}) // 问题含活动 → 3 分
-	p.AddEntry("充值比例", "活动期间双倍", nil)           // 答案含活动 → 1 分
+	// Both entries contain the campaign term; a question hit should outrank an answer hit.
+	p.AddEntry("活动怎么参加", "见公告", []string{"活动"}) // question contains the campaign term → 3 points
+	p.AddEntry("充值比例", "活动期间双倍", nil)           // answer contains the campaign term → 1 point
 
 	rec := call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"活动"}`)
 	body := rec.Body.String()
@@ -113,10 +113,10 @@ func TestQueryStats_HitRateCountable(t *testing.T) {
 	p := newP()
 	p.AddEntry("怎么充值", "商店-充值页", []string{"充值"})
 
-	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"怎么充值"}`)  // 命中
-	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"怎么充值?"}`) // 命中
-	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"天气如何"}`)  // 未命中
-	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"  "}`)    // 参数错不计
+	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"怎么充值"}`)  // hit
+	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"怎么充值?"}`) // hit
+	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"天气如何"}`)  // miss
+	call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"  "}`)    // bad parameter, not counted
 
 	q, h := p.QueryStats()
 	if q != 3 || h != 2 {
@@ -139,12 +139,12 @@ func TestQueryTrimAndValidation(t *testing.T) {
 	bad("超 500 字", `{"text":"`+strings.Repeat("字", 501)+`"}`)
 	bad("非 JSON", `oops`)
 
-	// 修剪首尾:两侧空白不参与判定。
+	// Trim both ends: surrounding whitespace does not participate in matching.
 	rec := call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"  q  "}`)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"matched":true`) {
 		t.Fatalf("trim = %d %s", rec.Code, rec.Body.String())
 	}
-	// 边界 500 字合法。
+	// 500 chars at the boundary is legal.
 	rec = call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"`+strings.Repeat("字", 500)+`"}`)
 	if rec.Code != 200 {
 		t.Fatalf("500 字应合法: %d", rec.Code)
@@ -152,7 +152,7 @@ func TestQueryTrimAndValidation(t *testing.T) {
 }
 
 func TestFailClosedWithoutAuth(t *testing.T) {
-	p := New(Options{}) // 未注入 RequireAuth:fail-closed
+	p := New(Options{}) // RequireAuth not injected: fail-closed
 	if rec := call(t, p, http.MethodPost, "/v1/assistant/query", `{"text":"q"}`); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401(fail-closed)", rec.Code)
 	}

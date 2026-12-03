@@ -1,6 +1,6 @@
-// warden 验收:自建核验语义(状态/幂等/未成年判定)、curfew 窗口、分龄限额、
-// S2S 上报幂等、HTTP 投影(verify/status/curfew/charge-check/playtime-report)。
-// 对齐 docs/contract/realname.md Frozen v1。
+// warden acceptance: self-hosted verification semantics (status/idempotency/minor decision), curfew windows, per-age-band limits,
+// idempotent S2S reporting, and the HTTP projection (verify/status/curfew/charge-check/playtime-report).
+// Aligned with docs/contract/realname.md Frozen v1.
 package warden
 
 import (
@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	adultID = "110101199001011234" // 1990 出生 → 成年
-	minorID = "110101201506201234" // 2015 出生 → 未成年(<18 @2026)
-	under8  = "110101202201011234" // 2022 出生 → <8 岁禁充
+	adultID = "110101199001011234" // born 1990 → adult
+	minorID = "110101201506201234" // born 2015 → minor (<18 @2026)
+	under8  = "110101202201011234" // born 2022 → under 8, top-ups forbidden
 )
 
 type envelope struct {
@@ -52,7 +52,7 @@ func do(t *testing.T, h http.Handler, req *http.Request) (int, envelope) {
 	return rec.Code, env
 }
 
-// newAuthW 测试认证中间件:固定账号 acc_1(模拟 auth.RequireAuth 已完成注入)。
+// newAuthW test auth middleware: fixed account acc_1 (simulating auth.RequireAuth having injected).
 func newAuthW(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(w, r.WithContext(auth.WithIdentity(r.Context(),
@@ -62,7 +62,7 @@ func newAuthW(next http.Handler) http.Handler {
 
 func fixedClock(t time.Time) func() time.Time { return func() time.Time { return t } }
 
-// 2026-10-08 是周四:未成年不可玩,下一窗口周五 20:00。
+// 2026-10-08 is a Thursday: a minor cannot play; the next window is Friday 20:00.
 var nowThursday = time.Date(2026, 10, 8, 15, 0, 0, 0, time.UTC)
 
 func newWarden(clock func() time.Time, s2s string) *Warden {
@@ -140,7 +140,7 @@ func TestVerifyIdempotent_AlreadyVerified(t *testing.T) {
 	w := newWarden(fixedClock(nowThursday), "")
 	post(t, w, "/v1/realname/verify", "player",
 		`{"name":"张三","idNumber":"`+adultID+`"}`)
-	// 换身份重复提交:不重验,返回既有判定。
+	// Resubmitting with a different identity: no re-verification, the existing verdict is returned.
 	_, env := post(t, w, "/v1/realname/verify", "player",
 		`{"name":"王五","idNumber":"110101199501012345"}`)
 	var got struct {
@@ -180,7 +180,7 @@ func TestCurfewAdult_AlwaysPlayable(t *testing.T) {
 }
 
 func TestCurfewMinor_OutOfWindow_BlockedWithNextWindow(t *testing.T) {
-	w := newWarden(fixedClock(nowThursday), "") // 周四 15:00
+	w := newWarden(fixedClock(nowThursday), "") // Thursday 15:00
 	post(t, w, "/v1/realname/verify", "player",
 		`{"name":"李四","idNumber":"`+minorID+`"}`)
 	_, env := get(t, w, "/v1/realname/curfew", "player")
@@ -194,16 +194,16 @@ func TestCurfewMinor_OutOfWindow_BlockedWithNextWindow(t *testing.T) {
 	if got.Playable || got.NextWindowAt == nil {
 		t.Fatalf("got %+v, want playable=false + nextWindowAt", got)
 	}
-	if *got.NextWindowAt != "2026-10-09T20:00:00.000Z" { // 周五 20:00
+	if *got.NextWindowAt != "2026-10-09T20:00:00.000Z" { // Friday 20:00
 		t.Errorf("nextWindowAt = %q, want 2026-10-09T20:00:00.000Z(周五窗口)", *got.NextWindowAt)
 	}
 }
 
-// 审核回归(2026-11-11 P1):窗口日但窗口未开始时,"下一窗口"必须是当天
-// 的窗口起点——原实现从明天起搜,周五 10:00 询问会答成"明天周六 20:00",
-// "下次可玩时间"最多晚报一周(合规输出错误)。
+// Audit regression (2026-11-11 P1): on a window day before the window has started, "next window" must be that
+// day's window start — the original implementation searched from tomorrow, so asking on Friday at 10:00 would answer "tomorrow, Saturday 20:00",
+// reporting "next playable time" up to a week late (a compliance-output error).
 func TestCurfewMinor_SameDayNextWindow(t *testing.T) {
-	// 2026-10-09 是周五 10:00:窗口 20:00–21:00 未开始。
+	// 2026-10-09 is a Friday at 10:00: the 20:00–21:00 window has not started.
 	w := newWarden(fixedClock(time.Date(2026, 10, 9, 10, 0, 0, 0, time.UTC)), "")
 	post(t, w, "/v1/realname/verify", "player",
 		`{"name":"李四","idNumber":"`+minorID+`"}`)
@@ -218,14 +218,14 @@ func TestCurfewMinor_SameDayNextWindow(t *testing.T) {
 	if got.Playable || got.NextWindowAt == nil {
 		t.Fatalf("got %+v, want playable=false + nextWindowAt", got)
 	}
-	if *got.NextWindowAt != "2026-10-09T20:00:00.000Z" { // 当天周五 20:00
+	if *got.NextWindowAt != "2026-10-09T20:00:00.000Z" { // that same day, Friday 20:00
 		t.Errorf("nextWindowAt = %q, want 2026-10-09T20:00:00.000Z(当天周五窗口起点)",
 			*got.NextWindowAt)
 	}
 }
 
-// 当天窗口已过(周五 22:00)→ 下一窗口是明天周六 20:00;
-// 修复不得把过去时刻当"下一窗口"。
+// The day's window has passed (Friday 22:00) → the next window is tomorrow, Saturday 20:00;
+// the fix must never report a past moment as the "next window".
 func TestCurfewMinor_WindowPassed_TomorrowNext(t *testing.T) {
 	w := newWarden(fixedClock(time.Date(2026, 10, 9, 22, 0, 0, 0, time.UTC)), "")
 	post(t, w, "/v1/realname/verify", "player",
@@ -241,13 +241,13 @@ func TestCurfewMinor_WindowPassed_TomorrowNext(t *testing.T) {
 	if got.Playable || got.NextWindowAt == nil {
 		t.Fatalf("got %+v, want playable=false + nextWindowAt", got)
 	}
-	if *got.NextWindowAt != "2026-10-10T20:00:00.000Z" { // 明天周六 20:00
+	if *got.NextWindowAt != "2026-10-10T20:00:00.000Z" { // tomorrow, Saturday 20:00
 		t.Errorf("nextWindowAt = %q, want 2026-10-10T20:00:00.000Z(周六窗口)", *got.NextWindowAt)
 	}
 }
 
 func TestCurfewMinor_InWindow_Playable(t *testing.T) {
-	// 2026-10-09 是周五 20:30:窗口内。
+	// 2026-10-09 is a Friday at 20:30: inside the window.
 	w := newWarden(fixedClock(time.Date(2026, 10, 9, 20, 30, 0, 0, time.UTC)), "")
 	post(t, w, "/v1/realname/verify", "player",
 		`{"name":"李四","idNumber":"`+minorID+`"}`)
@@ -285,7 +285,7 @@ func TestChargeAdult_Unlimited(t *testing.T) {
 func TestChargeMinor8To16_WithinAndOverSingle(t *testing.T) {
 	w := newWarden(fixedClock(nowThursday), "")
 	post(t, w, "/v1/realname/verify", "player",
-		`{"name":"小明","idNumber":"110101201506201234"}`) // 11 岁
+		`{"name":"小明","idNumber":"110101201506201234"}`) // 11 years old
 
 	_, env := post(t, w, "/v1/realname/charge-check", "player", `{"amountCents":5000}`)
 	var ok struct {
@@ -348,7 +348,7 @@ func TestMonthlyAccumulationViaS2SReport(t *testing.T) {
 	w := newWarden(fixedClock(nowThursday), "s2s-secret")
 	post(t, w, "/v1/realname/verify", "player",
 		`{"name":"小明","idNumber":"110101201506201234"}`)
-	// 月内已上报消费 180 元(18000 分),再充 30 元(3000)→ 月累计 210 超 200 拒绝。
+	// 180 spent already reported this month (18000 cents); topping up 30 more (3000) → month total 210 exceeds 200, rejected.
 	if code, _ := post(t, w, "/v1/realname/playtime-report", "s2s-secret",
 		`{"accountId":"acc_1","date":"2026-10-07","playMinutes":90,"chargeAmountCents":18000}`); code != http.StatusOK {
 		t.Fatalf("s2s report status = %d", code)
@@ -366,7 +366,7 @@ func TestMonthlyAccumulationViaS2SReport(t *testing.T) {
 	if got.Allowed || got.MonthlyUsedCents == nil || *got.MonthlyUsedCents != 18000 {
 		t.Errorf("got %+v, want allowed=false 月已用 18000", got)
 	}
-	// 单次 20 元(2000)在剩余额度内:放行。
+	// A single 20 (2000) within the remaining allowance: allowed.
 	_, env = post(t, w, "/v1/realname/charge-check", "player", `{"amountCents":2000}`)
 	var ok struct {
 		Allowed bool `json:"allowed"`
@@ -381,18 +381,18 @@ func TestMonthlyAccumulationViaS2SReport(t *testing.T) {
 
 func TestS2SAuthAndValidation(t *testing.T) {
 	w := newWarden(fixedClock(nowThursday), "s2s-secret")
-	// 玩家 token 不认(即使 RequireAuth 放行,S2S 面单独校验)。
+	// A player token is not accepted (even if RequireAuth lets it through, the S2S face validates separately).
 	if code, _ := post(t, w, "/v1/realname/playtime-report", "player",
 		`{"accountId":"acc_1","date":"2026-10-07","playMinutes":1,"chargeAmountCents":0}`); code != http.StatusUnauthorized {
 		t.Errorf("玩家凭证走 S2S 应 401, got %d", code)
 	}
-	// 未配置 token 的实例:fail-closed。
+	// An instance without a configured token: fail-closed.
 	w2 := newWarden(fixedClock(nowThursday), "")
 	if code, _ := post(t, w2, "/v1/realname/playtime-report", "any",
 		`{"accountId":"acc_1","date":"2026-10-07","playMinutes":1,"chargeAmountCents":0}`); code != http.StatusUnauthorized {
 		t.Errorf("空 token 应 fail-closed 401, got %d", code)
 	}
-	// 日期非法。
+	// Illegal date.
 	if code, _ := post(t, w, "/v1/realname/playtime-report", "s2s-secret",
 		`{"accountId":"acc_1","date":"2026/10/07","playMinutes":1,"chargeAmountCents":0}`); code != http.StatusBadRequest {
 		t.Errorf("非法日期应 400, got %d", code)
@@ -403,7 +403,7 @@ func TestS2SReportIdempotent_LastWins(t *testing.T) {
 	w := newWarden(fixedClock(nowThursday), "s2s-secret")
 	post(t, w, "/v1/realname/verify", "player",
 		`{"name":"小明","idNumber":"110101201506201234"}`)
-	for _, amount := range []int{18000, 9000} { // 同日重报取最新
+	for _, amount := range []int{18000, 9000} { // a same-day re-report takes the newest
 		post(t, w, "/v1/realname/playtime-report", "s2s-secret",
 			`{"accountId":"acc_1","date":"2026-10-07","playMinutes":90,"chargeAmountCents":`+
 				strconv.Itoa(amount)+`}`)
@@ -438,7 +438,7 @@ func TestHandlerIdentity(t *testing.T) {
 }
 
 func TestWritePathsWithoutIdentity(t *testing.T) {
-	passThrough := func(next http.Handler) http.Handler { return next } // 放行但不注入身份
+	passThrough := func(next http.Handler) http.Handler { return next } // lets requests through but injects no identity
 	w := New(Options{Clock: fixedClock(nowThursday), RequireAuth: passThrough})
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodPost, "/v1/realname/verify"},

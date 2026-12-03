@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- 契约测试骨架(Unity 端):dotnet test 运行,不依赖 Unity 运行时。
-       目录带 ~ 后缀,Unity 不导入;Runtime/Core/Contract 生成物经 Compile Include 参与编译。 -->
+  <!-- Contract test scaffold (Unity side): runs under dotnet test, no Unity runtime dependency.
+       The ~ directory suffix keeps Unity from importing it; Runtime/Core/Contract sources join compilation via Compile Include. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>

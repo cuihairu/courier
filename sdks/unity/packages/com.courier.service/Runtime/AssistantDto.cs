@@ -1,10 +1,10 @@
-// M4 小助手域 DTO(契约 assistant.md Frozen v1)。answer 命中时才有;
-// transferTicket 为预留字段(未命中时的转人工引导,v1 缺省)。
+// M4 assistant-domain DTOs (contract assistant.md Frozen v1). answer exists only on a match;
+// transferTicket is a reserved field (transfer-to-human guidance when nothing matched, absent in v1).
 using System.Collections.Generic;
 
 namespace Courier.Service
 {
-    /// <summary>知识条目快照(命中时原样返回;契约:不改写)。</summary>
+    /// <summary>Knowledge-entry snapshot (returned as-is on a match; contract: no rewriting).</summary>
     public sealed class AssistantAnswerDto
     {
         public string Id { get; set; }
@@ -13,8 +13,8 @@ namespace Courier.Service
         public List<string> Keywords { get; set; }
     }
 
-    /// <summary>查询结果:matched=false 时 answer 为 null 且 suggestTransfer=true
-    /// (未命中不是错误,UI 展示转人工引导)。</summary>
+    /// <summary>Query result: when matched=false, answer is null and suggestTransfer=true
+    /// (no match is not an error; the UI shows transfer-to-human guidance).</summary>
     public sealed class AssistantQueryDto
     {
         public bool Matched { get; set; }

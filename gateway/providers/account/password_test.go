@@ -17,7 +17,7 @@ func TestHashPassword(t *testing.T) {
 		t.Fatalf("salt/hash 长度 = %d/%d, 期望 %d/%d", len(s1), len(h1), saltLen, hashLen)
 	}
 
-	// 同密码两次哈希 salt 不同(防彩虹表)
+	// the same password hashed twice yields different salts (rainbow-table defense)
 	h2, s2, _ := hashPassword("s3cret-password", 1000)
 	if bytes.Equal(s1, s2) {
 		t.Fatal("两次哈希 salt 不应相同")

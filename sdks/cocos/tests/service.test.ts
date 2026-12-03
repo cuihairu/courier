@@ -1,5 +1,5 @@
-// M2 服务域测试(零依赖,node:test):SSE 帧解析 + 公告/客服 wire 形状与 typed 错误。
-// 运行:node --test tests/service.test.ts
+// M2 service-domain tests (zero dependencies, node:test): SSE frame parsing + announcement/customer-service wire shapes and typed errors.
+// Run: node --test tests/service.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CourierClient } from "../src/core/courierClient.ts";
@@ -42,12 +42,12 @@ async function newServices(
   return new CourierServices(client);
 }
 
-// ---- SSE 帧解析(契约 messages.md) ----
+// ---- SSE frame parsing (contract messages.md) ----
 
 test("sse:标准帧(event/data/id)+ 心跳注释忽略", () => {
   const p = new SseParser();
   assert.equal(p.feedLine(": connected"), null);
-  assert.equal(p.feedLine(""), null); // 注释后空行:无帧结算
+  assert.equal(p.feedLine(""), null); // empty line after a comment: no frame settlement
   assert.equal(p.feedLine(": ping"), null);
 
   assert.equal(p.feedLine("event: announcement.published"), null);
@@ -59,7 +59,7 @@ test("sse:标准帧(event/data/id)+ 心跳注释忽略", () => {
   assert.equal(evt.id, "7");
   assert.equal(evt.data, '{"id":"ann_1"}');
 
-  // 纯注释帧不结算事件
+  // a comment-only frame does not settle an event
   assert.equal(p.feedLine(": ping"), null);
   assert.equal(p.feedLine(""), null);
 });
@@ -71,40 +71,40 @@ test("sse:多行 data 按规范 \\n 连接;冒号无空格也解析", () => {
   p.feedLine("data: line2");
   const evt = p.feedLine("");
   assert.ok(evt);
-  assert.equal(evt.data, "line1\nline2"); // SSE 规范:仅剥冒号后单个空格
+  assert.equal(evt.data, "line1\nline2"); // SSE spec: only a single space after the colon is stripped
 });
 
 test("sse:未知字段容忍;reset 断线重连复用", () => {
   const p = new SseParser();
   p.feedLine("event: a.b");
-  p.feedLine("retry: 3000"); // 未知字段容忍(契约 versioning.md)
+  p.feedLine("retry: 3000"); // unknown fields are tolerated (contract versioning.md)
   p.feedLine("data: 1");
   p.feedLine("");
-  p.reset(); // 半帧残留清空
+  p.reset(); // the partial-frame residue is cleared
   p.feedLine("data: leftover-from-old-frame");
   const evt = p.feedLine("");
   assert.ok(evt);
-  assert.equal(evt.type, ""); // reset 后 type 空
+  assert.equal(evt.type, ""); // type is empty after reset
   assert.equal(evt.data, "leftover-from-old-frame");
 });
 
 test("sse:防御分支(null/undefined 行归一空;纯 id 帧不出事件)", () => {
   const p = new SseParser();
-  assert.equal(p.feedLine(undefined), null); // 缺省行:?? "" 归一空行语义
+  assert.equal(p.feedLine(undefined), null); // an absent line: ?? "" gives the empty-line semantics
   assert.equal(p.feedLine(null), null);
 
-  // 纯 id 帧:data 与 type 皆空 → 与心跳等价,不出事件
+  // an id-only frame: data and type are both empty -> equivalent to a heartbeat, no event
   assert.equal(p.feedLine("id: 5"), null);
   assert.equal(p.feedLine(""), null);
 });
 
 test("sse:无冒号行整行按字段名(值为空);空值帧不出事件", () => {
   const p = new SseParser();
-  assert.equal(p.feedLine("data"), null); // 无冒号:field = 整行,value = ""
-  assert.equal(p.feedLine(""), null); // data [""].join = "" → 空帧不结算
+  assert.equal(p.feedLine("data"), null); // no colon: field = the whole line, value = ""
+  assert.equal(p.feedLine(""), null); // data [""].join = "" -> an empty frame does not settle
 });
 
-// ---- 公告域(契约 announcement.md) ----
+// ---- announcement domain (contract announcement.md) ----
 
 test("公告列表:wire 形状(limit/cursor/Bearer)+ 分页解析", async () => {
   const transport = new FakeTransport();
@@ -140,10 +140,10 @@ test("公告详情:typed ANNOUNCEMENT_NOT_FOUND(404,不重试)", async () => {
   const e = await svc.announcements.getAsync("ann_x").catch((x) => x);
   assert.equal(e.code, "AnnouncementNotFound");
   assert.equal(e.http, 404);
-  assert.equal(transport.requests.length, 2); // 无重试
+  assert.equal(transport.requests.length, 2); // no retry
 });
 
-// ---- 客服域(契约 support.md) ----
+// ---- customer-service domain (contract support.md) ----
 
 test("提单:wire 形状(category 缺省不下发)+ 工单解析", async () => {
   const transport = new FakeTransport();
@@ -166,7 +166,7 @@ test("提单:wire 形状(category 缺省不下发)+ 工单解析", async () => {
     { title: "充值没到账", body: "订单未发货", category: "PAYMENT" });
   assert.equal(ticket.status, "OPEN");
 
-  // category 缺省:undefined 键不下发
+  // category absent: an undefined key is not sent
   transport.enqueue(200, JSON.stringify({
     data: { id: "tkt_2", title: "t", status: "OPEN", createdAt: "t", updatedAt: "t" },
   }));
@@ -203,7 +203,7 @@ test("工单详情:ticket + messages 解析;追加消息 CLOSED → typed 409 �
   const e = await svc.support.appendMessageAsync("tkt_1", "再问一句").catch((x) => x);
   assert.equal(e.code, "SupportTicketClosed");
   assert.equal(e.http, 409);
-  assert.equal(transport.requests.length, 3); // 不重试
+  assert.equal(transport.requests.length, 3); // no retry
   assert.equal(transport.requests[2].url, "https://api.example.com/v1/support/tickets/tkt_1/messages");
   assert.deepEqual(JSON.parse(transport.requests[2].jsonBody ?? "{}"), { body: "再问一句" });
 });
@@ -259,7 +259,7 @@ test("申请附件直传:wire 形状 + 详情 attachments 加法字段", async (
   }).catch((x) => x);
   assert.equal(e.code, "SupportAttachmentTooLarge");
   assert.equal(e.http, 413);
-  assert.equal(transport.requests.length, 4); // 不可重试:单次调用
+  assert.equal(transport.requests.length, 4); // non-retryable: a single call
 });
 
 test("FAQ 检索:关键词 URL 编码;空关键词不带参数", async () => {
@@ -280,7 +280,7 @@ test("FAQ 检索:关键词 URL 编码;空关键词不带参数", async () => {
   assert.equal(transport.requests[2].url, "https://api.example.com/v1/support/faq?limit=20");
 });
 
-// ---- v1.1:公告定向过滤 + 工单上下文 ----
+// ---- v1.1: announcement targeting filters + ticket context ----
 
 test("公告列表:v1.1 定向参数进查询串;缺省维度不带参数", async () => {
   const transport = new FakeTransport();
@@ -354,7 +354,7 @@ test("提单:v1.1 context 开集 map 原样透传(键值类型 string/number/boo
   assert.deepEqual(ticket.context, { orderId: "o-1", vip: true, level: 42 });
 });
 
-// ---- v1.1 F45:举报与处罚申诉 ----
+// ---- v1.1 F45: reports and penalty appeals ----
 
 test("举报:受理返回 rpt_ id;detail 缺省键不下发", async () => {
   const transport = new FakeTransport();
@@ -430,7 +430,7 @@ test("处罚(F45):列表 issuedAt 倒序分页 + 详情申诉字段;申诉 409/4
   const dup = await svc.support.appealPenaltyAsync("pen_2").catch((x) => x);
   assert.equal(dup.code, "SupportAppealExists");
   assert.equal(dup.http, 409);
-  assert.equal(transport.requests.length, 5); // 不重试
+  assert.equal(transport.requests.length, 5); // no retry
 
   transport.enqueue(404, JSON.stringify({
     error: { code: "SUPPORT_PENALTY_NOT_FOUND", message: "不存在", retryable: false },
@@ -438,5 +438,5 @@ test("处罚(F45):列表 issuedAt 倒序分页 + 详情申诉字段;申诉 409/4
   const miss = await svc.support.getPenaltyAsync("pen_nope").catch((x) => x);
   assert.equal(miss.code, "SupportPenaltyNotFound");
   assert.equal(miss.http, 404);
-  assert.equal(transport.requests.length, 6); // 不重试
+  assert.equal(transport.requests.length, 6); // no retry
 });

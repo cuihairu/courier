@@ -165,9 +165,9 @@ func TestListCursorPagination(t *testing.T) {
 	}
 }
 
-// 审核回归(2026-11-12 P1):claimHook 在锁外执行——钩子回调本 Provider
-// (Publish/handleList 都取 p.mu)不得自锁死锁;原实现持 p.mu 调接入方代码,
-// 回调即死锁。死锁以守护超时呈现为失败。
+// Audit regression (2026-11-12 P1): claimHook runs outside the lock — a hook calling back into this Provider
+// (both Publish and handleList take p.mu) must not self-deadlock; the original implementation held p.mu while
+// calling integrator code, so the callback deadlocked on arrival. A deadlock shows up as a failure via the guard timeout.
 func TestClaimHookReentrantNoDeadlock(t *testing.T) {
 	done := make(chan struct{})
 	var once sync.Once
@@ -175,7 +175,7 @@ func TestClaimHookReentrantNoDeadlock(t *testing.T) {
 	p = New(Options{
 		RequireAuth: authStub,
 		Claim: func(accountID, mailID string) error {
-			// 钩子回调本 Provider:取 p.mu 的两条路径(投递/列表)。
+			// the hook calls back into this Provider: both p.mu-taking paths (delivery/list).
 			if _, err := p.Publish("acct1", "probe", "body", nil, nil); err != nil {
 				t.Errorf("钩子内 Publish: %v", err)
 			}
@@ -198,8 +198,8 @@ func TestClaimHookReentrantNoDeadlock(t *testing.T) {
 	}
 }
 
-// 并发同邮件领取幂等:同账号并发领取全部 200,但钩子恰好执行一次
-// (领取响应为邮件快照,无 repeated 字段,以钩子计数断言)。
+// concurrent same-mail claims are idempotent: concurrent claims by one account all return 200, but the hook runs exactly once
+// (the claim response is a mail snapshot with no repeated field — asserted via the hook count).
 func TestClaimConcurrentIdempotent(t *testing.T) {
 	var claims atomic.Int32
 	p := New(Options{

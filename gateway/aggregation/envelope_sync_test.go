@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// TestCodeTableMatchesContractFixture 契约测试骨架(服务端参考实现侧):
-// 网关 codeTable 与冻结错误码表 fixture 双向对齐,新增/漂移即失败。
-// fixture 源:docs/contract/errors.md 错误码表 v9(经 tools/contractgen 与各端枚举同步)。
+// TestCodeTableMatchesContractFixture is the contract test skeleton (server-side reference implementation):
+// the gateway codeTable is reconciled with the frozen error table fixture in both directions; any addition or drift fails.
+// Fixture source: docs/contract/errors.md error table v9 (kept in sync with each endpoint's enumeration via tools/contractgen).
 func TestCodeTableMatchesContractFixture(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "contract", "fixtures", "errors.json"))
 	if err != nil {

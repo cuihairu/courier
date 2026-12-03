@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// newUUIDv7 生成 RFC 9562 UUIDv7(时间有序;consent VPC requestId)。
-// 与 teller/account 包同构实现(跨包不引私有件;一致性由各包测试守护)。
+// newUUIDv7 generates an RFC 9562 UUIDv7 (time-ordered; the consent VPC requestId).
+// Isomorphic to the teller/account package implementations (no private cross-package imports; consistency guarded by each package's tests).
 func newUUIDv7(t time.Time) string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

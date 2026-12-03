@@ -1,15 +1,15 @@
-// 审计留痕接缝(契约 F33「审计与合规留痕」的进程内共享面):实名域关键动作产出
-// 结构化事件,经 AuditSink 交给接入方审计存储。留痕面只是接缝——换 sink =
-// 换配置,网关不含存储;落库(保留策略 / 查询 / 合规导出)由实现方负责。
+// Audit trail seam (in-process shared surface of contract F33 "audit and compliance trail"): key
+// realname actions emit structured events handed via AuditSink to the integrator's audit storage.
+// Only a seam — swapping the sink = swapping config; the gateway holds no storage; persistence (retention / queries / compliance export) is the implementer's responsibility.
 //
-// 本包是共享接缝而非某个 Provider 的私有件:实名域两个实现(warden 自建核验 /
-// wardenalt 托管核验)都经本包留痕——「同契约可换」要求可换实现的行为面一致,
-// 审计事件面是其中之一(切换 Provider 不得静默丢合规留痕)。Provider 互不
-// import(layers.md L4),故接缝必须独立成包,不能挂在任一 Provider 下。
+// This package is a shared seam, not any one Provider's private part: both realname implementations (warden
+// self-built verification / wardenalt hosted verification) trail through it — "same contract, swappable" requires
+// behavioral parity across swappable implementations, audit events being one such surface (a Provider switch must
+// not silently drop it). Providers never import each other (layers.md L4), so the seam must be its own package, not hung under either Provider.
 //
-// 红线(realname.md「字段脱敏与数据红线」):AuditEvent 只含账号维度元数据,
-// 严禁携带姓名 / 证件号明文或指纹。留什么、存哪、保多久由实现方决定;本包只
-// 负责「在动作发生时通知」。纯读(status)不留痕——它不产生合规决策,也不改状态。
+// Red line (realname.md "field masking and data red lines"): AuditEvent carries account-level metadata only —
+// no names / ID numbers in plaintext or fingerprint form. What to record, where to store it, and for how long are
+// the implementer's decisions; this package only "notifies at action time". Pure reads (status) leave no trail — no compliance decision, no state change.
 package audit
 
 import (
@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-// 留痕动作(账号维度;与端点一一对应,status 除外)。
+// Trail actions (account dimension; one-to-one with the endpoints, status excepted).
 const (
 	AuditActionVerify         = "verify"
 	AuditActionCurfew         = "curfew"
@@ -28,9 +28,9 @@ const (
 	AuditActionPlaytimeReport = "playtime_report"
 )
 
-// consent 组留痕动作(realname.md v1.1,契约逐字命名——与 v1 短名风格不同,
-// v1.1 注册名即带 realname.consent 前缀)。账号维度;出生日期与家长身份输入
-// 永不进事件(同 v1 红线)。
+// consent-group trail actions (realname.md v1.1; contract-verbatim names — unlike the v1
+// short-name style, the v1.1 registration names carry the realname.consent prefix). Account
+// dimension; birth date and parent identity inputs never enter events (same red line as v1).
 const (
 	AuditActionConsentDeclared        = "realname.consent.declared"
 	AuditActionConsentParentRequested = "realname.consent.parent_requested"
@@ -41,7 +41,7 @@ const (
 	AuditActionCdkRedeemed            = "cdk.redeemed"
 )
 
-// 留痕结果(verify 直接回传实名状态,其余按动作域取值)。
+// Trail outcomes (verify echoes the realname state directly; the rest take values by action domain).
 const (
 	AuditOutcomePlayable = "playable"
 	AuditOutcomeDenied   = "denied"
@@ -50,29 +50,29 @@ const (
 	AuditOutcomeRepeated = "repeated"
 )
 
-// defaultHTTPTimeout HTTPSink 缺省超时:审计在请求路径上必须有界,不拖垮
-// 实名动作本身(与 wardenalt.WebhookVerifier 的 5s 核验超时同思路,更短)。
+// defaultHTTPTimeout HTTPSink default timeout: audit must stay bounded on the request path and never
+// drag down the realname action itself (same idea as wardenalt.WebhookVerifier's 5s verify timeout, only shorter).
 const defaultHTTPTimeout = 1 * time.Second
 
-// AuditSink 审计留痕接收面。实现方接接入方审计存储(日志采集 / DB / SIEM)。
-// Record 在请求路径上同步调用:实现方必须自行保证不阻塞(缓冲或异步落库)。
+// AuditSink audit trail receiver. Implementations back onto the integrator's audit storage (log collection / DB / SIEM).
+// Record runs synchronously on the request path: implementations must guarantee non-blocking themselves (buffer or async persistence).
 type AuditSink interface {
 	Record(event AuditEvent)
 }
 
-// AuditEvent 审计事件(账号维度元数据,无身份输入——红线)。
+// AuditEvent audit event (account-level metadata, no identity inputs — red line).
 type AuditEvent struct {
-	TraceID   string    `json:"traceId"`   // 网关 trace,与请求/错误信封关联
-	AccountID string    `json:"accountId"` // 账号
+	TraceID   string    `json:"traceId"`   // gateway trace, correlated with the request/error envelope
+	AccountID string    `json:"accountId"` // account
 	Action    string    `json:"action"`    // AuditAction*
-	Outcome   string    `json:"outcome"`   // AuditOutcome* 或实名状态
-	At        time.Time `json:"at"`        // 事件时刻(Clock 口径)
+	Outcome   string    `json:"outcome"`   // AuditOutcome* or the realname state
+	At        time.Time `json:"at"`        // event time (Clock semantics)
 }
 
-// LogSink 日志半边:每事件一行结构化 JSON 经标准库日志输出,接入方按部署面
-// 采集(容器 stdout → 日志系统)。不配置 AuditSink = 不产出任何审计事件。
+// LogSink logging half: one structured JSON line per event via the standard library logger; the
+// integrator collects it by deployment surface (container stdout → log system). No AuditSink = no audit events produced at all.
 type LogSink struct {
-	// Logger 输出目标(nil = 标准日志)。
+	// Logger output target (nil = standard log).
 	Logger *log.Logger
 }
 
@@ -88,22 +88,22 @@ func (s LogSink) Record(e AuditEvent) {
 	l.Printf("courier realname audit %s", b)
 }
 
-// HTTPSink 直写半边:每事件一条 POST 发往接入方端点(SIEM 摄取端 / 自建落库
-// 代理 / 日志接收端),满足 F33「可追溯日志」的举证面——网关仍不持有存储。
-// 端点与 Bearer 凭证均为部署面注入,形状与 wardenalt.WebhookVerifier 同构。
+// HTTPSink direct-write half: one POST per event to the integrator's endpoint (SIEM ingestion /
+// self-built persistence proxy / log receiver) — the evidence surface of F33 "traceable logs"; the
+// gateway still holds no storage. Endpoint and Bearer credential are deployment-injected; the shape is isomorphic to wardenalt.WebhookVerifier.
 //
-// 尽力交付(best-effort):超时、网络失败与非 2xx 只记日志,不重试、不阻断、
-// 不影响实名请求结果——审计是旁路留痕,不能反过来打断合规动作本身;失败可见性
-// 由 Logger 承担(接入方监控采集该日志)。同步但有界:请求路径上的耗时上限 =
-// Client 超时,缺省 1s。
+// Best-effort delivery: timeouts, network failures, and non-2xx are only logged — no retry, no
+// blocking, no effect on the realname request outcome. Audit is a side-channel trail and must not
+// turn around and break the compliance action itself; failure visibility rests on Logger (the integrator's monitoring collects that log). Synchronous but bounded:
+// the request-path cost is capped by the Client timeout, default 1s.
 type HTTPSink struct {
-	// Endpoint 接入方端点(空 = 不产出,等价未配置 sink)。
+	// Endpoint integrator endpoint (empty = no events, equivalent to no sink configured).
 	Endpoint string
-	// Token 可选 Bearer 凭证。
+	// Token optional Bearer credential.
 	Token string
-	// Client HTTP 客户端;nil = 缺省 1s 超时。
+	// Client HTTP client; nil = default 1s timeout.
 	Client *http.Client
-	// Logger 失败日志输出目标(nil = 标准日志)。
+	// Logger failure-log output target (nil = standard log).
 	Logger *log.Logger
 }
 

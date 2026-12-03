@@ -1,7 +1,7 @@
-// consent 组验收(realname.md v1.1,F31;冻结清单步骤 3 网关侧)——与 warden 同
-// 场景同断言,证明两实现在 consent 面同契约异构(判定源/落库口径不同,consent
-// 状态机与 wire 形状一致)。本实现不解析证件号,出生日期是 declare-age 的直接
-// 输入,因此与 warden 本地解析口径在 consent 面重合。
+// Consent group acceptance (realname.md v1.1, F31; frozen checklist step 3, gateway side) — the same scenarios and assertions as
+// warden, proving the two implementations are same-contract heterogeneous on the consent face (different verdict sources and persistence semantics;
+// the consent state machine and wire shape match). This implementation does not parse ID numbers — the birth date is declare-age's direct
+// input, so it coincides with warden's local-parsing semantics on the consent face.
 package wardenalt
 
 import (
@@ -99,7 +99,7 @@ func verdict(t *testing.T, p *Provider, action, accountID string) (int, consentS
 	return code, decodeConsentStatus(t, env)
 }
 
-// verdictCode 只回状态码(400 等错误响应无 data,不走解码)。
+// verdictCode returns only the status code (error responses like 400 carry no data, so no decoding).
 func verdictCode(t *testing.T, p *Provider, action, accountID string) int {
 	t.Helper()
 	code, _ := post(t, p, "/v1/realname/consent/s2s/"+action, "s2s-secret",
@@ -110,7 +110,7 @@ func verdictCode(t *testing.T, p *Provider, action, accountID string) int {
 const consentAcc = "acc_1"
 
 func TestConsentDisabled_501(t *testing.T) {
-	p := newProvider(nil) // 无 Consent 配置 = 能力关闭(与核验服务配置互不影响)
+	p := newProvider(nil) // no Consent config = capability off (independent of the verification service config)
 	for _, tc := range []struct {
 		path, body string
 		withAuth   bool
@@ -183,8 +183,8 @@ func TestConsentDeclare_BirthDateEdges(t *testing.T) {
 			t.Errorf("birthDate %q = %d, want 400", bad, code)
 		}
 	}
-	// 匿名 401 由真实认证栈承载(e2e conformance consent 场景断言);
-	// 本文件测试中间件恒注入身份,走不到 401。
+	// Anonymous 401 is carried by the real auth stack (asserted by the e2e conformance consent scenarios);
+	// this file's test middleware always injects an identity, so 401 is unreachable here.
 }
 
 func TestConsentDeclare_RatchetOnlyTightens(t *testing.T) {
@@ -464,11 +464,11 @@ func TestConsentNotify_OnTransitions(t *testing.T) {
 	probe := &consentProbe{}
 	p := newConsentProvider(newConsentClock(consentNow).Now, &ConsentConfig{}, probe)
 	declare(t, p, "2016-03-01")                                               // → PENDING_PARENT
-	declare(t, p, "2016-03-01")                                               // 同态:无
-	declare(t, p, "1990-01-01")                                               // 放宽不生效:无
-	post(t, p, "/v1/realname/consent/parent-consent/request", "player", "{}") // 非状态迁移:无
+	declare(t, p, "2016-03-01")                                               // same state: none
+	declare(t, p, "1990-01-01")                                               // loosening has no effect: none
+	post(t, p, "/v1/realname/consent/parent-consent/request", "player", "{}") // not a state transition: none
 	verdict(t, p, "grant", consentAcc)                                        // → GRANTED
-	verdict(t, p, "grant", consentAcc)                                        // 幂等:无
+	verdict(t, p, "grant", consentAcc)                                        // idempotent: none
 	verdict(t, p, "revoke", consentAcc)                                       // → REVOKED
 	want := []string{
 		"realname.consent.updated|PENDING_PARENT",

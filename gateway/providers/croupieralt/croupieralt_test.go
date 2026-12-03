@@ -1,6 +1,6 @@
-// croupier-alt 单元测试:契约面(建单/追加/回复/关单/FAQ/附件/举报/处罚/推送)
-// 与 croupier 同源断言 + 异构面(写时属主索引、键集游标分页、索引重排、锚点失效
-// 空页、非法游标 400)+ 两实现分页等价显式证明(与 croupier 同脚本同页内容)。
+// croupier-alt unit tests: the contract face (create/append/reply/close/FAQ/attachments/reports/penalties/push)
+// asserted from the same source as croupier + the heterogeneity face (write-time owner index, keyset-cursor paging,
+// index re-ordering, anchor-invalidated empty page, illegal-cursor 400) + explicit paging-equivalence proof vs croupier.
 package croupieralt
 
 import (
@@ -16,7 +16,7 @@ import (
 	"github.com/cuihairu/courier/gateway/providers/croupier"
 )
 
-// steppingClock 每 tick 前进 2ms(毫秒键集序与读时排序可见序一致的前提)。
+// steppingClock advances 2ms per tick (the premise for the millisecond keyset order matching the read-time visible sort).
 func steppingClock() func() time.Time {
 	seq := 0
 	return func() time.Time {
@@ -62,7 +62,7 @@ type envelope struct {
 	} `json:"error"`
 }
 
-// createTicket 便利封装:建单并返回 id。
+// createTicket a convenience wrapper: creates a ticket and returns its id.
 func createTicket(t *testing.T, p *SupportProvider, title string) string {
 	t.Helper()
 	rec := call(t, p, http.MethodPost, "/v1/support/tickets", `{"title":"`+title+`","body":"body text"}`)
@@ -105,7 +105,7 @@ func TestFailClosedWithoutAuth(t *testing.T) {
 
 func TestCreateTicket_ServerSideValidation(t *testing.T) {
 	p, _ := harness(t, nil)
-	// title 超限 / body 超限 / 空body
+	// title over limit / body over limit / empty body
 	for _, tc := range []struct {
 		name string
 		body string
@@ -120,7 +120,7 @@ func TestCreateTicket_ServerSideValidation(t *testing.T) {
 			t.Fatalf("%s = %d, want 400: %s", tc.name, rec.Code, rec.Body.String())
 		}
 	}
-	// 缺省 category = OTHER;合法创建。
+	// default category = OTHER; a valid creation.
 	rec := call(t, p, http.MethodPost, "/v1/support/tickets", `{"title":"t","body":"b"}`)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status":"OPEN"`) ||
 		!strings.Contains(rec.Body.String(), `"category":"OTHER"`) {
@@ -147,7 +147,7 @@ func TestTicketOwnership_404NoLeak(t *testing.T) {
 func TestPlayerAppend_DoesNotChangeStatus_ClosedRejected(t *testing.T) {
 	p, _ := harness(t, nil)
 	id := createTicket(t, p, "t")
-	// 追加:状态不变(契约:坐席回复才转 REPLIED)。
+	// append: the status does not change (contract: only an agent reply flips it to REPLIED).
 	if rec := call(t, p, http.MethodPost, "/v1/support/tickets/"+id+"/messages", `{"body":"second"}`); rec.Code != 200 {
 		t.Fatalf("append = %d %s", rec.Code, rec.Body.String())
 	}
@@ -156,7 +156,7 @@ func TestPlayerAppend_DoesNotChangeStatus_ClosedRejected(t *testing.T) {
 		!strings.Contains(rec.Body.String(), `"body":"second"`) {
 		t.Fatalf("detail = %s", rec.Body.String())
 	}
-	// 关单后玩家追加 → 409 SUPPORT_TICKET_CLOSED。
+	// a player append after close → 409 SUPPORT_TICKET_CLOSED.
 	if err := p.AgentClose(id); err != nil {
 		t.Fatalf("close: %v", err)
 	}
@@ -183,19 +183,19 @@ func TestAgentReply_TransitionsReplied_Notifies(t *testing.T) {
 	if len(events) != 1 || events[0] != EventTicketReplied {
 		t.Fatalf("events = %v", events)
 	}
-	// 不存在的单:agentAppend → not found。
+	// a nonexistent ticket: agentAppend → not found.
 	if err := p.AgentReply("tkt_nope", "x"); err == nil {
 		t.Fatal("reply missing should error")
 	}
 }
 
-// TestList_KeysetPagination 异构面核心:写时属主索引 + 键集游标翻页。
+// TestList_KeysetPagination the heterogeneity-face core: the write-time owner index + keyset-cursor paging.
 func TestList_KeysetPagination(t *testing.T) {
 	p, _ := harness(t, nil)
 	for _, title := range []string{"a", "b", "c", "d", "e"} {
 		createTicket(t, p, title)
 	}
-	// 第一页 limit=2:updatedAt 倒序 = e,d。
+	// page 1 with limit=2: updatedAt descending = e,d.
 	rec := call(t, p, http.MethodGet, "/v1/support/tickets?limit=2", "")
 	if rec.Code != 200 {
 		t.Fatalf("page1 = %d %s", rec.Code, rec.Body.String())
@@ -218,7 +218,7 @@ func TestList_KeysetPagination(t *testing.T) {
 	if page1.Data.NextCursor == "" {
 		t.Fatal("page1 应有 nextCursor")
 	}
-	// 游标翻页直到末页:全序应为 e,d,c,b,a;无重复;末页 nextCursor 空。
+	// page with the cursor until the last page: the total order must be e,d,c,b,a; no duplicates; the last page's nextCursor empty.
 	seen := map[string]bool{page1.Data.Items[0].ID: true, page1.Data.Items[1].ID: true}
 	order := []string{page1.Data.Items[0].Title, page1.Data.Items[1].Title}
 	cursor := page1.Data.NextCursor
@@ -259,13 +259,13 @@ func TestList_KeysetPagination(t *testing.T) {
 	}
 }
 
-// TestList_KeysetReposition 异构面:updatedAt 变更 → 索引即时重排(回复最旧单
-// 后它跃居最新)。
+// TestList_KeysetReposition heterogeneity face: an updatedAt change → the index is re-ordered in place (replying to
+// the oldest ticket jumps it to newest).
 func TestList_KeysetReposition(t *testing.T) {
 	p, _ := harness(t, nil)
 	a := createTicket(t, p, "a")
 	createTicket(t, p, "b")
-	// 当前序:b,a。回复 a → a updatedAt 最新 → 序:a,b。
+	// current order: b,a. Replying to a → a has the newest updatedAt → order: a,b.
 	if err := p.AgentReply(a, "fresh"); err != nil {
 		t.Fatalf("reply: %v", err)
 	}
@@ -288,19 +288,19 @@ func TestList_KeysetReposition(t *testing.T) {
 func TestList_CursorAndLimitValidation(t *testing.T) {
 	p, _ := harness(t, nil)
 	createTicket(t, p, "t")
-	// 非法游标:非锚点格式 → 400(契约:非法 cursor → COMMON_INVALID_ARGUMENT)。
+	// illegal cursors: non-anchor formats → 400 (contract: an illegal cursor → COMMON_INVALID_ARGUMENT).
 	for _, c := range []string{"abc", "-1", "x", "|tkt_x", "5|", "922337203685477580712345|x"} {
 		rec := call(t, p, http.MethodGet, "/v1/support/tickets?cursor="+c, "")
 		if rec.Code != 400 {
 			t.Fatalf("cursor %q = %d, want 400", c, rec.Code)
 		}
 	}
-	// 锚点格式但条目未知 → 200 空页(与读时偏移越界同形)。
+	// anchor format but unknown entry → 200 empty page (same shape as the read-side offset going out of range).
 	rec := call(t, p, http.MethodGet, "/v1/support/tickets?cursor=1699999999999%7Ctkt_unknown", "")
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"items":[]`) {
 		t.Fatalf("stale anchor = %d %s", rec.Code, rec.Body.String())
 	}
-	// limit 边界:0/101/非数字 → 400;缺省 20。
+	// limit boundaries: 0/101/non-numeric → 400; default 20.
 	for _, l := range []string{"0", "101", "x"} {
 		if rec := call(t, p, http.MethodGet, "/v1/support/tickets?limit="+l, ""); rec.Code != 400 {
 			t.Fatalf("limit %s = %d, want 400", l, rec.Code)
@@ -325,7 +325,7 @@ func TestContextValidation(t *testing.T) {
 			t.Fatalf("%s = %d, want 400: %s", tc.name, rec.Code, rec.Body.String())
 		}
 	}
-	// 合法:原始值 + 零解释回显。
+	// valid: primitive values + a zero-interpretation echo.
 	rec := call(t, p, http.MethodPost, "/v1/support/tickets",
 		`{"title":"t","body":"b","context":{"level":3,"vip":true,"plan":"gold"}}`)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"level":3`) ||
@@ -339,29 +339,29 @@ func TestFAQ_MatchAndValidation(t *testing.T) {
 	_ = cur
 	p.AddFAQ("如何充值", "前往商店", []string{"充值", "recharge"})
 	p.AddFAQ("如何退款", "联系客服", []string{"refund"})
-	// keyword 命中问题。
+	// keyword hits a question.
 	if rec := call(t, p, http.MethodGet, "/v1/support/faq?keyword=%E5%85%85%E5%80%BC", ""); rec.Code != 200 ||
 		!strings.Contains(rec.Body.String(), "如何充值") {
 		t.Fatalf("faq hit = %d %s", rec.Code, rec.Body.String())
 	}
-	// keyword 命中 keywords(大小写不敏感)。
+	// keyword hits keywords (case-insensitive).
 	if rec := call(t, p, http.MethodGet, "/v1/support/faq?keyword=REFUND", ""); !strings.Contains(rec.Body.String(), "如何退款") {
 		t.Fatalf("faq keyword = %s", rec.Body.String())
 	}
-	// 空 keyword 参数 → 400;无 keyword → 全量。
+	// an empty keyword parameter → 400; no keyword → the full list.
 	if rec := call(t, p, http.MethodGet, "/v1/support/faq?keyword=", ""); rec.Code != 400 {
 		t.Fatalf("empty keyword = %d", rec.Code)
 	}
 	if rec := call(t, p, http.MethodGet, "/v1/support/faq", ""); !strings.Contains(rec.Body.String(), "如何退款") {
 		t.Fatalf("faq all = %s", rec.Body.String())
 	}
-	// limit 边界 0/51 → 400。
+	// limit boundaries 0/51 → 400.
 	if rec := call(t, p, http.MethodGet, "/v1/support/faq?limit=51", ""); rec.Code != 400 {
 		t.Fatalf("faq limit = %d", rec.Code)
 	}
 }
 
-// fakeSigner 测试存储面。
+// fakeSigner the test storage face.
 type fakeSigner struct{}
 
 func (fakeSigner) SignPresign(base string, ttl time.Duration) (string, map[string]string) {
@@ -369,7 +369,7 @@ func (fakeSigner) SignPresign(base string, ttl time.Duration) (string, map[strin
 }
 
 func TestAttachments(t *testing.T) {
-	// 未配置 Signer → 501 COMMON_CAPABILITY_DISABLED(fail-closed)。
+	// no Signer configured → 501 COMMON_CAPABILITY_DISABLED (fail-closed).
 	p0, _ := harness(t, nil)
 	id0 := createTicket(t, p0, "t")
 	rec := call(t, p0, http.MethodPost, "/v1/support/tickets/"+id0+"/attachments",
@@ -378,7 +378,7 @@ func TestAttachments(t *testing.T) {
 		t.Fatalf("no signer = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 配置 Signer:合法登记 → 直传 URL + 详情登记行。
+	// with a Signer configured: a valid registration → direct-upload URL + a detail registration row.
 	p, _ := harness(t, func(o *Options) { o.AttachmentSigner = fakeSigner{} })
 	id := createTicket(t, p, "t")
 	rec = call(t, p, http.MethodPost, "/v1/support/tickets/"+id+"/attachments",
@@ -387,7 +387,7 @@ func TestAttachments(t *testing.T) {
 		!strings.Contains(rec.Body.String(), "support/uploads/acc_1/") {
 		t.Fatalf("upload = %d %s", rec.Code, rec.Body.String())
 	}
-	// 校验:非法 contentType / sizeBytes 0 / 非法 kind。
+	// validation: an illegal contentType / sizeBytes 0 / an illegal kind.
 	for _, body := range []string{
 		`{"fileName":"a","contentType":"exe/x","sizeBytes":1}`,
 		`{"fileName":"a","contentType":"text/plain","sizeBytes":0}`,
@@ -397,7 +397,7 @@ func TestAttachments(t *testing.T) {
 			t.Fatalf("attach validate = %d %s", rec.Code, rec.Body.String())
 		}
 	}
-	// 计数上限(缺省 3):再补 2 条后第 4 条 → 409 SUPPORT_ATTACHMENT_LIMIT。
+	// count cap (default 3): after 2 more, the 4th → 409 SUPPORT_ATTACHMENT_LIMIT.
 	for range 2 {
 		call(t, p, http.MethodPost, "/v1/support/tickets/"+id+"/attachments",
 			`{"fileName":"a","contentType":"text/plain","sizeBytes":1}`)
@@ -407,7 +407,7 @@ func TestAttachments(t *testing.T) {
 	if rec.Code != 409 || !strings.Contains(rec.Body.String(), "SUPPORT_ATTACHMENT_LIMIT") {
 		t.Fatalf("limit = %d %s", rec.Code, rec.Body.String())
 	}
-	// 详情 attachments[] 追加序 + downloadUrl。
+	// detail attachments[] in append order + downloadUrl.
 	rec = call(t, p, http.MethodGet, "/v1/support/tickets/"+id, "")
 	if !strings.Contains(rec.Body.String(), `"attachments":[`) ||
 		!strings.Contains(rec.Body.String(), `"downloadUrl":"https://storage.example/`) {
@@ -415,7 +415,7 @@ func TestAttachments(t *testing.T) {
 	}
 }
 
-// fakePenaltyStore 测试投影源。
+// fakePenaltyStore the test projection source.
 type fakePenaltyStore struct {
 	items   []PenaltyItem
 	appeals map[string]bool
@@ -446,7 +446,7 @@ func (s *fakePenaltyStore) Appeal(owner, id string) (PenaltyItem, error) {
 func TestReports_Validation(t *testing.T) {
 	p, cur := harness(t, nil)
 	_ = cur
-	// 非法 targetType / reason / 空 targetId。
+	// an illegal targetType / reason / an empty targetId.
 	for _, body := range []string{
 		`{"targetType":"GAME","targetId":"x","reason":"CHEATING"}`,
 		`{"targetType":"PLAYER","targetId":"","reason":"CHEATING"}`,
@@ -456,7 +456,7 @@ func TestReports_Validation(t *testing.T) {
 			t.Fatalf("report validate = %d %s", rec.Code, rec.Body.String())
 		}
 	}
-	// 合法受理:仅回 id(进展不向举报人反馈)。
+	// a valid acceptance: only the id is returned (progress is never fed back to the reporter).
 	rec := call(t, p, http.MethodPost, "/v1/support/reports",
 		`{"targetType":"PLAYER","targetId":"acc_9","reason":"CHEATING","detail":"sparkle"}`)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"id":"rpt_`) {
@@ -469,17 +469,17 @@ func TestPenalties_ProjectionAndAppeal(t *testing.T) {
 	store := &fakePenaltyStore{appeals: map[string]bool{}, items: []PenaltyItem{
 		{ID: "pen_b", Type: "MUTE", Reason: "刷屏", State: "ACTIVE", IssuedAt: base},
 		{ID: "pen_a", Type: "BAN", Reason: "外挂", State: "ACTIVE",
-			IssuedAt: base.Add(4 * time.Minute)}, // 更晚签发 → 列表在前
+			IssuedAt: base.Add(4 * time.Minute)}, // issued later → listed first
 	}}
 	p, _ := harness(t, func(o *Options) { o.PenaltyStore = store })
 
-	// 未配置投影源 → 501(fail-closed)。
+	// no projection source configured → 501 (fail-closed).
 	p0, _ := harness(t, nil)
 	if rec := call(t, p0, http.MethodGet, "/v1/support/penalties", ""); rec.Code != 501 {
 		t.Fatalf("no store = %d", rec.Code)
 	}
 
-	// 列表:issuedAt 倒序 + 键集分页。
+	// the list: issuedAt descending + keyset paging.
 	rec := call(t, p, http.MethodGet, "/v1/support/penalties?limit=1", "")
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"id":"pen_a"`) {
 		t.Fatalf("penalties page1 = %d %s", rec.Code, rec.Body.String())
@@ -500,12 +500,12 @@ func TestPenalties_ProjectionAndAppeal(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"id":"pen_b"`) || strings.Contains(rec.Body.String(), `"id":"pen_a"`) {
 		t.Fatalf("page2 = %s", rec.Body.String())
 	}
-	// 非本人/未知处罚 → 404(不泄露存在性)。
+	// not the caller's own / an unknown penalty → 404 (no existence leak).
 	if rec := call(t, p, http.MethodGet, "/v1/support/penalties/pen_zzz", ""); rec.Code != 404 ||
 		!strings.Contains(rec.Body.String(), "SUPPORT_PENALTY_NOT_FOUND") {
 		t.Fatalf("unknown penalty = %d %s", rec.Code, rec.Body.String())
 	}
-	// 申诉:PENDING → 二次申诉 409 SUPPORT_APPEAL_EXISTS。
+	// appeal: PENDING → a second appeal 409 SUPPORT_APPEAL_EXISTS.
 	if rec := call(t, p, http.MethodPost, "/v1/support/penalties/pen_b/appeal", ""); rec.Code != 200 ||
 		!strings.Contains(rec.Body.String(), `"state":"PENDING"`) {
 		t.Fatalf("appeal = %d %s", rec.Code, rec.Body.String())
@@ -532,9 +532,9 @@ func TestTicketRateLimit(t *testing.T) {
 	}
 }
 
-// TestPaginationEquivalenceWithCroupier 等价证明:同一建单脚本对 croupier(读时
-// 扫描 + 偏移游标)与本实现(写时索引 + 键集游标)各跑一遍,逐页比对 items 内容
-// (按标题,UUID 各自生成)——「键集页 = 偏移页」的可执行证明。
+// TestPaginationEquivalenceWithCroupier the equivalence proof: the same ticket-creation script is run against
+// croupier (read-time scan + offset cursor) and this implementation (write-time index + keyset cursor), comparing
+// items per page (by title; UUIDs are generated independently) — an executable proof that keyset pages = offset pages.
 func TestPaginationEquivalenceWithCroupier(t *testing.T) {
 	clock := steppingClock()
 	def := croupier.New(croupier.Options{Clock: clock, RequireAuth: func(next http.Handler) http.Handler {
@@ -557,7 +557,7 @@ func TestPaginationEquivalenceWithCroupier(t *testing.T) {
 		}
 	}
 
-	// 各自翻页(limit=2)收集全序标题;游标各自原样回传(不透明)。
+	// each implementation pages (limit=2) collecting the full title order; cursors are passed back verbatim (opaque).
 	collectTitles := func(p http.Handler) []string {
 		t.Helper()
 		var out []string
@@ -616,7 +616,7 @@ func defRequire(t *testing.T) func(http.Handler) http.Handler {
 
 func TestUnauthenticatedPaths(t *testing.T) {
 	p, _ := harness(t, func(o *Options) {
-		o.RequireAuth = func(next http.Handler) http.Handler { return next } // 放行但不注入身份
+		o.RequireAuth = func(next http.Handler) http.Handler { return next } // let through but inject no identity
 	})
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodPost, "/v1/support/tickets", `{"title":"t","body":"b"}`},

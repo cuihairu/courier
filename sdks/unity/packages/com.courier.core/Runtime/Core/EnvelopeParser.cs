@@ -1,11 +1,11 @@
-// L2 Core:响应信封解析(契约 primitives.md Frozen v1)。
-// 成功 {"data":...};失败 {"error":{code,message,retryable},"traceId":...};二者互斥。
-// 未知字段容忍;未知错误码容忍(TypedCode=null,wire 保留,兜底分支)。
+// L2 Core: response envelope parsing (contract primitives.md Frozen v1).
+// Success {"data":...}; failure {"error":{code,message,retryable},"traceId":...}; the two are mutually exclusive.
+// Unknown fields are tolerated; unknown error codes are tolerated (TypedCode=null, wire code preserved, fallback branch).
 using System.Collections.Generic;
 
 namespace Courier.Core
 {
-    /// <summary>信封解析结果:Data 与 Error 互斥。</summary>
+    /// <summary>Envelope parse result: Data and Error are mutually exclusive.</summary>
     public sealed class EnvelopeResult
     {
         public string DataJson { get; }
@@ -24,7 +24,7 @@ namespace Courier.Core
     {
         public static EnvelopeResult Parse(TransportResponse response)
         {
-            // 网络/网关异常可能没有 JSON body(5xx 网关直返、连接中断)。
+            // Network/gateway failures may carry no JSON body (raw 5xx from the gateway, dropped connection).
             if (string.IsNullOrWhiteSpace(response.Body))
             {
                 var fallback = new CourierError(
@@ -38,7 +38,7 @@ namespace Courier.Core
             Newtonsoft.Json.Linq.JToken token;
             using (var reader = new Newtonsoft.Json.JsonTextReader(new System.IO.StringReader(response.Body)))
             {
-                // RFC3339 时间串保持原样(JToken.Parse 默认会改写日期,契约要求毫秒精度 UTC 原文)。
+                // Keep RFC3339 timestamps verbatim (JToken.Parse rewrites dates by default; the contract requires the original millisecond-precision UTC text).
                 reader.DateParseHandling = Newtonsoft.Json.DateParseHandling.None;
                 token = Newtonsoft.Json.Linq.JToken.ReadFrom(reader);
             }
@@ -60,7 +60,7 @@ namespace Courier.Core
             return new EnvelopeResult(data == null ? "{}" : data.ToString(Newtonsoft.Json.Formatting.None), null);
         }
 
-        /// <summary>无信封时的兜底 wire code(errors.md HTTP 映射)。</summary>
+        /// <summary>Fallback wire code when there is no envelope (errors.md HTTP mapping).</summary>
         static string WireOf(int statusCode)
         {
             switch (statusCode)

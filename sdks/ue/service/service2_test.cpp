@@ -1,6 +1,6 @@
-// L2 Service M3/M4/M5 单测(cocos service2.test.ts 同构):app/config/branding/player/
-// assistant/payment/realname(含 consent v1.1)的 wire 形状、501 降级语义、typed 错误、缓存判据。
-// 运行:
+// L2 Service M3/M4/M5 unit tests (isomorphic to cocos service2.test.ts): wire shapes, 501 degradation semantics,
+// typed errors, and caching criteria for app/config/branding/player/assistant/payment/realname (including consent v1.1).
+// Run:
 //   cd sdks/ue/service
 //   g++ -std=c++17 -Wall -Wextra -I. -I../core -I../contract -o /tmp/courier_ue_service2_test service2_test.cpp && /tmp/courier_ue_service2_test
 #include <deque>
@@ -93,7 +93,7 @@ struct Harness {
 };
 
 int main() {
-    // ---- App 域(匿名可,501 → null) ----
+    // ---- App domain (anonymous allowed, 501 → null) ----
     {
         Harness h;
         h.sign_in();
@@ -111,14 +111,14 @@ int main() {
               "app version url");
 
         h.transport.enqueue(501, kDisabled);
-        h.transport.enqueue(501, kDisabled);  // 每端点一份(非 retryable,单次)
+        h.transport.enqueue(501, kDisabled);  // one per endpoint (non-retryable, single attempt)
         const auto maint = svc.check_maintenance();
         CHECK(maint.ok && !maint.data.has_value(), "app maintenance 501 → null");
         const auto env = svc.get_environment();
         CHECK(env.ok && !env.data.has_value(), "app environment 501 → null");
     }
     {
-        // 维护中 typed APP_MAINTENANCE(503)照常返,不进降级路径
+        // In-maintenance typed APP_MAINTENANCE(503) still returns normally, not on the degradation path
         Harness h;
         h.sign_in();
         h.transport.enqueue(503, error_envelope("APP_MAINTENANCE", "维护中"));
@@ -130,7 +130,7 @@ int main() {
         CHECK(out.error.http == 503, "typed http status");
     }
 
-    // ---- Config 域(缓存 + 重拉判据 + 501 → 空结果) ----
+    // ---- Config domain (cache + refetch criterion + 501 → empty result) ----
     {
         Harness h;
         h.sign_in();
@@ -165,7 +165,7 @@ int main() {
               "config 501 keeps cache");
     }
 
-    // ---- Branding 域(匿名,501 → null,version 判据) ----
+    // ---- Branding domain (anonymous, 501 → null, version criterion) ----
     {
         Harness h;
         h.sign_in();
@@ -190,7 +190,7 @@ int main() {
         CHECK(null_dto.ok && !null_dto.data.has_value(), "branding 501 → null");
     }
 
-    // ---- Player 域 ----
+    // ---- Player domain ----
     {
         Harness h;
         h.sign_in();
@@ -218,7 +218,7 @@ int main() {
         CHECK(chars.ok && !chars.data.has_value(), "player list_characters 501 → null");
     }
 
-    // ---- Assistant 域 ----
+    // ---- Assistant domain ----
     {
         Harness h;
         h.sign_in();
@@ -249,7 +249,7 @@ int main() {
         CHECK(null_q.ok && !null_q.data.has_value(), "assistant 501 → null");
     }
 
-    // ---- Payment 域 ----
+    // ---- Payment domain ----
     {
         Harness h;
         h.sign_in();
@@ -288,7 +288,7 @@ int main() {
         CHECK(!detail.data->payToken.has_value(), "payment detail no payToken");
     }
     {
-        // 他人订单 typed PAYMENT_ORDER_NOT_FOUND;501 → null(隐藏商城)
+        // Another player's order: typed PAYMENT_ORDER_NOT_FOUND; 501 → null (shop hidden)
         Harness h;
         h.sign_in();
         h.transport.enqueue(404, error_envelope("PAYMENT_ORDER_NOT_FOUND", "订单不存在"));
@@ -304,7 +304,7 @@ int main() {
         CHECK(skus.ok && !skus.data.has_value(), "payment 501 → null");
     }
 
-    // ---- RealName 域 ----
+    // ---- RealName domain ----
     {
         Harness h;
         h.sign_in();
@@ -340,7 +340,7 @@ int main() {
         CHECK(null_status.ok && !null_status.data.has_value(), "realname status 501 → null");
     }
 
-    // ---- App 域:维护/环境成功解码(可选字段缺省即缺键) ----
+    // ---- App domain: maintenance/environment successful decode (absent optional field = absent key) ----
     {
         Harness h;
         h.sign_in();
@@ -375,7 +375,7 @@ int main() {
         CHECK(!bad.ok && bad.error.wire == "COMMON_INVALID_ARGUMENT", "app check_update typed error");
     }
 
-    // ---- Player 域:角色分页解码 + 绑定 + 档案/更新 501 + typed 错误 ----
+    // ---- Player domain: character paging decode + binding + profile/update 501 + typed errors ----
     {
         Harness h;
         h.sign_in();
@@ -413,7 +413,7 @@ int main() {
         CHECK(!bad.data.has_value(), "player bind error carries no data");
     }
 
-    // ---- RealName 域:状态查询成功 + 提交错误面 + 未核验态字段缺省 ----
+    // ---- RealName domain: status query success + submit error surface + UNVERIFIED state omits fields ----
     {
         Harness h;
         h.sign_in();
@@ -442,7 +442,7 @@ int main() {
               "charge limits omitted stay absent");
     }
 
-    // ---- Payment 域:下单/列表 501 + SKU typed 错误 ----
+    // ---- Payment domain: order create/list 501 + SKU typed errors ----
     {
         Harness h;
         h.sign_in();
@@ -461,7 +461,7 @@ int main() {
         CHECK(h.transport.requests.size() == 5, "no retry on sku 404");
     }
 
-    // ---- 各域剩余错误面:typed 码原样上抛 ----
+    // ---- Remaining error surfaces per domain: typed codes surface as-is ----
     {
         Harness h;
         h.sign_in();
@@ -498,7 +498,7 @@ int main() {
         CHECK(pay.get_skus().error.wire == "COMMON_UNAVAILABLE", "payment skus error");
     }
 
-    // ---- 匿名游客登录带 platform:请求体下发 platform(可选字段) ----
+    // ---- Anonymous guest login with platform: the request body carries platform (optional field) ----
     {
         Harness h;
         h.client->init();
@@ -510,7 +510,7 @@ int main() {
                   "{\"deviceId\":\"device-1\",\"platform\":\"ios\"}", "guest platform in body");
     }
 
-    // ---- OAuth 换取:可选字段(tokenType/deviceId/platform)原样下发 ----
+    // ---- OAuth exchange: optional fields (tokenType/deviceId/platform) sent as-is ----
     {
         Harness h;
         h.transport.enqueue(200, data_envelope(kSessionJson));
@@ -530,7 +530,7 @@ int main() {
               "oauth exchange body carries optional fields");
     }
 
-    // ---- Config:region 维度入查询 + 未取过缓存时 get 返回 nullptr ----
+    // ---- Config: the region dimension joins the query + get returns nullptr before any cached fetch ----
     {
         Harness h;
         h.sign_in();
@@ -547,7 +547,7 @@ int main() {
         CHECK(cfg.get("k") != nullptr && cfg.get("k")->as_string() == "v", "config get after fetch");
     }
 
-    // ---- App 版本 501 + 维护 501(匿名域的安静降级) ----
+    // ---- App version 501 + maintenance 501 (quiet degradation on anonymous domains) ----
     {
         Harness h;
         h.sign_in();
@@ -562,7 +562,7 @@ int main() {
         CHECK(!svc.get_environment().data.has_value(), "app environment 501 → null");
     }
 
-    // ---- 订单列表成功解码 + 错误面;档案更新错误;绑定 501 ----
+    // ---- Order list successful decode + error surface; profile update error; bind 501 ----
     {
         Harness h;
         h.sign_in();
@@ -590,7 +590,7 @@ int main() {
         CHECK(!player.bind_character("p_1").data.has_value(), "player bind 501 → null");
     }
 
-    // ---- RealName:提交/时段/额度三处 501 降级 ----
+    // ---- RealName: 501 degradation at all three of submit/curfew/charge ----
     {
         Harness h;
         h.sign_in();
@@ -603,14 +603,14 @@ int main() {
         CHECK(!svc.charge_check(1).data.has_value(), "realname charge 501 → null");
     }
 
-    // ---- RealName.Consent 域(consent v1.1,F31):declare wire / status 透传 / VPC 幂等 / 501 → null ----
+    // ---- RealName.Consent domain (consent v1.1, F31): declare wire / status passthrough / VPC idempotency / 501 → null ----
     {
         Harness h;
         h.sign_in();
 
         RealNameService svc(&h.client->api());
 
-        // 申报即判定:响应 data = 同意状态(六态原样下发,SDK 不推断)。
+        // Declaration is the verdict: the response data = the consent state (all six states passed through as-is, the SDK does not infer).
         h.transport.enqueue(200, data_envelope("{\"state\":\"PENDING_PARENT\",\"declaredAt\":\"t1\"}"));
         const auto declared = svc.consent.declare_age("2015-06-20");
         CHECK(declared.ok && declared.data.has_value(), "consent declare ok");
@@ -634,7 +634,7 @@ int main() {
         CHECK(status.data->grantedAt.has_value() && *status.data->grantedAt == "t2",
               "consent grantedAt passthrough");
 
-        // VPC 请求:空体;回执 requestId + requestExpiresAt(PENDING_PARENT 期间幂等)。
+        // VPC request: empty body; the receipt carries requestId + requestExpiresAt (idempotent during PENDING_PARENT).
         h.transport.enqueue(200, data_envelope("{\"requestId\":\"req_1\",\"requestExpiresAt\":\"exp\"}"));
         const auto vpc = svc.consent.request_parent_consent();
         CHECK(vpc.ok && vpc.data.has_value(), "consent vpc ok");
@@ -645,7 +645,7 @@ int main() {
         CHECK(vpc.data->requestId == "req_1", "consent vpc requestId");
         CHECK(vpc.data->requestExpiresAt == "exp", "consent vpc requestExpiresAt");
 
-        // 各态时间戳只在对应态下发(缺省即缺键,客户端不推断);REVOKED 走 diagnostics 停发预留。
+        // Each state's timestamp is sent only in its corresponding state (absent = absent key, the client does not infer); REVOKED is reserved via diagnostics for discontinued delivery.
         h.transport.enqueue(200, data_envelope("{\"state\":\"REVOKED\",\"revokedAt\":\"t3\"}"));
         const auto revoked = svc.consent.status();
         CHECK(revoked.ok && revoked.data.has_value() && revoked.data->state == "REVOKED",
@@ -656,7 +656,7 @@ int main() {
                   !revoked.data->requestExpiresAt.has_value(),
               "consent absent state fields stay absent");
 
-        // 501 → 未启用(隐藏年龄门 UI,不进报错路径)。
+        // 501 → not enabled (hide the age-gate UI, not on the error path).
         h.transport.enqueue(501, kDisabled);
         const auto disabled = svc.consent.status();
         CHECK(disabled.ok && !disabled.data.has_value(), "consent status 501 → null");
@@ -665,7 +665,7 @@ int main() {
         h.transport.enqueue(501, kDisabled);
         CHECK(!svc.consent.request_parent_consent().data.has_value(), "consent vpc 501 → null");
 
-        // 非降级错误照常抛(不吞,同实名域 v1;零新增错误码)。
+        // Non-degradation errors still surface (not swallowed, same as the realname domain v1; zero new error codes).
         h.transport.enqueue(400, error_envelope("COMMON_INVALID_ARGUMENT", "bad birthDate"));
         const auto bad = svc.consent.declare_age("bad");
         CHECK(!bad.ok && bad.error.wire == "COMMON_INVALID_ARGUMENT", "consent declare typed error");

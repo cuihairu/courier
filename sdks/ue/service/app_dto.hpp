@@ -1,5 +1,5 @@
-// L2 Service App/Config/Branding 域 DTO(契约 app.md / config.md / branding.md Frozen v1)。
-// items/fields 为任意 JSON 值原样透传(SDK 不做二次校验——接入方结构变更是使用方错误)。
+// L2 Service App/Config/Branding domain DTOs (contracts app.md / config.md / branding.md Frozen v1).
+// items/fields are arbitrary JSON values passed through verbatim (the SDK does not re-validate — the integrator's schema changes are the consumer's problem).
 #ifndef COURIER_SERVICE_APP_DTO_HPP
 #define COURIER_SERVICE_APP_DTO_HPP
 
@@ -10,40 +10,40 @@
 
 namespace courier {
 
-/// 远程配置快照:configVersion(热生效判据)+ 命中条件的键值全量。
+/// Remote config snapshot: configVersion (hot-effect criterion) + the full key-value set matching the criteria.
 struct AppConfigDto {
     std::int64_t configVersion = 0;
     json::Value items = json::Value::object();
 };
 
-/// 品牌物料:version(热生效判据)+ 业务字段透传(SDK 零解释;消费全在接入方 UI)。
+/// Branding assets: version (hot-effect criterion) + business fields passed through (zero interpretation by the SDK; all consumption happens in the integrator's UI).
 struct BrandingDto {
     std::int64_t version = 0;
     json::Value fields = json::Value::object();
 };
 
-/// 版本检查:forceUpdate = appVersion < minVersion(服务端判定)。
+/// Version check: forceUpdate = appVersion < minVersion (server-side verdict).
 struct AppVersionDto {
     std::string latestVersion;
     std::string minVersion;
-    std::optional<std::string> updateUrl;  // 可选(payload 缺省即缺键,契约 app.md)
+    std::optional<std::string> updateUrl;  // optional (absent in the payload means a missing key, contract app.md)
     bool forceUpdate = false;
 };
 
-/// 维护状态:estimatedRecoveryAt/message 可选(缺省即缺键)。
+/// Maintenance status: estimatedRecoveryAt/message optional (absent in the payload means a missing key).
 struct AppMaintenanceDto {
     bool inMaintenance = false;
     std::optional<std::string> estimatedRecoveryAt;
     std::optional<std::string> message;
 };
 
-/// 环境回显:初始化校验(排查接错环境)。
+/// Environment echo: init-time validation (to catch a misconfigured environment).
 struct AppEnvironmentDto {
     std::string gameId;
     std::string env;
 };
 
-// ---- 解码(wire JSON → DTO;字段缺失安全) ----
+// ---- Decoding (wire JSON → DTO; safe on missing fields) ----
 
 inline AppConfigDto decode_app_config(const json::Value& v) {
     AppConfigDto d;

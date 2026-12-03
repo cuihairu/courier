@@ -1,9 +1,9 @@
-// Package chirp 推送通道默认 Provider(M2,契约 docs/contract/messages.md)。
+// Package chirp the default push-channel Provider (M2, contract docs/contract/messages.md).
 //
-// 能力域 messages(/v1/messages/stream),SSE(text/event-stream):
-// 单连接承载全部域事件(会话复用)、at-most-once(订阅缓冲满即丢,客户端拉取兜底)、
-// 25s 心跳注释帧保活、id 为连接内单调序号(M2 不做断线补发)。
-// 认证经注入的 RequireAuth(main 用 auth.RequireAuth(verifier));Provider 不感知会话实现。
+// Capability domain messages (/v1/messages/stream), SSE (text/event-stream): one connection carries all domain
+// events (connection reuse), at-most-once (drop when a subscription buffer is full, the client pulls as a fallback), 25s
+// heartbeat comment frames keep it alive, and id = a per-connection monotonic sequence number (M2 does no catch-up after a disconnect).
+// Auth goes through the injected RequireAuth (main uses auth.RequireAuth(verifier)); the Provider does not know the session implementation.
 package chirp
 
 import (
@@ -21,7 +21,7 @@ import (
 	"github.com/cuihairu/courier/gateway/providers"
 )
 
-// DefaultName 注册名(main.go 默认路由表指向它)。
+// DefaultName registration name (the main.go default route table points at it).
 const DefaultName = "chirp"
 
 const prefixMessages = "/v1/messages/"
@@ -31,19 +31,19 @@ const (
 	defaultBuffer    = 64
 )
 
-// Options 构造参数。
+// Options construction parameters.
 type Options struct {
-	// Name 供应商标识(默认 DefaultName)。
+	// Name provider identifier (default DefaultName).
 	Name string
-	// RequireAuth 认证中间件(契约:通道为已认证玩家服务,匿名 401)。
+	// RequireAuth auth middleware (contract: the channel serves authenticated players; anonymous = 401).
 	RequireAuth func(http.Handler) http.Handler
-	// Heartbeat 心跳间隔(契约 25s;测试可调短)。
+	// Heartbeat heartbeat interval (contract 25s; tests may shorten it).
 	Heartbeat time.Duration
-	// SubBuffer 单订阅者缓冲(满即丢该订阅者的此条事件:at-most-once)。
+	// SubBuffer per-subscriber buffer (when full, that subscriber's copy of this event is dropped: at-most-once).
 	SubBuffer int
 }
 
-// MessageProvider SSE 推送通道。
+// MessageProvider the SSE push channel.
 type MessageProvider struct {
 	name      string
 	hub       *Hub
@@ -52,7 +52,7 @@ type MessageProvider struct {
 	buffer    int
 }
 
-// New 构造推送通道 Provider。
+// New builds the push-channel Provider.
 func New(opts Options) *MessageProvider {
 	if opts.Heartbeat <= 0 {
 		opts.Heartbeat = defaultHeartbeat
@@ -76,10 +76,10 @@ func New(opts Options) *MessageProvider {
 	}
 }
 
-// Hub 暴露事件枢纽(main/herald/croupier 装配 Notify 用)。
+// Hub exposes the event hub (used by main/herald/croupier to wire up Notify).
 func (p *MessageProvider) Hub() *Hub { return p.hub }
 
-// Hub 事件枢纽:域 Provider 经 Notify 钩子发布,流订阅者消费。
+// Hub the event hub: domain Providers publish via the Notify hook, stream subscribers consume.
 type Hub struct {
 	mu   sync.RWMutex
 	subs map[*subscriber]struct{}
@@ -90,13 +90,13 @@ type subscriber struct {
 	ch chan outbound
 }
 
-// outbound 已序列化的单条事件帧载荷。
+// outbound a serialized single event frame payload.
 type outbound struct {
 	typ  string
 	data []byte
 }
 
-// NewHub 空枢纽(buffer 为单订阅者缓冲)。
+// NewHub an empty hub (buffer is the per-subscriber buffer).
 func NewHub(buffer int) *Hub {
 	if buffer <= 0 {
 		buffer = defaultBuffer
@@ -104,33 +104,33 @@ func NewHub(buffer int) *Hub {
 	return &Hub{subs: make(map[*subscriber]struct{})}
 }
 
-// Publish 广播一条事件。缓冲满的订阅者直接丢弃该条(at-most-once,契约语义;
-// 客户端以拉取兜底,通道是优化不是依赖)。
+// Publish broadcasts one event. Subscribers whose buffer is full simply drop that entry (at-most-once, contract semantics;
+// the client falls back to pulling — the channel is an optimization, not a dependency).
 func (h *Hub) Publish(eventType string, data any) {
 	payload, err := json.Marshal(data)
 	if err != nil {
-		return // data 序列化失败不广播(域 DTO 均为可序列化结构,此为防御)
+		return // a serialization failure of data is not broadcast (all domain DTOs are serializable structs; this is defensive)
 	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for sub := range h.subs {
 		select {
 		case sub.ch <- outbound{typ: eventType, data: payload}:
-		default: // 满:丢
+		default: // full: drop
 		}
 	}
 }
 
-// Name 供应商标识。
+// Name provider identifier.
 func (p *MessageProvider) Name() string { return p.name }
 
-// Capability 能力域:messages。
+// Capability capability domain: messages.
 func (p *MessageProvider) Capability() providers.Capability { return providers.CapMessages }
 
-// HealthCheck 内存枢纽常驻可用。
+// HealthCheck the in-memory hub is always available.
 func (p *MessageProvider) HealthCheck(_ context.Context) error { return nil }
 
-// ServeHTTP 分发 /v1/messages/*(契约仅 stream 一个端点)。
+// ServeHTTP dispatches /v1/messages/* (the contract has the single stream endpoint).
 func (p *MessageProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, prefixMessages)
 	switch {
@@ -145,7 +145,7 @@ func (p *MessageProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleStream SSE 长连接。
+// handleStream the SSE long-lived connection.
 func (p *MessageProvider) handleStream(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -166,7 +166,7 @@ func (p *MessageProvider) handleStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no") // nginx 透传不缓冲
+	w.Header().Set("X-Accel-Buffering", "no") // pass-through for nginx, no buffering
 	w.WriteHeader(http.StatusOK)
 	_, _ = fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()

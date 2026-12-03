@@ -1,17 +1,17 @@
-# M2 服务域单测(cocos service.test.ts 同构):SSE 帧解析 + 公告/客服 wire 形状与
-# typed 错误。运行(从仓库根):
+# M2 service-domain unit tests (isomorphic to cocos service.test.ts): SSE frame parsing + announcement/support wire
+# shapes and typed errors. Run (from the repo root):
 #   godot --headless --path sdks/godot --script tests/test_service.gd
 extends SceneTree
 
 var failed: int = 0
-# GDScript 语义:Callable 弱引用目标(client 被回收则 token_provider 失效,
-# Bearer 预检即失败)。用例帧经此持活当前 client(与接入方持 CourierClient 同构)。
+# GDScript semantics: Callable weak-reference target (if the client is reclaimed, token_provider goes dead and the
+# Bearer pre-check fails). The test-case frame keeps the current client alive through this (isomorphic to an integrator holding a CourierClient).
 var _client: CourierClient
 
 
 class FakeTransport extends CourierTransport:
-	# 脚本化假传输:记录请求,按队列回放响应;每次 send 让出一帧
-	# (模拟真实网络往返,协程语义与 TS Promise 对齐)。
+	# Scripted fake transport: records requests, replays responses from a queue; each send yields one frame
+	# (simulating a real network round trip, coroutine semantics aligned with TS Promise).
 	var tree: SceneTree
 	var requests: Array = []
 	var queue: Array = []
@@ -65,7 +65,7 @@ func new_services(transport: FakeTransport, cfg_override: Dictionary = {}) -> Co
 	return CourierServices.new(_client)
 
 
-# ---- SSE 帧解析(契约 messages.md) ----
+# ---- SSE frame parsing (contract messages.md) ----
 
 func t_sse_standard() -> void:
 	var p := CourierSseParser.new()
@@ -82,7 +82,7 @@ func t_sse_standard() -> void:
 	check(str(evt.get("id", "")) == "7", "id 应解析")
 	check(str(evt["data"]) == "{\"id\":\"ann_1\"}", "data 应剥冒号后单个空格")
 
-	# 纯注释帧不结算事件
+	# a comment-only frame settles no event
 	check(p.feed_line(": ping") == null, "心跳注释应无事件")
 	check(p.feed_line("") == null, "纯注释帧空行不应出事件")
 
@@ -90,7 +90,7 @@ func t_sse_standard() -> void:
 func t_sse_multiline() -> void:
 	var p := CourierSseParser.new()
 	p.feed_line("event: x.y")
-	p.feed_line("data:line1")  # 冒号无空格也解析
+	p.feed_line("data:line1")  # parsed even without a space after the colon
 	p.feed_line("data: line2")
 	var evt: Variant = p.feed_line("")
 	check(evt != null, "多行 data 应结算出事件")
@@ -100,10 +100,10 @@ func t_sse_multiline() -> void:
 func t_sse_unknown_reset() -> void:
 	var p := CourierSseParser.new()
 	p.feed_line("event: a.b")
-	p.feed_line("retry: 3000")  # 未知字段容忍(契约 versioning.md)
+	p.feed_line("retry: 3000")  # unknown-field tolerance (contract versioning.md)
 	p.feed_line("data: 1")
 	check(p.feed_line("") != null, "正常帧应结算")
-	p.reset()  # 半帧残留清空
+	p.reset()  # half-frame leftovers cleared
 	p.feed_line("data: leftover-from-old-frame")
 	var evt: Variant = p.feed_line("")
 	check(evt != null, "reset 后新帧应结算")
@@ -111,7 +111,7 @@ func t_sse_unknown_reset() -> void:
 	check(str(evt["data"]) == "leftover-from-old-frame", "reset 应清残留")
 
 
-# ---- 公告域(契约 announcement.md) ----
+# ---- announcement domain (contract announcement.md) ----
 
 func t_announcement_list() -> void:
 	var transport := FakeTransport.new(self)
@@ -142,7 +142,7 @@ func t_announcement_not_found() -> void:
 	check(transport.requests.size() == 2, "404 不重试(实际 %d)" % transport.requests.size())
 
 
-# ---- 客服域(契约 support.md) ----
+# ---- support domain (contract support.md) ----
 
 func t_support_create() -> void:
 	var transport := FakeTransport.new(self)
@@ -159,7 +159,7 @@ func t_support_create() -> void:
 			"提单 body 不符")
 	check(str(ticket["data"]["status"]) == "OPEN", "工单应解析")
 
-	# category 缺省:键不下发
+	# category omitted: the key is not sent
 	transport.enqueue(200, success('{"id":"tkt_2","title":"t","status":"OPEN","createdAt":"t","updatedAt":"t"}'))
 	await svc.support.create_ticket({"title": "t", "body": "b"})
 	var raw: Dictionary = JSON.parse_string(str(transport.requests[2].get("jsonBody", "")))
@@ -207,7 +207,7 @@ func t_support_faq() -> void:
 			"空关键词不带参数")
 
 
-# ---- v1.1 F45:举报与处罚申诉 ----
+# ---- v1.1 F45: reports and penalty appeals ----
 
 func t_support_report() -> void:
 	var transport := FakeTransport.new(self)
@@ -224,7 +224,7 @@ func t_support_report() -> void:
 			"举报 body 不符")
 	check(str(rep["data"]["id"]) == "rpt_1", "举报应返回 rpt_ id")
 
-	# detail 缺省:键不下发
+	# detail omitted: the key is not sent
 	transport.enqueue(200, success('{"id":"rpt_2"}'))
 	await svc.support.create_report({"targetType": "TICKET", "targetId": "tkt_1", "reason": "SPAM"})
 	var raw: Dictionary = JSON.parse_string(str(transport.requests[2].get("jsonBody", "")))
@@ -273,7 +273,7 @@ func t_support_penalties() -> void:
 	check(transport.requests.size() == 6, "409/404 不重试(实际 %d)" % transport.requests.size())
 
 
-# ---- v1.1 F76:多语内容 ----
+# ---- v1.1 F76: multilingual content ----
 
 func t_announcement_language() -> void:
 	var transport := FakeTransport.new(self)

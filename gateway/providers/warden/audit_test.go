@@ -1,6 +1,6 @@
-// 审计留痕(F33)warden 侧验收:关键动作产出事件、nil sink 零产出、S2S 鉴权失败与
-// 入参非法不留痕,以及 realname.md 红线——事件永不携带姓名/证件号明文或指纹。
-// 接收面(LogSink/HTTPSink)单测在 gateway/audit/audit_test.go。
+// Audit trail (F33) warden-side acceptance: key actions produce events, a nil sink produces nothing, S2S auth failures and
+// invalid inputs leave no trail, plus the realname.md red line — events never carry name/ID-number plaintext or fingerprints.
+// Sink-side (LogSink/HTTPSink) unit tests live in gateway/audit/audit_test.go.
 package warden
 
 import (
@@ -15,7 +15,7 @@ import (
 	"github.com/cuihairu/courier/gateway/audit"
 )
 
-// captureSink 捕获事件留断言用。
+// captureSink captures events for assertions.
 type captureSink struct{ events []audit.AuditEvent }
 
 func (s *captureSink) Record(e audit.AuditEvent) { s.events = append(s.events, e) }
@@ -24,7 +24,7 @@ func newWardenWithSink(clock func() time.Time, sink audit.AuditSink) *Warden {
 	return New(Options{Clock: clock, RequireAuth: newAuthW, S2SToken: "s2s", AuditSink: sink})
 }
 
-// hitAll 走一遍四个留痕端点(verify 用未成年证件触发 curfew/charge 的 denied 面)。
+// hitAll walks the four audited endpoints (verify uses a minor's ID to trigger the denied side of curfew/charge).
 func hitAll(t *testing.T, w *Warden) {
 	t.Helper()
 	code, _ := post(t, w, "/v1/realname/verify", "tok", `{"name":"张敏","idNumber":"`+minorID+`"}`)
@@ -50,7 +50,7 @@ func TestAudit_KeyActionsEmitted(t *testing.T) {
 
 	want := []struct{ action, outcome string }{
 		{audit.AuditActionVerify, stateVerified},
-		{audit.AuditActionCurfew, audit.AuditOutcomeDenied}, // 未成年 @周四 15:00 → 不可玩
+		{audit.AuditActionCurfew, audit.AuditOutcomeDenied}, // minor @ Thursday 15:00 → not playable
 		{audit.AuditActionChargeCheck, audit.AuditOutcomeAllowed},
 		{audit.AuditActionPlaytimeReport, audit.AuditOutcomeOK},
 	}
@@ -67,7 +67,7 @@ func TestAudit_KeyActionsEmitted(t *testing.T) {
 		if !e.At.Equal(nowThursday) {
 			t.Errorf("事件[%d] At = %v, want Clock 口径 %v", i, e.At, nowThursday)
 		}
-		// TraceID 恒非空(未经中间件时现场生成,32 位 hex)。
+		// TraceID is always non-empty (generated on the spot without middleware, 32-bit hex).
 		if b, err := hex.DecodeString(e.TraceID); err != nil || len(b) != 16 {
 			t.Errorf("事件[%d] TraceID = %q", i, e.TraceID)
 		}
@@ -87,18 +87,18 @@ func TestAudit_StatusIsPureRead_NoEvent(t *testing.T) {
 
 func TestAudit_NilSink_NoPanicNoEvents(t *testing.T) {
 	w := New(Options{Clock: fixedClock(nowThursday), RequireAuth: newAuthW, S2SToken: "s2s"})
-	hitAll(t, w) // nil sink:不产出也不 panic
+	hitAll(t, w) // nil sink: no output and no panic
 }
 
 func TestAudit_AuthFailureAndInvalidInput_NoEvent(t *testing.T) {
 	sink := &captureSink{}
 	w := newWardenWithSink(fixedClock(nowThursday), sink)
-	// S2S 凭证错误 → 401,动作未发生,不留痕。
+	// Wrong S2S credential → 401, the action never happened, no trail.
 	if code, _ := post(t, w, "/v1/realname/playtime-report", "wrong",
 		`{"accountId":"acc_1","date":"2026-10-08","playMinutes":1}`); code != 401 {
 		t.Fatalf("s2s 401: %d", code)
 	}
-	// 入参非法挡在边缘(400):结构化错误 + trace 已覆盖,不产生审计事件。
+	// Invalid input is stopped at the edge (400): structured error + trace already cover it; no audit event is produced.
 	if code, _ := post(t, w, "/v1/realname/verify", "tok", `{"name":"","idNumber":"x"}`); code != 400 {
 		t.Fatalf("verify 400: %d", code)
 	}
@@ -110,8 +110,8 @@ func TestAudit_AuthFailureAndInvalidInput_NoEvent(t *testing.T) {
 	}
 }
 
-// 红线(realname.md):审计事件只含账号维度元数据——姓名/证件号明文与
-// SHA-256 指纹都不得出现在事件及其序列化形状里。
+// Red line (realname.md): audit events carry only account-level metadata — name/ID-number plaintext and
+// SHA-256 fingerprints must not appear in the event or its serialized shape.
 func TestAudit_RedLine_NeverCarriesIdentityInput(t *testing.T) {
 	sink := &captureSink{}
 	w := newWardenWithSink(fixedClock(nowThursday), sink)
@@ -134,7 +134,7 @@ func TestAudit_RedLine_NeverCarriesIdentityInput(t *testing.T) {
 	}
 }
 
-// sink 失败不得反向打断合规动作:verify 在 sink 报错时仍 200。
+// A sink failure must not break the compliance action in reverse: verify still returns 200 when the sink errors.
 func TestAudit_FailingSink_DoesNotBreakVerifyPath(t *testing.T) {
 	w := New(Options{
 		Clock: fixedClock(nowThursday), RequireAuth: newAuthW, S2SToken: "s2s",

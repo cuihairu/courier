@@ -1,6 +1,6 @@
-// M3 诊断可选包测试(契约 diagnostics.md Frozen v1 验收):四类默认零上报;
-// 逐类开启逐类生效;运行时关闭立即归零;wire schema(路径去 query、指标注册表、
-// props 原样键、≤1KB 校验);上报失败静默不反噬。
+// M3 diagnostics optional-package tests (contract diagnostics.md Frozen v1 acceptance): all four categories send zero by default;
+// each category activates when enabled individually; disabling at runtime zeroes immediately; wire schema (path without query, metric registry,
+// props keys verbatim, <=1KB validation); a failed report is swallowed and never bites back into the game.
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -12,7 +12,7 @@ using Xunit;
 
 namespace Courier.DiagnosticsTests
 {
-    // 极简假通道:同步完成,请求全部留痕;Fallback 可注入故障。
+    // Minimal fake channel: completes synchronously and records every request; Fallback can inject a fault.
     sealed class FakeTransport : ITransport
     {
         public readonly List<TransportRequest> Requests = new List<TransportRequest>();
@@ -59,12 +59,12 @@ namespace Courier.DiagnosticsTests
             var transport = new FakeTransport();
             var hub = DiagnosticsHub.Create(new DiagnosticsOptions(), transport, Resource());
 
-            Assert.False(hub.IsEnabled(DiagnosticsCategory.Crash)); // 默认全关
+            Assert.False(hub.IsEnabled(DiagnosticsCategory.Crash)); // all off by default
             Assert.False(hub.IsEnabled(DiagnosticsCategory.Trace));
             Assert.False(hub.IsEnabled(DiagnosticsCategory.Performance));
             Assert.False(hub.IsEnabled(DiagnosticsCategory.Analytics));
 
-            // 调遍四类接口:一次发送都不发生(验收:默认零上报)。
+            // Call all four category APIs: not a single send happens (acceptance: zero reports by default).
             hub.Crash.Report("boom", "stack", null);
             hub.Crash.Breadcrumb("进入主城");
             hub.Trace.Span("op", 5, "/p");
@@ -85,7 +85,7 @@ namespace Courier.DiagnosticsTests
         {
             var transport = new FakeTransport();
             var o = new DiagnosticsOptions();
-            o.Crash.Enabled = true; // 只开开关,没配端点 = 未配置(安全侧归零)
+            o.Crash.Enabled = true; // only the flag on, no endpoint configured = unconfigured (fails safe to zero)
             var hub = DiagnosticsHub.Create(o, transport, Resource());
 
             Assert.False(hub.IsEnabled(DiagnosticsCategory.Crash));
@@ -101,7 +101,7 @@ namespace Courier.DiagnosticsTests
                 "https://diag.example.com/events"), transport, Resource());
 
             hub.Analytics.Track("level_complete", new Dictionary<string, object> { { "level", 7 } });
-            // 其余三类照调,零上报(验收:逐类开启逐类生效)。
+            // Call the other three categories as usual, zero reports (acceptance: each category takes effect only when enabled).
             hub.Crash.Report("boom", "stack", null);
             hub.Trace.Span("op", 5, "/p");
             hub.Performance.Startup(100);
@@ -125,7 +125,7 @@ namespace Courier.DiagnosticsTests
 
             for (var i = 1; i <= 21; i++)
             {
-                hub.Crash.Breadcrumb("b" + i); // 环形 20:b1 被挤出
+                hub.Crash.Breadcrumb("b" + i); // ring of 20: b1 is pushed out
             }
             hub.Crash.Report("boom", "NullRef at ...", "trace_9");
 
@@ -137,11 +137,11 @@ namespace Courier.DiagnosticsTests
             Assert.Equal("2.0.0", (string)body["appVersion"]);
             var crumbs = (JArray)body["breadcrumbs"];
             Assert.Equal(20, crumbs.Count);
-            Assert.Equal("b2", (string)crumbs[0]);   // b1 已被挤出
+            Assert.Equal("b2", (string)crumbs[0]);   // b1 has been evicted
             Assert.Equal("b21", (string)crumbs[19]);
-            Assert.Null(body["traceId_x"]); // 无中生有字段不出现
+            Assert.Null(body["traceId_x"]); // no fabricated fields appear
 
-            // 报告送出后 breadcrumb 清空:再报一次无 crumbs。
+            // Breadcrumbs are cleared once the report is sent: a second report carries no crumbs.
             transport.Requests.Clear();
             hub.Crash.Report("again", "s", null);
             var body2 = JObject.Parse(Assert.Single(transport.Requests).JsonBody);
@@ -158,7 +158,7 @@ namespace Courier.DiagnosticsTests
             hub.Trace.Span("support.ticket.create", 42, "/v1/support/tickets?token=secret");
 
             var body = JObject.Parse(Assert.Single(transport.Requests).JsonBody);
-            // URL 只记 path 不记 query(token 不进诊断)
+            // The URL keeps the path only, never the query (tokens never enter diagnostics)
             Assert.Equal("/v1/support/tickets", (string)body["path"]);
             Assert.Equal(42, (int)body["durationMs"]);
             Assert.Equal("support.ticket.create", (string)body["name"]);
@@ -187,7 +187,7 @@ namespace Courier.DiagnosticsTests
             var body = JObject.Parse(transport.Requests[2].JsonBody);
             Assert.Equal(95, (int)body["value"]);
             var dims = (JObject)body["dims"];
-            Assert.Equal("ios", (string)dims["platform"]);       // 维度只有 platform + appVersion
+            Assert.Equal("ios", (string)dims["platform"]);       // dimensions are only platform + appVersion
             Assert.Equal("2.0.0", (string)dims["appVersion"]);
             Assert.Equal(2, dims.Count);
         }
@@ -201,17 +201,17 @@ namespace Courier.DiagnosticsTests
             Assert.Throws<ArgumentException>(() => hub.Analytics.Track(null, null));
             Assert.Throws<ArgumentException>(() => hub.Analytics.Track("   ", null));
             Assert.Throws<ArgumentException>(() => hub.Analytics.Track(new string('e', 65), null));
-            // props 值非原始类型 / 键为空 = 使用方错误
+            // A non-primitive props value / an empty key = caller error
             Assert.Throws<ArgumentException>(() => hub.Analytics.Track("evt",
                 new Dictionary<string, object> { { "obj", new object() } }));
             Assert.Throws<ArgumentException>(() => hub.Analytics.Track("evt",
                 new Dictionary<string, object> { { "", 1 } }));
-            // 单条 > 1KB 拒绝(不静默截断)
+            // A single entry > 1KB is rejected (no silent truncation)
             Assert.Throws<ArgumentException>(() => hub.Analytics.Track("evt",
                 new Dictionary<string, object> { { "blob", new string('x', 1100) } }));
-            Assert.Empty(transport.Requests); // 违例条目一次都没发
+            Assert.Empty(transport.Requests); // the violating entry was never sent
 
-            // 边界合法:64 字符名 + 原样键(不走 camelCase 改写)
+            // Valid boundary: 64-char name + keys kept verbatim (no camelCase rewriting)
             hub.Analytics.Track(new string('e', 64),
                 new Dictionary<string, object> { { "Level_ID", 3 }, { "ratio", 0.5 }, { "ok", true } });
             var body = JObject.Parse(Assert.Single(transport.Requests).JsonBody);
@@ -226,15 +226,15 @@ namespace Courier.DiagnosticsTests
         {
             var transport = new FakeTransport
             {
-                Fallback = _ => throw new TransportException("net down", null), // 网络层异常
+                Fallback = _ => throw new TransportException("net down", null), // transport-level exception
             };
             var hub = DiagnosticsHub.Create(Only(DiagnosticsCategory.Analytics), transport, Resource());
 
-            hub.Analytics.Track("evt", null); // 不抛:诊断永不反噬游戏
+            hub.Analytics.Track("evt", null); // no throw: diagnostics never bite back into the game
 
             var transport500 = new FakeTransport { Fallback = _ => new TransportResponse { StatusCode = 500 } };
             var hub2 = DiagnosticsHub.Create(Only(DiagnosticsCategory.Crash), transport500, Resource());
-            hub2.Crash.Report("boom", "s", null); // 非 2xx 同样静默丢弃
+            hub2.Crash.Report("boom", "s", null); // non-2xx is also silently dropped
         }
 
         [Fact]
@@ -249,9 +249,9 @@ namespace Courier.DiagnosticsTests
             hub.SetEnabled(DiagnosticsCategory.Analytics, false);
             Assert.False(hub.IsEnabled(DiagnosticsCategory.Analytics));
             hub.Analytics.Track("evt", null);
-            Assert.Single(transport.Requests); // 关闭后零上报(验收)
+            Assert.Single(transport.Requests); // zero reports after disable (acceptance)
 
-            // crash 上下文随关闭清空:重开后报告无 breadcrumb。
+            // The crash context clears on disable: after re-enabling the report carries no breadcrumbs.
             var crashHub = DiagnosticsHub.Create(Only(DiagnosticsCategory.Crash), transport, Resource());
             crashHub.Crash.Breadcrumb("ctx");
             crashHub.SetEnabled(DiagnosticsCategory.Crash, false);
@@ -266,16 +266,16 @@ namespace Courier.DiagnosticsTests
         {
             var transport = new FakeTransport();
             var o = new DiagnosticsOptions();
-            o.Trace.Endpoint = "https://diag.example.com/trace"; // 只配端点不开开关
+            o.Trace.Endpoint = "https://diag.example.com/trace"; // endpoint configured, flag still off
             var hub = DiagnosticsHub.Create(o, transport, Resource());
             Assert.False(hub.IsEnabled(DiagnosticsCategory.Trace));
 
-            hub.SetEnabled(DiagnosticsCategory.Trace, true); // 端点已配 → 可开
+            hub.SetEnabled(DiagnosticsCategory.Trace, true); // endpoint configured -> can enable
             Assert.True(hub.IsEnabled(DiagnosticsCategory.Trace));
             hub.Trace.Span("op", 1, "/p");
             Assert.Single(transport.Requests);
 
-            hub.SetEnabled(DiagnosticsCategory.Analytics, true); // 没端点 → 保持关
+            hub.SetEnabled(DiagnosticsCategory.Analytics, true); // no endpoint -> stays off
             Assert.False(hub.IsEnabled(DiagnosticsCategory.Analytics));
             hub.Analytics.Track("evt", null);
             Assert.Single(transport.Requests);

@@ -1,7 +1,7 @@
-// L2 Core 传输抽象(cocos transport.ts / unity ITransport 同构):平台各自实现,
-// SDK 其余部分零平台引用。UE 侧由 L3 适配器以引擎 Http 模块实现;测试注入脚本化
-// fake。传输失败(网络/超时)归一为 TransportError——ApiClient 映射
-// COMMON_UNAVAILABLE 走既有重试口径。
+// L2 Core transport abstraction (isomorphic to cocos transport.ts / unity ITransport): each platform implements it,
+// and the rest of the SDK has zero platform references. On the UE side the L3 adapter implements it with the engine's Http module; tests inject a
+// scripted fake. Transport failures (network/timeout) are normalized into TransportError — ApiClient maps them to
+// COMMON_UNAVAILABLE and the existing retry contract applies.
 #ifndef COURIER_CORE_TRANSPORT_HPP
 #define COURIER_CORE_TRANSPORT_HPP
 
@@ -14,13 +14,13 @@ struct TransportRequest {
     std::string method;
     std::string url;
     std::map<std::string, std::string> headers;
-    std::string json_body;  // 空 = 无请求体
+    std::string json_body;  // empty = no request body
     int timeout_ms = 10000;
 };
 
 struct TransportResponse {
     int status_code = 0;
-    std::map<std::string, std::string> headers;  // 键已小写(实现侧归一)
+    std::map<std::string, std::string> headers;  // keys are lower-cased (normalized by the implementation)
     std::string body;
 };
 

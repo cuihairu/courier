@@ -1,6 +1,6 @@
-// 内置自有端点直发实现(契约「上报 Schema 与数据范围」wire)。单条一请求,
-// v1 直发不缓冲;失败(网络错/非 2xx)静默丢弃——诊断永不反噬游戏(红线 6)。
-// Sentry / OTLP 适配由接入方按同一接口接生态 SDK,不在此处。
+// Built-in direct-send implementation to our own endpoints (contract "reporting schema and data scope" wire).
+// One request per item, v1 sends directly with no buffering; failures (network error/non-2xx) are dropped
+// silently - diagnostics never harms the game (red line 6). Sentry / OTLP adapters are the integrator's.
 using System.Collections.Generic;
 using System.Text;
 using System.Threading;
@@ -10,7 +10,7 @@ using Newtonsoft.Json.Linq;
 
 namespace Courier.Diagnostics
 {
-    // 四类内置 reporter 的公共底座:fire-and-forget POST。
+    // Common base for the four built-in reporters: fire-and-forget POST.
     abstract class HttpReporter
     {
         protected readonly ITransport Transport;
@@ -40,7 +40,7 @@ namespace Courier.Diagnostics
             }
         }
 
-        /// <summary>运行时关闭回调(清采集上下文;契约:关闭即清空)。</summary>
+        /// <summary>Runtime disable callback (clears the collection context; contract: disabling clears it).</summary>
         public virtual void OnDisabled() { }
 
         protected void Post(object payload)
@@ -48,7 +48,7 @@ namespace Courier.Diagnostics
             PostRaw(Json.Serialize(payload));
         }
 
-        // 显式弃置任务:内部吞掉一切异常(网络错/非 2xx 都不反噬调用方)。
+        // Task explicitly discarded: every exception is swallowed internally (network errors and non-2xx never reach the caller).
         protected void PostRaw(string json)
         {
             _ = SendAsync(json);
@@ -67,16 +67,16 @@ namespace Courier.Diagnostics
                     TimeoutMs = 10000,
                 };
                 await Transport.SendAsync(req, CancellationToken.None).ConfigureAwait(false);
-                // 2xx = 受理(响应体丢弃);其余丢弃该条——不重试、不缓存(红线 6)。
+                // 2xx = accepted (response body discarded); anything else drops this item - no retry, no caching (red line 6).
             }
             catch
             {
-                // 网络层异常静默丢弃:诊断数据可丢,游戏不可断。
+                // Network-layer exceptions are dropped silently: diagnostic data is expendable, the game is not.
             }
         }
     }
 
-    // Crash / Error:breadcrumb 环形 20 条,报告即随附并清空。
+    // Crash / Error: 20-deep ring buffer of breadcrumbs, attached to and cleared with each report.
     sealed class CrashReporter : HttpReporter, ICrashDiagnostics
     {
         const int MaxBreadcrumbs = 20;
@@ -109,7 +109,7 @@ namespace Courier.Diagnostics
             lock (_gate)
             {
                 crumbs = _breadcrumbs.ToArray();
-                _breadcrumbs.Clear(); // 已随本次报告送出
+                _breadcrumbs.Clear(); // already sent out with this report
             }
             Post(new
             {
@@ -135,7 +135,7 @@ namespace Courier.Diagnostics
         }
     }
 
-    // Trace:URL 只记 path 不记 query(契约数据范围);空名 span 无意义,丢弃。
+    // Trace: URLs record the path only, never the query (contract data scope); a span with an empty name is meaningless and dropped.
     sealed class TraceReporter : HttpReporter, ITraceDiagnostics
     {
         public TraceReporter(ITransport transport, DiagnosticsResource resource,
@@ -150,7 +150,7 @@ namespace Courier.Diagnostics
             }
             Post(new
             {
-                // resource 固定属性集;未采集的字段不下发(契约:字段缺省即未设置)。
+                // fixed attribute set for resource; uncollected fields are not sent (contract: an absent field means unset).
                 @resource = ResourceAttrs(),
                 name,
                 durationMs,
@@ -168,7 +168,7 @@ namespace Courier.Diagnostics
             return i < 0 ? path : path.Substring(0, i);
         }
 
-        // 固定集逐项补(null 字段不入 wire)。
+        // Fill the fixed set item by item (null fields stay off the wire).
         Dictionary<string, string> ResourceAttrs()
         {
             var attrs = new Dictionary<string, string> { { "service.name", "courier.sdk" } };
@@ -181,7 +181,7 @@ namespace Courier.Diagnostics
         }
     }
 
-    // Performance:三个注册指标(契约指标名注册表),维度 platform + app.version。
+    // Performance: the three registered metrics (contract metric-name registry), dimensions platform + app.version.
     sealed class PerformanceReporter : HttpReporter, IPerformanceDiagnostics
     {
         public PerformanceReporter(ITransport transport, DiagnosticsResource resource,
@@ -203,8 +203,8 @@ namespace Courier.Diagnostics
         }
     }
 
-    // Analytics:props 平铺、原始类型、单条 ≤1KB;违例 = 使用方错误(抛参数错)。
-    // props 键名由接入方登记,JObject 原样平铺(不走 camelCase resolver,不改接入方键)。
+    // Analytics: props are flattened, primitive types, at most 1KB per event; violations = caller misuse (throws argument error).
+    // Property key names are registered by the integrator; the JObject is flattened as-is (no camelCase resolver, integrator keys untouched).
     sealed class AnalyticsReporter : HttpReporter, IAnalyticsDiagnostics
     {
         const int MaxEventName = 64;
@@ -244,10 +244,10 @@ namespace Courier.Diagnostics
                 throw new System.ArgumentException(
                     "埋点单条总大小须 ≤ 1KB(含 eventName/sessionId/props),契约 diagnostics.md");
             }
-            PostRaw(json); // 已是定稿 wire(JObject 原样键),不再过 resolver
+            PostRaw(json); // already the finalized wire format (JObject keys as-is), no further resolver pass
         }
 
-        // 原始类型白名单(string/bool/整型/浮点);其余 = 使用方错误。
+        // Primitive-type allowlist (string/bool/integer/float); anything else = caller misuse.
         static JToken ToToken(string key, object value)
         {
             if (value is string s) return new JValue(s);

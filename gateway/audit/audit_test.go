@@ -1,7 +1,7 @@
-// 审计接收面单测:LogSink 每事件一行 JSON;HTTPSink 直写形状(POST/凭证/体)与
-// 尽力交付语义(非 2xx / 网络失败 / 超时只记日志不 panic 不阻断);红线——事件
-// 体永不携带姓名 / 证件号明文或指纹。留痕触发行为由各 Provider 的测试覆盖
-// (warden audit_test.go / wardenalt audit_test.go)。
+// Unit tests for the audit receiver surface: LogSink emits one JSON line per event; HTTPSink direct-write
+// shape (POST/credential/body) and best-effort semantics (non-2xx / network failure / timeout only log,
+// never panic or block); red line — the event body never carries names / ID numbers in plaintext or
+// fingerprint form. Trail-trigger behavior is covered by each Provider's tests (warden audit_test.go / wardenalt audit_test.go).
 package audit
 
 import (
@@ -16,8 +16,8 @@ import (
 	"time"
 )
 
-// verifiedOutcome 实名 VERIFIED 状态(契约 realname.md;verify 的 outcome 直接
-// 回传状态值,本包不定义实名状态常量,测试用字面量)。
+// verifiedOutcome the realname VERIFIED state (contract realname.md; verify's outcome echoes the
+// state value directly, this package defines no realname state constants, so the test uses a literal).
 const verifiedOutcome = "VERIFIED"
 
 var auditAt = time.Date(2026, 10, 8, 15, 0, 0, 0, time.UTC)
@@ -45,7 +45,7 @@ func TestLogSink_OneJSONLinePerEvent(t *testing.T) {
 	}
 }
 
-// httpsinkFixture 记录 HTTPSink 收到的请求。
+// httpsinkFixture records the requests HTTPSink received.
 type httpsinkFixture struct {
 	method, path, auth, contentType string
 	event                           AuditEvent
@@ -119,7 +119,7 @@ func TestHTTPSink_BestEffort_ServerErrorStillNoPanic(t *testing.T) {
 
 	buf := &bytes.Buffer{}
 	sink := HTTPSink{Endpoint: srv.URL, Logger: log.New(buf, "", 0)}
-	sink.Record(httpsinkTestEvent()) // 非 2xx:不 panic、不阻断
+	sink.Record(httpsinkTestEvent()) // non-2xx: no panic, no blocking
 
 	if f.hits != 1 {
 		t.Fatalf("命中数: %d", f.hits)
@@ -131,7 +131,7 @@ func TestHTTPSink_BestEffort_ServerErrorStillNoPanic(t *testing.T) {
 
 func TestHTTPSink_BestEffort_NetworkFailureStillNoPanic(t *testing.T) {
 	buf := &bytes.Buffer{}
-	// 端口未监听 → 连接被拒;Record 必须安静返回,不 panic。
+	// port not listening → connection refused; Record must return quietly, no panic.
 	sink := HTTPSink{Endpoint: "http://127.0.0.1:1/x", Logger: log.New(buf, "", 0)}
 	sink.Record(httpsinkTestEvent())
 	if !strings.Contains(buf.String(), "courier realname audit sink") {
@@ -141,11 +141,11 @@ func TestHTTPSink_BestEffort_NetworkFailureStillNoPanic(t *testing.T) {
 
 func TestHTTPSink_EmptyEndpoint_NoOp(t *testing.T) {
 	sink := HTTPSink{Endpoint: ""}
-	sink.Record(httpsinkTestEvent()) // 无端点 = 不产出,零 HTTP
+	sink.Record(httpsinkTestEvent()) // no endpoint = no events, zero HTTP
 }
 
 func TestHTTPSink_TimeoutBounded(t *testing.T) {
-	// 慢服务器 + 50ms 客户端超时:Record 必须快速返回(不拖垮请求路径)。
+	// slow server + 50ms client timeout: Record must return quickly (never drag down the request path).
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-time.After(5 * time.Second):
@@ -162,7 +162,7 @@ func TestHTTPSink_TimeoutBounded(t *testing.T) {
 	}
 }
 
-// 红线同 LogSink:HTTPSink 的 POST 体永不携带姓名/证件号明文或指纹。
+// Same red line as LogSink: HTTPSink's POST body never carries names/ID numbers in plaintext or fingerprint form.
 func TestHTTPSink_RedLine_NeverCarriesIdentityInput(t *testing.T) {
 	f := &httpsinkFixture{}
 	srv := newHTTPSinkServer(t, f, http.StatusNoContent)

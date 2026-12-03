@@ -1,7 +1,7 @@
-# M2 推送通道帧解析(契约 messages.md:SSE text/event-stream)。
-# 纯逻辑、平台无关:流式读入的行喂进来,完整帧析出事件。
-# 心跳注释(: ping)忽略;未知 event type 原样吐出——调用方按契约容忍未知。
-# GDScript 无异常:feed_line 返回 Variant(事件 {type, data[, id]} 或 null)。
+# M2 push-channel frame parsing (contract messages.md: SSE text/event-stream).
+# Pure logic, platform-agnostic: feed in the lines read from the stream, complete frames yield events.
+# Heartbeat comments (: ping) are ignored; an unknown event type is emitted as-is -- the caller tolerates unknowns per contract.
+# GDScript has no exceptions: feed_line returns Variant (an event {type, data[, id]} or null).
 
 class_name CourierSseParser
 
@@ -11,13 +11,13 @@ var _id: String = ""
 var _in_frame: bool = false
 
 
-## 喂入一行(不含换行符)。结算出完整帧返回事件;否则返回 null。
+## Feed in one line (without the newline). Returns the event when a complete frame settles; null otherwise.
 func feed_line(line: Variant = null) -> Variant:
 	var l := "" if line == null else str(line)
 	if l.is_empty():
-		# 空行 = 帧结束。
+		# Empty line = end of frame.
 		if not _in_frame:
-			return null  # 心跳/连接初始化(: connected)后无内容的空行
+			return null  # an empty line with no content after a heartbeat / connection init (: connected)
 		var evt := {"type": _type, "data": "\n".join(_data)}
 		if _id != "":
 			evt["id"] = _id
@@ -25,18 +25,18 @@ func feed_line(line: Variant = null) -> Variant:
 		_id = ""
 		_data = PackedStringArray()
 		_in_frame = false
-		# 纯注释帧(心跳)不出事件:注释行不置 inFrame。
+		# A pure-comment frame (heartbeat) yields no event: comment lines do not set inFrame.
 		if str(evt["data"]).is_empty() and str(evt["type"]).is_empty():
 			return null
 		return evt
 	if l.begins_with(":"):
-		return null  # 注释帧(: ping / : connected)——保活语义,无业务
+		return null  # a comment frame (: ping / : connected) -- keep-alive semantics, no business payload
 	_in_frame = true
 	var colon := l.find(":")
 	var field := l if colon < 0 else l.substr(0, colon)
 	var value := "" if colon < 0 else l.substr(colon + 1)
 	if value.begins_with(" "):
-		value = value.substr(1)  # SSE 规范:冒号后单个前导空格剥除
+		value = value.substr(1)  # SSE spec: strip one single leading space after the colon
 	match field:
 		"event":
 			_type = value
@@ -45,11 +45,11 @@ func feed_line(line: Variant = null) -> Variant:
 		"id":
 			_id = value
 		_:
-			pass  # 未知字段容忍(契约 versioning.md)
+			pass  # unknown fields tolerated (contract versioning.md)
 	return null
 
 
-## 重置(断线重连后复用)。
+## Reset (reused after a disconnect and reconnect).
 func reset() -> void:
 	_type = ""
 	_id = ""

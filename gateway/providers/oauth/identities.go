@@ -1,7 +1,7 @@
-// identities.go account_identities 映射表(契约 oauth.md「数据模型」)。
+// identities.go the account_identities mapping table (contract oauth.md "Data Model").
 //
-// 只存 provider + subject 映射,不存凭证原文、不向第三方回传 Courier 数据;
-// (provider, subject) 全局唯一,(accountId, provider) 唯一。
+// Stores only the provider + subject mapping — never the raw credential, and no Courier data flows back to the third party;
+// (provider, subject) is globally unique and (accountId, provider) is unique.
 package oauth
 
 import (
@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// 存储层错误(错误码由 Handlers 统一映射,契约 oauth.md「端点契约」)。
+// Storage-layer errors (error codes are mapped uniformly by Handlers, contract oauth.md "Endpoint Contract").
 var (
 	ErrIdentityTaken = errors.New("oauth: 该第三方身份已绑定其他账号")
 	ErrProviderBound = errors.New("oauth: 账号已绑定该提供方")
@@ -19,8 +19,8 @@ var (
 	ErrDeviceLimit   = errors.New("oauth: 设备数超限")
 )
 
-// IdentityRow 映射行:accountId → accounts.id;provider 为管理面注册集合的
-// 开集字符串;subject 经第三方验证后取得(客户端不得自报)。
+// IdentityRow mapping row: accountId → accounts.id; provider is an open-set string from the
+// admin-face registered collection; subject is obtained through third-party verification (clients must not self-report).
 type IdentityRow struct {
 	AccountID string
 	Provider  string
@@ -30,18 +30,18 @@ type IdentityRow struct {
 
 func identityKey(a, b string) string { return a + "\x00" + b }
 
-// Identities account_identities 内存表(持久化随存储面工程替换,接口形状不变)。
-// 独立锁域:宿主存储(account/accountalt)在自身锁内调用,表操作自旋加锁——
-// 读写顺序由宿主编排(先账号后身份),跨表原子性由调用方保证。
+// Identities in-memory account_identities table (persistence is replaced by storage engineering; the interface shape does not change).
+// Independent lock domain: the host storage (account/accountalt) calls in while holding its own lock, and table operations spin-lock themselves —
+// read/write ordering is orchestrated by the host (accounts first, then identities), and cross-table atomicity is the caller's responsibility.
 type Identities struct {
 	mu     sync.RWMutex
 	byPair map[string]string            // provider\x00subject → accountID
 	byAcct map[string]map[string]string // accountID → provider → subject
-	rows   map[string]IdentityRow       // accountID\x00provider → 行
+	rows   map[string]IdentityRow       // accountID\x00provider → row
 	now    func() time.Time
 }
 
-// NewIdentities 空表;now 供时间注入(测试时钟)。
+// NewIdentities creates an empty table; now is the time injection point (test clock).
 func NewIdentities(now func() time.Time) *Identities {
 	if now == nil {
 		now = time.Now
@@ -54,7 +54,7 @@ func NewIdentities(now func() time.Time) *Identities {
 	}
 }
 
-// Find 按 (provider, subject) 定位映射行。
+// Find locates a mapping row by (provider, subject).
 func (t *Identities) Find(provider, subject string) (IdentityRow, bool) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
@@ -65,8 +65,8 @@ func (t *Identities) Find(provider, subject string) (IdentityRow, bool) {
 	return t.rows[identityKey(id, provider)], true
 }
 
-// Bind 建立映射:账号已绑该 provider → ErrProviderBound;
-// (provider, subject) 已属其他账号 → ErrIdentityTaken。
+// Bind creates a mapping: the account already bound to this provider → ErrProviderBound;
+// (provider, subject) already owned by another account → ErrIdentityTaken.
 func (t *Identities) Bind(accountID, provider, subject string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -86,7 +86,7 @@ func (t *Identities) Bind(accountID, provider, subject string) error {
 	return nil
 }
 
-// ByAccount 账号的全部映射行,按 createdAt 升序(契约 GET bindings)。
+// ByAccount all mapping rows of an account, createdAt ascending (contract GET bindings).
 func (t *Identities) ByAccount(accountID string) []IdentityRow {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
@@ -96,7 +96,7 @@ func (t *Identities) ByAccount(accountID string) []IdentityRow {
 			out = append(out, row)
 		}
 	}
-	for i := 1; i < len(out); i++ { // 插入排序:行数小(每账号绑定数有限)
+	for i := 1; i < len(out); i++ { // insertion sort: few rows (bindings per account are bounded)
 		for j := i; j > 0 && out[j].CreatedAt.Before(out[j-1].CreatedAt); j-- {
 			out[j], out[j-1] = out[j-1], out[j]
 		}
@@ -104,7 +104,7 @@ func (t *Identities) ByAccount(accountID string) []IdentityRow {
 	return out
 }
 
-// Unbind 删除 (accountID, provider) 映射;返回是否删除了行(幂等)。
+// Unbind deletes the (accountID, provider) mapping; returns whether a row was deleted (idempotent).
 func (t *Identities) Unbind(accountID, provider string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -122,8 +122,8 @@ func (t *Identities) Unbind(accountID, provider string) bool {
 	return true
 }
 
-// RemoveAccount 账号匿名化级联:清该账号全部映射行(契约 oauth.md「扩展与演进」:
-// account_identities 行随账号匿名化清理,accounts.id 保留)。
+// RemoveAccount account anonymization cascade: clears all mapping rows of the account (contract oauth.md "Extensions and Evolution":
+// account_identities rows are cleaned up with account anonymization while accounts.id is preserved).
 func (t *Identities) RemoveAccount(accountID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

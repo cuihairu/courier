@@ -1,6 +1,6 @@
-// L3 文件 TokenStore 单测(cocos native.test.ts 同构):save/load 往返、
-// clear 删除、缺失返回 nullopt、损坏 JSON 清场、读写异常降级、与核心解码往返。
-// 运行:
+// L3 file TokenStore unit tests (isomorphic to cocos native.test.ts): save/load round-trip,
+// clear removal, missing returns nullopt, corrupt JSON clears, read/write failure degradation, decode round-trip with core.
+// Run:
 //   cd sdks/ue/core
 //   g++ -std=c++17 -Wall -Wextra -I. -I../contract -o /tmp/courier_ue_token_store_test token_store_test.cpp && /tmp/courier_ue_token_store_test
 #include <cstdio>
@@ -21,7 +21,7 @@ static int gFailed = 0;
 
 using namespace courier;
 
-// 内存文件系统 fake(注入;模拟损坏/不可读场景)。
+// In-memory filesystem fake (injected; simulates corrupt/unreadable scenarios).
 class MemoryFs : public FileSystem {
 public:
     std::map<std::string, std::string> files;
@@ -67,7 +67,7 @@ static SessionDto make_session() {
 int main() {
     const std::string path = "Saved/courier/session.json";
 
-    // ---- save/load 往返;clear 移除;缺失返回 nullopt ----
+    // ---- save/load round-trip; clear removes; missing returns nullopt ----
     {
         MemoryFs fs;
         FileTokenStore store(&fs, path);
@@ -90,7 +90,7 @@ int main() {
         CHECK(!store.load().has_value(), "load after clear → nullopt");
     }
 
-    // ---- 损坏 JSON:清场返回 nullopt(不反噬) ----
+    // ---- Corrupt JSON: clears and returns nullopt (no backfire) ----
     {
         MemoryFs fs;
         fs.files[path] = "{not-json";
@@ -99,7 +99,7 @@ int main() {
         CHECK(fs.files.count(path) == 0, "corrupt JSON is cleared");
     }
 
-    // ---- 合法 JSON 但非会话对象(字符串/数字/数组/`{}`):按未认证清场 ----
+    // ---- Valid JSON but not a session object (string/number/array/`{}`): treated as unauthenticated and cleared ----
     {
         const char* bad_shapes[] = {"\"access-1\"", "42", "[]", "{}"};
         for (const char* shape : bad_shapes) {
@@ -111,16 +111,16 @@ int main() {
         }
     }
 
-    // ---- 会话形状缺必填字段/空 token(对象但非完整会话):按未认证清场 ----
+    // ---- Session shape missing required fields / empty tokens (an object but not a complete session): treated as unauthenticated and cleared ----
     {
-        // 缺 refreshToken/accessExpiresAt/refreshExpiresAt/deviceId(仅 accessToken)。
+        // Missing refreshToken/accessExpiresAt/refreshExpiresAt/deviceId (only accessToken).
         MemoryFs fs;
         fs.files[path] = "{\"accessToken\":\"x\"}";
         FileTokenStore store(&fs, path);
         CHECK(!store.load().has_value(), "partial session (missing fields) → nullopt");
         CHECK(fs.files.count(path) == 0, "partial session is cleared");
 
-        // 空字符串 accessToken/refreshToken。
+        // Empty-string accessToken/refreshToken.
         MemoryFs fs2;
         fs2.files[path] = "{\"accessToken\":\"\",\"refreshToken\":\"r\",\"accessExpiresAt\":\"t\",\"refreshExpiresAt\":\"t\",\"deviceId\":\"d\"}";
         FileTokenStore store2(&fs2, path);
@@ -133,7 +133,7 @@ int main() {
         CHECK(!store3.load().has_value(), "empty refreshToken → nullopt");
         CHECK(fs3.files.count(path) == 0, "empty refreshToken session is cleared");
 
-        // 非字符串必填字段(deviceId 为数字)。
+        // Non-string required field (deviceId is a number).
         MemoryFs fs4;
         fs4.files[path] = "{\"accessToken\":\"a\",\"refreshToken\":\"r\",\"accessExpiresAt\":\"t\",\"refreshExpiresAt\":\"t\",\"deviceId\":42}";
         FileTokenStore store4(&fs4, path);
@@ -141,10 +141,10 @@ int main() {
         CHECK(fs4.files.count(path) == 0, "non-string deviceId session is cleared");
     }
 
-    // ---- 读写异常:安全降级(不抛)+ 失败经错误回调可观测 ----
+    // ---- Read/write failures: safe degradation (no throw) + failures observable via the error callback ----
     {
         MemoryFs fs;
-        fs.files[path] = make_session().access_token;  // 内容非对象(类型不符)
+        fs.files[path] = make_session().access_token;  // content is not an object (type mismatch)
         fs.read_fail = true;
         FileTokenStore store(&fs, path);
         CHECK(!store.load().has_value(), "read failure → nullopt");
@@ -153,20 +153,20 @@ int main() {
         fs2.write_fail = true;
         int write_errors = 0;
         FileTokenStore store2(&fs2, path, [&write_errors](const std::string&) { write_errors++; });
-        store2.save(make_session());  // 写入失败:静默(不抛)
+        store2.save(make_session());  // write failure: silent (no throw)
         CHECK(fs2.files.empty(), "write failure leaves no file");
         CHECK(write_errors == 1, "write failure reported via error callback");
 
         int clear_errors = 0;
         FileTokenStore store3(&fs2, path, [&clear_errors](const std::string&) { clear_errors++; });
-        store3.clear();  // clear 失败:remove_file 的 erase 不失败,此处覆盖成功分支
+        store3.clear();  // a clear failure: the erase in remove_file does not fail, so this covers the success branch
         CHECK(clear_errors == 0, "clear success reports no error");
 
         int clear_failure_errors = 0;
         FileTokenStore store3_fail(&fs2, path,
                                    [&clear_failure_errors](const std::string&) { clear_failure_errors++; });
         fs2.remove_fail = true;
-        store3_fail.clear();  // clear 失败:静默(不抛),错误回调可观测
+        store3_fail.clear();  // clear failure: silent (no throw), observable via the error callback
         CHECK(clear_failure_errors == 1, "clear failure reported via error callback");
         fs2.remove_fail = false;
 
@@ -179,26 +179,26 @@ int main() {
         CHECK(load_clear_errors == 0, "non-session clear success reports no error");
     }
 
-    // ---- 非会话/损坏数据清理删除失败:仍按未认证降级(不抛) ----
+    // ---- Non-session/corrupt data where the cleanup removal fails: still degrades as unauthenticated (no throw) ----
     {
         MemoryFs fs;
-        fs.files[path] = "{\"accessToken\":\"x\"}";  // 缺必填字段 → 非会话
-        fs.remove_fail = true;                        // 删除失败
+        fs.files[path] = "{\"accessToken\":\"x\"}";  // missing required fields → non-session
+        fs.remove_fail = true;                        // removal fails
         int errors = 0;
         FileTokenStore store(&fs, path, [&errors](const std::string&) { errors++; });
         CHECK(!store.load().has_value(), "non-session clear failure → nullopt(不抛)");
         CHECK(errors == 1, "non-session clear failure reported via error callback");
 
         MemoryFs fs2;
-        fs2.files[path] = "{not-json";  // 损坏数据
-        fs2.remove_fail = true;          // 删除失败
+        fs2.files[path] = "{not-json";  // corrupt data
+        fs2.remove_fail = true;          // removal fails
         int errors2 = 0;
         FileTokenStore store2(&fs2, path, [&errors2](const std::string&) { errors2++; });
         CHECK(!store2.load().has_value(), "corrupt-data clear failure → nullopt(不抛)");
         CHECK(errors2 == 1, "corrupt-data clear failure reported via error callback");
     }
 
-    // ---- 空文件:按未认证 ----
+    // ---- Empty file: treated as unauthenticated ----
     {
         MemoryFs fs;
         fs.files[path] = "";

@@ -1,8 +1,8 @@
-// 诊断可选包配置(契约 diagnostics.md「配置形状」)。四类同构:enabled + endpoint;
-// 默认全关(零开销哲学:未配置即 no-op)。资源上下文由宿主注入,不采集则缺省。
+// Optional diagnostics package configuration (contract diagnostics.md "configuration shape"). The four
+// categories are isomorphic: enabled + endpoint; all off by default (zero-overhead: unconfigured = no-op).
 namespace Courier.Diagnostics
 {
-    /// <summary>四类诊断能力(契约「四类能力与 Provider 生态」)。</summary>
+    /// <summary>The four diagnostics capabilities (contract "four capabilities and the Provider ecosystem").</summary>
     public enum DiagnosticsCategory
     {
         Crash = 0,
@@ -11,14 +11,14 @@ namespace Courier.Diagnostics
         Analytics = 3,
     }
 
-    /// <summary>单类开关:endpoint 为空时按未配置处理(契约:开启必须同时配置端点)。</summary>
+    /// <summary>Per-category switch: an empty endpoint is treated as unconfigured (contract: enabling always requires configuring the endpoint too).</summary>
     public sealed class DiagnosticsCategoryOptions
     {
         public bool Enabled;
         public string Endpoint;
     }
 
-    /// <summary>四类独立开关,缺省全关。</summary>
+    /// <summary>Four independent switches, all off by default.</summary>
     public sealed class DiagnosticsOptions
     {
         public DiagnosticsCategoryOptions Crash = new DiagnosticsCategoryOptions();
@@ -37,7 +37,7 @@ namespace Courier.Diagnostics
             }
         }
 
-        /// <summary>任一类有效开启(开启且配了端点)= 需要建实例;否则全 no-op。</summary>
+        /// <summary>True when any category is effectively enabled (switch on and endpoint configured), i.e. instances must be created; otherwise all no-op.</summary>
         public bool AnyEnabled
         {
             get
@@ -55,8 +55,8 @@ namespace Courier.Diagnostics
         }
     }
 
-    /// <summary>资源上下文(宿主注入;不采集的字段留 null,序列化时不下发)。
-    /// 敏感接口报文永不进入诊断采集(契约红线 5,本包无此数据路径)。</summary>
+    /// <summary>Resource context (injected by the host; uncollected fields stay null and are not serialized out).
+    /// Sensitive API payloads never enter diagnostics collection (contract red line 5; this package has no such data path).</summary>
     public sealed class DiagnosticsResource
     {
         public string GameId;

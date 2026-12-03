@@ -1,5 +1,5 @@
-// 会话令牌存储抽象(unity ITokenStore 同构):接入方按平台隔离实现
-// (Cocos 原生 / 微信小游戏 storage;禁止明文 PlayerPrefs 形态的全局缓存)。
+// Session token storage abstraction (isomorphic with unity ITokenStore): integrators implement it per platform
+// (Cocos native / WeChat minigame storage; plaintext PlayerPrefs-style global caching is forbidden).
 import type { SessionDto } from "./types.ts";
 
 export interface TokenStore {
@@ -8,10 +8,10 @@ export interface TokenStore {
   clear(): void;
 }
 
-/** 会话形状校验(契约 auth.md 会话数据模型):合法会话必须为对象且五个
- *  必填凭证/设备字段均为非空字符串——缺失/空串/非字符串即非会话。
- *  (平台适配器 load 用它区分「合法 JSON 但非会话对象」与真实会话;损坏数据
- *   按「未认证」清场,不抛。) */
+/** Session shape validation (contract auth.md session data model): a valid session must be an object and all
+ *  five required credential/device fields must be non-empty strings — missing/empty/non-string means not a session.
+ *  (Platform adapters use it in load to distinguish "valid JSON but not a session object" from a real session;
+ *   corrupted data is treated as "unauthenticated" and wiped, not thrown.) */
 export function isSessionDto(v: unknown): v is SessionDto {
   if (typeof v !== "object" || v === null || Array.isArray(v)) {
     return false;
@@ -24,7 +24,7 @@ export function isSessionDto(v: unknown): v is SessionDto {
     typeof s.deviceId === "string" && s.deviceId.length > 0;
 }
 
-/** 内存实现(测试与不落盘场景默认;进程结束即失效)。 */
+/** In-memory implementation (the default for tests and scenarios that skip persistence; void once the process exits). */
 export class MemoryTokenStore implements TokenStore {
   private session: SessionDto | null = null;
 

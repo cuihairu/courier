@@ -1,6 +1,6 @@
-// 批次 37 验收:messages SSE 流式传输编排——帧上抛/心跳不出事件、断线退避重连
-// (Authorization 每连现取)、501/401 终态不重试、Retry-After 优先、健康连重置退避、
-// 连接失败重试、CancellationToken 净停;退避纯函数封顶/钳制。
+// Batch 37 acceptance: messages SSE streaming orchestration - frames surfaced / heartbeats produce no events, disconnect backoff reconnect
+// (Authorization fetched fresh per connect), 501/401 terminal without retry, Retry-After takes precedence, a healthy connection resets the backoff,
+// connect-failure retries, a clean CancellationToken stop; the backoff pure function caps/clamps.
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Courier.ServiceTests
 {
-    /// <summary>脚本化连接:按序回放行(string)或抛异常(Exception);行尽 = 流尾。</summary>
+    /// <summary>Scripted connection: replays lines (string) in order or throws an exception (Exception); when the lines run out = end of stream.</summary>
     sealed class FakeConnection : SseStreamConnection
     {
         readonly Queue<object> _script;
@@ -36,7 +36,7 @@ namespace Courier.ServiceTests
             cancellationToken.ThrowIfCancellationRequested();
             if (_script.Count == 0)
             {
-                return null; // 流尾 = 断流
+                return null; // end of stream = disconnection
             }
             var item = _script.Dequeue();
             if (item is Exception ex)
@@ -53,7 +53,7 @@ namespace Courier.ServiceTests
         }
     }
 
-    /// <summary>脚本化接缝:按序回放连接(FakeConnection / Exception);记录每次请求头。</summary>
+    /// <summary>Scripted seam: replays connections (FakeConnection / Exception) in order; records the request headers each time.</summary>
     sealed class FakeSource : ISseSource
     {
         public readonly List<SseStreamRequest> Requests = new List<SseStreamRequest>();
@@ -110,17 +110,17 @@ namespace Courier.ServiceTests
             Assert.Equal(2000, SseBackoff.DelayMs(2, 0, 1000, 60000));
             Assert.Equal(4000, SseBackoff.DelayMs(3, 0, 1000, 60000));
             Assert.Equal(8000, SseBackoff.DelayMs(4, 0, 1000, 60000));
-            Assert.Equal(60000, SseBackoff.DelayMs(7, 0, 1000, 60000)); // 封顶
+            Assert.Equal(60000, SseBackoff.DelayMs(7, 0, 1000, 60000)); // capped
             Assert.Equal(60000, SseBackoff.DelayMs(99, 0, 1000, 60000));
         }
 
         [Fact]
         public void Backoff_RetryAfterWinsAndBaseClamped()
         {
-            Assert.Equal(7000, SseBackoff.DelayMs(1, 7000, 1000, 60000)); // Retry-After 优先
+            Assert.Equal(7000, SseBackoff.DelayMs(1, 7000, 1000, 60000)); // Retry-After takes precedence
             Assert.Equal(500, SseBackoff.DelayMs(1, 0, 500, 60000));
-            Assert.Equal(60000, SseBackoff.DelayMs(1, 0, 90000, 60000)); // base 超 max 钳制
-            Assert.Equal(1, SseBackoff.DelayMs(0, 0, 0, 0)); // 全零配置不挂死
+            Assert.Equal(60000, SseBackoff.DelayMs(1, 0, 90000, 60000)); // base above max is clamped
+            Assert.Equal(1, SseBackoff.DelayMs(0, 0, 0, 0)); // an all-zero config must not hang
         }
 
         [Fact]
@@ -149,13 +149,13 @@ namespace Courier.ServiceTests
             Assert.Equal("config.updated", events[1].Type);
             await WaitUntilAsync(() => source.Requests.Count >= 2);
 
-            Assert.True(conn1.Disposed); // 断流后连接必须释放
-            Assert.Equal("Bearer tok-1", source.Requests[0].Headers["Authorization"]); // 首连现取
-            Assert.Equal("Bearer tok-2", source.Requests[1].Headers["Authorization"]); // 重连再取(轮换)
-            Assert.Equal("game_demo", source.Requests[1].Headers["X-Courier-Game-Id"]); // scope 头透传
-            Assert.Empty(reasons); // 断线是重连语义,非终态
+            Assert.True(conn1.Disposed); // the connection must be released after a disconnect
+            Assert.Equal("Bearer tok-1", source.Requests[0].Headers["Authorization"]); // fetched fresh on the first connect
+            Assert.Equal("Bearer tok-2", source.Requests[1].Headers["Authorization"]); // fetched again on reconnect (rotation)
+            Assert.Equal("game_demo", source.Requests[1].Headers["X-Courier-Game-Id"]); // scope header passes through
+            Assert.Empty(reasons); // a disconnect is reconnect semantics, not terminal
 
-            // 净停:取消后循环退出,连接释放,不再发终态
+            // Clean stop: after cancellation the loop exits, the connection is released, and no terminal state is emitted
             var cts = new CancellationTokenSource();
             var run2 = client.RunAsync(Request(), events.Add, reasons.Add, cts.Token);
             await WaitUntilAsync(() => source.ConnectCount >= 3);
@@ -174,8 +174,8 @@ namespace Courier.ServiceTests
             await client.RunAsync(Request(), _ => { }, reasons.Add, CancellationToken.None);
 
             Assert.Single(reasons);
-            Assert.Equal(SseStreamCloseReasons.CapabilityDisabled, reasons[0]); // 转纯拉取信号
-            Assert.Equal(1, source.ConnectCount); // 不重试
+            Assert.Equal(SseStreamCloseReasons.CapabilityDisabled, reasons[0]); // the signal to fall back to pure polling
+            Assert.Equal(1, source.ConnectCount); // no retry
         }
 
         [Fact]
@@ -200,7 +200,7 @@ namespace Courier.ServiceTests
             var client = new SseStreamClient(source) { BackoffBaseMs = 0 };
             var cts = new CancellationTokenSource();
             var run = client.RunAsync(Request(), _ => { }, _ => { }, cts.Token);
-            await WaitUntilAsync(() => client.LastDelayMs == 7000); // Retry-After 秒 → 毫秒
+            await WaitUntilAsync(() => client.LastDelayMs == 7000); // Retry-After seconds -> milliseconds
             cts.Cancel();
             await WaitUntilAsync(() => run.IsCompleted);
             Assert.Equal(1, source.ConnectCount);
@@ -210,7 +210,7 @@ namespace Courier.ServiceTests
         public async Task RunAsync_ConnectThrowRetries_AndStoppedPath()
         {
             var source = new FakeSource();
-            source.Connections.Enqueue(new TransportException("net down", null)); // 建连网络故障
+            source.Connections.Enqueue(new TransportException("net down", null)); // network fault on connect
             var conn = new FakeConnection(200, "id: 9", "event: support.ticket_replied", "data: {}", "");
             source.Connections.Enqueue(conn);
             var client = new SseStreamClient(source) { BackoffBaseMs = 0 };
@@ -222,13 +222,13 @@ namespace Courier.ServiceTests
             {
                 if (connectAtFirstEvent < 0)
                 {
-                    connectAtFirstEvent = source.ConnectCount; // 自旋会继续计数,事件点才确定
+                    connectAtFirstEvent = source.ConnectCount; // the spin keeps counting, so it is fixed at the event point
                 }
                 events.Add(evt);
             }, _ => { }, cts.Token);
-            await WaitUntilAsync(() => events.Count >= 1); // 故障后重连成功
+            await WaitUntilAsync(() => events.Count >= 1); // reconnect succeeded after the fault
             Assert.Equal("support.ticket_replied", events[0].Type);
-            Assert.Equal(2, connectAtFirstEvent); // 首事件恰在第 2 次建连
+            Assert.Equal(2, connectAtFirstEvent); // the first event lands exactly on the 2nd connect
             cts.Cancel();
             await WaitUntilAsync(() => run.IsCompleted);
         }

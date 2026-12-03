@@ -1,6 +1,6 @@
-# M3 远程配置客户端(契约 config.md Frozen v1)。
-# 客户端要求:启动/进前台拉取;config.updated 事件到达后经 needs_refetch 判重拉
-# (相同 version 即忽略);重拉失败沿用缓存(配置是加速器,不是依赖)。
+# M3 remote-config client (contract config.md Frozen v1).
+# Client requirements: fetch on startup / entering foreground; after a config.updated event arrives, decide a
+# refetch via needs_refetch (same version is ignored); a failed refetch keeps the cache (config is an accelerator, not a dependency).
 
 class_name CourierAppConfigService
 
@@ -14,15 +14,15 @@ func _init(a: CourierApiClient) -> void:
 	api = a
 
 
-## 最近一次成功拉取(缓存);null = 从未拉到。
+## The most recent successful fetch (cache); null = never fetched.
 var cached_config: Variant:
 	get:
 		return _cached
 
 
-## 拉取命中当前条件的键值全量(platform/app_version/region 可选;空 = 不参与过滤)。
-## 501 能力未接 → 空结果(v0 + 空 items,接入方使用内建默认值,不进报错路径);
-## 其余错误(认证/限流/网络)照常 {ok:false, error}。
+## Fetch the full key-value set matching the current criteria (platform/app_version/region optional; empty = not part of the filter).
+## 501 capability not wired -> an empty result (v0 + empty items, the integrator uses built-in defaults, no error path);
+## other errors (auth/rate-limit/network) return {ok:false, error} as usual.
 func fetch(platform: String = "", app_version: String = "", region: String = "") -> Dictionary:
 	var q := _param("", "platform", platform)
 	q = _param(q, "appVersion", app_version)
@@ -36,20 +36,20 @@ func fetch(platform: String = "", app_version: String = "", region: String = "")
 	return r
 
 
-## config.updated 事件到达后的重拉判据:事件 version 与缓存不同才需要重拉
-## (相同即忽略,不重渲染);从未拉到过 → 一律重拉。
+## Refetch criterion after a config.updated event: refetch is needed only when the event version differs from the cache
+## (same version is ignored, no re-render); never fetched -> always refetch.
 func needs_refetch(event_config_version: int) -> bool:
 	return _cached == null or int(_cached["configVersion"]) != event_config_version
 
 
-## 取值;键缺失返回 null(值原样,类型由接入方收窄)。
+## Get a value; a missing key returns null (value as-is, the integrator narrows the type).
 func get_value(key: String) -> Variant:
 	if _cached == null:
 		return null
 	return (_cached as Dictionary)["items"].get(key)
 
 
-# 查询串拼接(空值参数不参与过滤)。
+# Query-string assembly (empty-value parameters are not part of the filter).
 func _param(q: String, key: String, value: String) -> String:
 	if value == "":
 		return q

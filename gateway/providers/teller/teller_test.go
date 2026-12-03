@@ -1,5 +1,5 @@
-// teller 单元测试:服务端定价、风控前置、归属 404、回调签名 fail-closed、
-// 状态机 CREATED→PAID→DELIVERED、回调幂等不二次发货、断单对账恢复、关单保护。
+// teller unit tests: server-side pricing, risk check first, ownership 404, callback signature fail-closed,
+// state machine CREATED→PAID→DELIVERED, idempotent callbacks without double delivery, stalled-order reconciliation recovery, close protection.
 package teller
 
 import (
@@ -20,7 +20,7 @@ import (
 	"github.com/cuihairu/courier/gateway/auth"
 )
 
-// sign 测试侧按契约算法(X-Payment-Signature = hex HMAC-SHA256(secret, rawBody))签名。
+// sign signs on the test side per the contract algorithm (X-Payment-Signature = hex HMAC-SHA256(secret, rawBody)).
 func sign(secret string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(body)
@@ -72,7 +72,7 @@ func call(t *testing.T, p *PaymentsProvider, method, path, body string, hdr map[
 	return rec
 }
 
-// createOrder 便利封装:acc 下单 sku,返回响应信封。
+// createOrder convenience wrapper: acc places an order for sku, returns the response envelope.
 func createOrder(t *testing.T, p *PaymentsProvider, acc *string, skuID string) (*envelope, *httptest.ResponseRecorder) {
 	t.Helper()
 	*acc = "acc_1"
@@ -106,13 +106,13 @@ func TestCreateOrder_ServerSidePricing(t *testing.T) {
 	p, cur := harness(t, "s3cret", nil, nil)
 	seedSkus(p)
 
-	// 未知 SKU → 404 PAYMENT_SKU_NOT_FOUND
+	// unknown SKU → 404 PAYMENT_SKU_NOT_FOUND
 	env, rec := createOrder(t, p, cur, "sku_nope")
 	if rec.Code != 404 || env.Error == nil || env.Error.Code != "PAYMENT_SKU_NOT_FOUND" {
 		t.Fatalf("未知 sku = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 已知 SKU → CREATED + payToken + 服务端定价(请求体只有 skuId,价格来自价格表)
+	// known SKU → CREATED + payToken + server-side pricing (the request body carries only skuId; the price comes from the price table)
 	env, rec = createOrder(t, p, cur, "sku_gem_60")
 	if rec.Code != 200 || env.Error != nil {
 		t.Fatalf("下单 = %d %s", rec.Code, rec.Body.String())
@@ -138,11 +138,11 @@ func TestCreateOrder_RiskRejected(t *testing.T) {
 	})
 	seedSkus(p)
 
-	env, rec := createOrder(t, p, cur, "sku_pass") // 3000 > 1000 → 拒
+	env, rec := createOrder(t, p, cur, "sku_pass") // 3000 > 1000 → rejected
 	if rec.Code != 403 || env.Error == nil || env.Error.Code != "PAYMENT_RISK_REJECTED" {
 		t.Fatalf("风控拒绝 = %d %s", rec.Code, rec.Body.String())
 	}
-	// 被拒订单不落库:我的订单为空
+	// A rejected order is not persisted: my orders is empty
 	*cur = "acc_1"
 	rec = call(t, p, http.MethodGet, "/v1/payments/orders", "", nil)
 	if !strings.Contains(rec.Body.String(), `"items":[]`) {
@@ -167,18 +167,18 @@ func TestOrderOwnership_404NoLeak(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 他人查询 → 404 PAYMENT_ORDER_NOT_FOUND(不泄露存在性)
+	// Another user's query → 404 PAYMENT_ORDER_NOT_FOUND (no existence leak)
 	*cur = "acc_2"
 	rec = call(t, p, http.MethodGet, "/v1/payments/orders/"+created.Data.ID, "", nil)
 	if rec.Code != 404 || !strings.Contains(rec.Body.String(), "PAYMENT_ORDER_NOT_FOUND") {
 		t.Fatalf("他人查询 = %d %s", rec.Code, rec.Body.String())
 	}
-	// 他人列表不含他人订单
+	// Another user's list does not contain others' orders
 	rec = call(t, p, http.MethodGet, "/v1/payments/orders", "", nil)
 	if strings.Contains(rec.Body.String(), created.Data.ID) {
 		t.Fatalf("他人列表泄露订单: %s", rec.Body.String())
 	}
-	// 本人可见
+	// Visible to the owner
 	*cur = "acc_1"
 	rec = call(t, p, http.MethodGet, "/v1/payments/orders/"+created.Data.ID, "", nil)
 	if rec.Code != 200 {
@@ -187,7 +187,7 @@ func TestOrderOwnership_404NoLeak(t *testing.T) {
 }
 
 func TestCallback_SignatureFailClosed(t *testing.T) {
-	// 密钥未配置:fail-closed,伪造签名一律 403
+	// Secret unconfigured: fail-closed, forged signatures are always 403
 	p0, cur := harness(t, "", nil, nil)
 	seedSkus(p0)
 	_, rec := createOrder(t, p0, cur, "sku_gem_60")
@@ -206,7 +206,7 @@ func TestCallback_SignatureFailClosed(t *testing.T) {
 		t.Fatalf("无密钥回调 = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 密钥已配置:缺头/错密钥/篡改 body 全部 403,订单停留 CREATED
+	// Secret configured: missing header / wrong secret / tampered body all 403; the order stays CREATED
 	p, cur := harness(t, "s3cret", nil, nil)
 	seedSkus(p)
 	_, rec = createOrder(t, p, cur, "sku_gem_60")
@@ -265,7 +265,7 @@ func TestCallback_FullFlow_Idempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := wrap.Data
-	// 回调响应即到 DELIVERED(沙箱同步发货);paidAt 取回调体;不含 payToken
+	// The callback response already reaches DELIVERED (sandbox synchronous delivery); paidAt comes from the callback body; no payToken
 	if o.Status != StatusDelivered || o.PaidAt == "" || o.DeliveredAt == "" || o.PayToken != "" {
 		t.Fatalf("回调后快照 = %+v", o)
 	}
@@ -274,13 +274,13 @@ func TestCallback_FullFlow_Idempotent(t *testing.T) {
 		t.Fatalf("发货指令 = %+v", deliveries)
 	}
 
-	// 重复回调:幂等受理 200,不二次发货
+	// Repeated callback: accepted idempotently with 200, no second delivery
 	rec = call(t, p, http.MethodPost, "/v1/payments/callback", body,
 		map[string]string{"X-Payment-Signature": sign("s3cret", []byte(body))})
 	if rec.Code != 200 || len(deliveries) != 1 {
 		t.Fatalf("重复回调 = %d 发货数 %d", rec.Code, len(deliveries))
 	}
-	// 详情轮询(发货感知):状态 DELIVERED,详情不下发 payToken
+	// Detail polling (delivery awareness): status DELIVERED, the detail does not deliver payToken
 	*cur = "acc_1"
 	rec = call(t, p, http.MethodGet, "/v1/payments/orders/"+oid.Data.ID, "", nil)
 	if !strings.Contains(rec.Body.String(), `"status":"DELIVERED"`) || strings.Contains(rec.Body.String(), "payToken") {
@@ -312,7 +312,7 @@ func TestDeliverFail_StaysPaid_ReconcileRecovers(t *testing.T) {
 	body := `{"orderId":"` + oid.Data.ID + `"}`
 	rec = call(t, p, http.MethodPost, "/v1/payments/callback", body,
 		map[string]string{"X-Payment-Signature": sign("s3cret", []byte(body))})
-	// 回调受理 200,但发货失败:订单停 PAID 不丢单
+	// Callback accepted with 200 but delivery failed: the order stays PAID and is not lost
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status":"PAID"`) {
 		t.Fatalf("发货失败回调 = %d %s", rec.Code, rec.Body.String())
 	}
@@ -320,7 +320,7 @@ func TestDeliverFail_StaysPaid_ReconcileRecovers(t *testing.T) {
 		t.Fatalf("发货尝试 = %d", attempts)
 	}
 
-	// 下游恢复,对账重发
+	// Downstream recovers, reconciliation redelivers
 	fail = false
 	attempted, delivered := p.Reconcile()
 	if attempted != 1 || delivered != 1 {
@@ -331,20 +331,20 @@ func TestDeliverFail_StaysPaid_ReconcileRecovers(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"status":"DELIVERED"`) {
 		t.Fatalf("对账后 = %s", rec.Body.String())
 	}
-	// 已恢复订单不再入对账集合
+	// Recovered orders no longer enter the reconciliation set
 	if attempted, delivered := p.Reconcile(); attempted != 0 || delivered != 0 {
 		t.Fatalf("二次对账 = (%d,%d)", attempted, delivered)
 	}
 }
 
-// 审核回归(2026-11-11 P1):发货钩子在锁外执行——钩子回调本 Provider(取
-// p.mu 的任意方法)不得自锁死锁;原 deliverOrderLocked 持 p.mu 调接入方代码,
-// 回调即死锁。死锁以守护超时呈现为失败。
+// Audit regression (2026-11-11 P1): the delivery hook runs outside the lock — a hook calling back into this provider (any method that takes
+// p.mu) must not self-deadlock; the original deliverOrderLocked called integrator code while holding p.mu,
+// so a callback self-deadlocked. A deadlock surfaces as a failure via the watchdog timeout.
 func TestDeliverHookReentrantNoDeadlock(t *testing.T) {
 	var p *PaymentsProvider
 	done := make(chan struct{})
 	p, cur := harness(t, "s3cret", func(d Delivery) error {
-		// 钩子回调本 Provider:取 p.mu(健康检查/价格表登记)。
+		// The hook calls back into this provider, taking p.mu (health check / price table registration).
 		if err := p.HealthCheck(context.Background()); err != nil {
 			t.Errorf("钩子内 HealthCheck: %v", err)
 		}
@@ -374,7 +374,7 @@ func TestDeliverHookReentrantNoDeadlock(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("发货钩子回调本 Provider 死锁(缺陷:钩子曾在 p.mu 内执行)")
 	}
-	// 钩子成功 → DELIVERED 落库
+	// Hook succeeds → DELIVERED persisted
 	*cur = "acc_1"
 	rec = call(t, p, http.MethodGet, "/v1/payments/orders/"+oid.Data.ID, "", nil)
 	if !strings.Contains(rec.Body.String(), `"status":"DELIVERED"`) {
@@ -382,7 +382,7 @@ func TestDeliverHookReentrantNoDeadlock(t *testing.T) {
 	}
 }
 
-// 对账重发的发货钩子同样在锁外执行:钩子回调本 Provider 不死锁。
+// The reconciliation-redelivery hook also runs outside the lock: a hook calling back into this provider does not deadlock.
 func TestReconcileHookReentrantNoDeadlock(t *testing.T) {
 	fail := true
 	var p *PaymentsProvider
@@ -391,7 +391,7 @@ func TestReconcileHookReentrantNoDeadlock(t *testing.T) {
 		if fail {
 			return errRisk("下游挂了")
 		}
-		p.HealthCheck(context.Background()) // 回调取 p.mu
+		p.HealthCheck(context.Background()) // the callback takes p.mu
 		close(done)
 		return nil
 	}, nil)
@@ -412,7 +412,7 @@ func TestReconcileHookReentrantNoDeadlock(t *testing.T) {
 		t.Fatalf("回调 = %d %s", rec.Code, rec.Body.String())
 	}
 
-	fail = false // 下游恢复,对账重发:此次发货钩子回调 Provider
+	fail = false // downstream recovers, reconciliation redelivers: this delivery hook calls back into the provider
 	if attempted, delivered := p.Reconcile(); attempted != 1 || delivered != 1 {
 		t.Fatalf("Reconcile = (%d,%d)", attempted, delivered)
 	}
@@ -436,7 +436,7 @@ func TestCloseOrder_StateMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 不存在的订单
+	// Non-existent order
 	if err := p.CloseOrder("order_nope"); err == nil || err.Error() != "PAYMENT_ORDER_NOT_FOUND" {
 		t.Fatalf("关不存在单 = %v", err)
 	}
@@ -445,7 +445,7 @@ func TestCloseOrder_StateMachine(t *testing.T) {
 	if err := p.CloseOrder(oid.Data.ID); err != nil {
 		t.Fatalf("关单 = %v", err)
 	}
-	// 关单后回调:幂等受理 200,状态停 CLOSED,不发货
+	// Callback after close: accepted idempotently with 200, status stays CLOSED, no delivery
 	body := `{"orderId":"` + oid.Data.ID + `"}`
 	rec = call(t, p, http.MethodPost, "/v1/payments/callback", body,
 		map[string]string{"X-Payment-Signature": sign("s3cret", []byte(body))})
@@ -453,7 +453,7 @@ func TestCloseOrder_StateMachine(t *testing.T) {
 		t.Fatalf("关单后回调 = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// DELIVERED 不可关(409 PAYMENT_ORDER_STATE)
+	// DELIVERED cannot be closed (409 PAYMENT_ORDER_STATE)
 	p2, cur2 := harness(t, "s3cret", nil, nil)
 	seedSkus(p2)
 	_, rec = createOrder(t, p2, cur2, "sku_gem_60")
@@ -468,8 +468,8 @@ func TestCloseOrder_StateMachine(t *testing.T) {
 	}
 }
 
-// TestCallback_PublishesTransitions v1.1 推送:只报状态转移(重复受理不重发),
-// 载荷只含 orderId;发货失败停 PAID 只发 paid,对账恢复补发 delivered。
+// TestCallback_PublishesTransitions v1.1 push: reports only state transitions (repeated acceptance does not re-push);
+// the payload carries only orderId; a delivery failure stays at PAID and pushes only paid, and reconciliation recovery re-pushes delivered.
 func TestCallback_PublishesTransitions(t *testing.T) {
 	type evt struct {
 		typ     string
@@ -499,7 +499,7 @@ func TestCallback_PublishesTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 受理:paid + delivered?——发货失败停 PAID,只发 paid。
+	// Acceptance: paid + delivered? — delivery failed and stays at PAID, so only paid is pushed.
 	body := `{"orderId":"` + oid.Data.ID + `","paidAt":"2026-10-09T12:00:01Z"}`
 	rc := call(t, p, http.MethodPost, "/v1/payments/callback", body,
 		map[string]string{"X-Payment-Signature": sign("s3cret", []byte(body))})
@@ -510,14 +510,14 @@ func TestCallback_PublishesTransitions(t *testing.T) {
 		t.Fatalf("断单事件 = %+v, want [paid %s]", evts, oid.Data.ID)
 	}
 
-	// 幂等重复回调:受理不重发事件。
+	// Idempotent repeated callback: accepted without re-pushing events.
 	call(t, p, http.MethodPost, "/v1/payments/callback", body,
 		map[string]string{"X-Payment-Signature": sign("s3cret", []byte(body))})
 	if len(evts) != 1 {
 		t.Fatalf("重复回调不应重发事件 = %+v", evts)
 	}
 
-	// 对账恢复 → delivered 补发。
+	// Reconciliation recovery → delivered is re-pushed.
 	fail = false
 	if attempted, delivered := p.Reconcile(); attempted != 1 || delivered != 1 {
 		t.Fatalf("Reconcile = (%d,%d)", attempted, delivered)
@@ -526,7 +526,7 @@ func TestCallback_PublishesTransitions(t *testing.T) {
 		t.Fatalf("对账事件 = %+v, want [.., delivered %s]", evts, oid.Data.ID)
 	}
 
-	// 同步发货成功路径:paid + delivered 顺序发。
+	// Synchronous delivery success path: paid + delivered pushed in order.
 	_, rec2 := createOrder(t, p, cur, "sku_gem_60")
 	var oid2 struct {
 		Data struct {
@@ -581,7 +581,7 @@ func TestListOrders_UpdatedAtDesc(t *testing.T) {
 			t.Fatalf("列表未按 updatedAt 倒序: %s < %s",
 				page.Data.Items[i-1].UpdatedAt, page.Data.Items[i].UpdatedAt)
 		}
-		// 列表投影不下发 payToken
+		// The list projection does not deliver payToken
 		if page.Data.Items[i].PayToken != "" {
 			t.Fatalf("列表泄露 payToken: %+v", page.Data.Items[i])
 		}
@@ -598,8 +598,8 @@ func TestCreateOrderInvalidBody(t *testing.T) {
 	}
 }
 
-// TestCreateOrder_UniqueOrderIDs 审核整改(2026-10-18 表一#5):订单 ID 为
-// UUIDv7(契约 payment.md),同毫秒连续下单不碰撞、不覆盖已有订单。
+// TestCreateOrder_UniqueOrderIDs audit remediation (2026-10-18 table 1 #5): order IDs are
+// UUIDv7 (contract payment.md); consecutive orders in the same millisecond neither collide nor overwrite existing orders.
 func TestCreateOrder_UniqueOrderIDs(t *testing.T) {
 	p, acc := harness(t, "s3cret", nil, nil)
 	seedSkus(p)
@@ -632,7 +632,7 @@ func TestCreateOrder_UniqueOrderIDs(t *testing.T) {
 	}
 }
 
-// orderIDOf 取下单响应里的订单 ID。
+// orderIDOf extracts the order ID from the create-order response.
 func orderIDOf(t *testing.T, env *envelope) string {
 	t.Helper()
 	var got struct {
@@ -644,7 +644,7 @@ func orderIDOf(t *testing.T, env *envelope) string {
 	return got.ID
 }
 
-// fixedStateHarness 构造带固定 clock + 快照路径的 Provider(重启语义测试)。
+// fixedStateHarness builds a provider with a fixed clock + snapshot path (restart-semantics tests).
 func fixedStateHarness(t *testing.T, stateFile string) *PaymentsProvider {
 	t.Helper()
 	p := New(Options{
@@ -662,7 +662,7 @@ func fixedStateHarness(t *testing.T, stateFile string) *PaymentsProvider {
 	return p
 }
 
-// statusOf 经 wire 取订单状态;不存在返回空串与 404。
+// statusOf reads the order status over the wire; a non-existent order returns an empty string and 404.
 func statusOf(t *testing.T, p *PaymentsProvider, id string) (string, int) {
 	t.Helper()
 	rec := call(t, p, http.MethodGet, "/v1/payments/orders/"+id, "", nil)
@@ -679,9 +679,9 @@ func statusOf(t *testing.T, p *PaymentsProvider, id string) (string, int) {
 	return s, rec.Code
 }
 
-// TestOrdersPersistAcrossRestart 审核整改 2026-10-18 表三 F77(已代决一期):
-// 配置 StateFile 后,重启回放快照——未完结订单不丢、关单状态保留、回调可
-// 在重启后的实例上继续完成。
+// TestOrdersPersistAcrossRestart audit remediation 2026-10-18 table 3 F77 (decided phase 1):
+// with StateFile configured, a restart replays the snapshot — unfinished orders are not lost, the closed status is preserved, and callbacks can
+// complete on the restarted instance.
 func TestOrdersPersistAcrossRestart(t *testing.T) {
 	stateFile := filepath.Join(t.TempDir(), "orders.json")
 
@@ -692,7 +692,7 @@ func TestOrdersPersistAcrossRestart(t *testing.T) {
 		t.Fatalf("关单: %v", err)
 	}
 
-	// 第二代 = 重启:同一快照文件重新构造。
+	// Generation 2 = restart: rebuild from the same snapshot file.
 	p2 := fixedStateHarness(t, stateFile)
 	if s, code := statusOf(t, p2, id1); code != http.StatusOK || s != StatusCreated {
 		t.Fatalf("重启后未完结订单: status=%q code=%d, 期望 CREATED", s, code)
@@ -700,7 +700,7 @@ func TestOrdersPersistAcrossRestart(t *testing.T) {
 	if s, code := statusOf(t, p2, id2); code != http.StatusOK || s != StatusClosed {
 		t.Fatalf("重启后关单订单: status=%q code=%d, 期望 CLOSED", s, code)
 	}
-	// 回调在重启后的实例上继续完成(幂等发货)。
+	// The callback completes on the restarted instance (idempotent delivery).
 	body := `{"orderId":"` + id1 + `","paidAt":"2026-10-09T12:00:30Z"}`
 	rec := call(t, p2, http.MethodPost, "/v1/payments/callback", body,
 		map[string]string{"X-Payment-Signature": sign("s3cret", []byte(body))})
@@ -708,15 +708,15 @@ func TestOrdersPersistAcrossRestart(t *testing.T) {
 		t.Fatalf("重启后回调 = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 第三代:DELIVERED 状态同样保留。
+	// Generation 3: the DELIVERED status is preserved as well.
 	p3 := fixedStateHarness(t, stateFile)
 	if s, code := statusOf(t, p3, id1); code != http.StatusOK || s != StatusDelivered {
 		t.Fatalf("三代重启: status=%q code=%d, 期望 DELIVERED", s, code)
 	}
 }
 
-// TestOrdersNoStateFileMemoryOnly 未配置 StateFile = 纯内存历史行为(不写任何
-// 文件,重启即空),快照口径默认关闭不改变现有部署。
+// TestOrdersNoStateFileMemoryOnly no StateFile configured = pure in-memory legacy behavior (no file is
+// written; a restart is empty); snapshot behavior is off by default and does not change existing deployments.
 func TestOrdersNoStateFileMemoryOnly(t *testing.T) {
 	p := fixedStateHarness(t, "")
 	id := orderIDOf(t, mustCreateOrder(t, p))
@@ -727,8 +727,8 @@ func TestOrdersNoStateFileMemoryOnly(t *testing.T) {
 	}
 }
 
-// TestOrdersCorruptSnapshotFailClosed 快照损坏不静默从空态启动(会丢单);
-// HealthCheck fail-closed,由路由面降级为 503,运维删文件即可恢复。
+// TestOrdersCorruptSnapshotFailClosed a corrupted snapshot must not silently start from an empty state (would lose orders);
+// HealthCheck is fail-closed and the routing face degrades it to 503; ops deleting the file restores service.
 func TestOrdersCorruptSnapshotFailClosed(t *testing.T) {
 	stateFile := filepath.Join(t.TempDir(), "orders.json")
 	if err := os.WriteFile(stateFile, []byte("{not json"), 0o600); err != nil {
@@ -738,7 +738,7 @@ func TestOrdersCorruptSnapshotFailClosed(t *testing.T) {
 	if err := p.HealthCheck(context.Background()); err == nil {
 		t.Fatal("损坏快照应使 HealthCheck fail-closed")
 	}
-	// 删除损坏文件后新实例可正常启动(不残留不可恢复状态)。
+	// After deleting the corrupt file a new instance starts normally (no unrecoverable state remains).
 	if err := os.Remove(stateFile); err != nil {
 		t.Fatal(err)
 	}
@@ -748,7 +748,7 @@ func TestOrdersCorruptSnapshotFailClosed(t *testing.T) {
 	}
 }
 
-// mustCreateOrder 下单并断言成功,返回响应信封。
+// mustCreateOrder places an order, asserts success, and returns the response envelope.
 func mustCreateOrder(t *testing.T, p *PaymentsProvider) *envelope {
 	t.Helper()
 	env, rec := createOrder(t, p, new(string), "sku_gem_60")
@@ -758,9 +758,9 @@ func mustCreateOrder(t *testing.T, p *PaymentsProvider) *envelope {
 	return env
 }
 
-// ---- F77 二期(2026-10-19 代决)Options Store 接缝 ----
+// ---- F77 phase 2 (decided 2026-10-19) Options Store seam ----
 
-// memStore 测试用内存 OrderStore(字节 blob,模拟接入方 DB / Redis / 对象存储侧)。
+// memStore in-memory OrderStore for tests (byte blob, simulating the integrator's DB / Redis / object storage side).
 type memStore struct {
 	b       []byte
 	saves   int
@@ -787,7 +787,7 @@ func (m *memStore) Save(b []byte) error {
 	return nil
 }
 
-// fixedDualHarness Store 与 StateFile 同设(优先级语义)。
+// fixedDualHarness sets both Store and StateFile (precedence semantics).
 func fixedDualHarness(t *testing.T, stateFile string, st OrderStore) *PaymentsProvider {
 	t.Helper()
 	p := New(Options{
@@ -806,7 +806,7 @@ func fixedDualHarness(t *testing.T, stateFile string, st OrderStore) *PaymentsPr
 	return p
 }
 
-// fixedStoreHarness Store 接缝单设。
+// fixedStoreHarness sets only the Store seam.
 func fixedStoreHarness(t *testing.T, st OrderStore) *PaymentsProvider {
 	t.Helper()
 	p := New(Options{
@@ -824,9 +824,9 @@ func fixedStoreHarness(t *testing.T, st OrderStore) *PaymentsProvider {
 	return p
 }
 
-// TestOrdersStorePersistAcrossRestart 二期 Store 接缝:字节 blob 存储等价
-// StateFile 的三代重启语义(未完结订单不丢、关单/发货状态保留、回调可在
-// 重启后实例续完成、状态变更即写全量)。
+// TestOrdersStorePersistAcrossRestart phase-2 Store seam: byte-blob storage is equivalent to
+// StateFile's three-generation restart semantics (unfinished orders not lost, closed/delivered status preserved, callbacks can
+// finish on the restarted instance, every status change writes the full state).
 func TestOrdersStorePersistAcrossRestart(t *testing.T) {
 	st := &memStore{}
 
@@ -840,7 +840,7 @@ func TestOrdersStorePersistAcrossRestart(t *testing.T) {
 		t.Fatal("状态变更应经 Store.Save 写全量")
 	}
 
-	// 第二代 = 重启:同一个 Store 重新构造。
+	// Generation 2 = restart: rebuild from the same Store.
 	p2 := fixedStoreHarness(t, st)
 	if s, code := statusOf(t, p2, id1); code != http.StatusOK || s != StatusCreated {
 		t.Fatalf("重启后未完结订单: status=%q code=%d, 期望 CREATED", s, code)
@@ -855,15 +855,15 @@ func TestOrdersStorePersistAcrossRestart(t *testing.T) {
 		t.Fatalf("重启后回调 = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// 第三代:DELIVERED 状态同样保留。
+	// Generation 3: the DELIVERED status is preserved as well.
 	p3 := fixedStoreHarness(t, st)
 	if s, code := statusOf(t, p3, id1); code != http.StatusOK || s != StatusDelivered {
 		t.Fatalf("三代重启: status=%q code=%d, 期望 DELIVERED", s, code)
 	}
 }
 
-// TestOrdersStorePrecedenceOverStateFile Store 与 StateFile 同设时 Store 优先:
-// 文件里的旧快照不回放(证明走 Store),也不被写入(文件字节保持原样)。
+// TestOrdersStorePrecedenceOverStateFile when both Store and StateFile are set, Store wins:
+// the old snapshot in the file is not replayed (proving the Store is used) and is not written (the file bytes stay unchanged).
 func TestOrdersStorePrecedenceOverStateFile(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "orders.json")
 	stale := []byte(`{"orders":{"stale_id":{"owner":"acc_x","status":"CREATED","amountCents":1}}}`)
@@ -871,7 +871,7 @@ func TestOrdersStorePrecedenceOverStateFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := &memStore{}
-	p := fixedDualHarness(t, file, st) // 与 Store 同设:Store 应优先生效
+	p := fixedDualHarness(t, file, st) // Store also set: the Store should take precedence
 	if _, code := statusOf(t, p, "stale_id"); code != http.StatusNotFound {
 		t.Fatalf("Store 优先生效时不应回放文件旧快照(code=%d)", code)
 	}
@@ -886,15 +886,15 @@ func TestOrdersStorePrecedenceOverStateFile(t *testing.T) {
 	if st.saves == 0 {
 		t.Fatal("写入应走 Store.Save")
 	}
-	// 重启(同 Store 同文件):文件旧快照仍不参与,Store 里的新订单在。
+	// Restart (same Store, same file): the old file snapshot still does not participate; the new orders in the Store are present.
 	p2 := fixedDualHarness(t, file, st)
 	if s, code := statusOf(t, p2, id); code != http.StatusOK || s != StatusCreated {
 		t.Fatalf("重启后应从 Store 回放: status=%q code=%d", s, code)
 	}
 }
 
-// TestOrdersStoreMissingIsFirstBoot ErrSnapshotMissing = 首次启动:健康就绪
-// 空态,不 fail-closed(等价文件不存在)。
+// TestOrdersStoreMissingIsFirstBoot ErrSnapshotMissing = first startup: healthy and ready
+// in an empty state, not fail-closed (equivalent to the file not existing).
 func TestOrdersStoreMissingIsFirstBoot(t *testing.T) {
 	p := fixedStoreHarness(t, &memStore{})
 	if err := p.HealthCheck(context.Background()); err != nil {
@@ -902,8 +902,8 @@ func TestOrdersStoreMissingIsFirstBoot(t *testing.T) {
 	}
 }
 
-// TestOrdersStoreCorruptSnapshotFailClosed Store 返回损坏字节 → HealthCheck
-// fail-closed(等价损坏文件),不静默从空态启动丢单。
+// TestOrdersStoreCorruptSnapshotFailClosed the Store returns corrupted bytes → HealthCheck
+// fail-closed (equivalent to a corrupt file), never silently starting from an empty state and losing orders.
 func TestOrdersStoreCorruptSnapshotFailClosed(t *testing.T) {
 	p := fixedStoreHarness(t, &memStore{b: []byte("{not json")})
 	if err := p.HealthCheck(context.Background()); err == nil {
@@ -911,8 +911,8 @@ func TestOrdersStoreCorruptSnapshotFailClosed(t *testing.T) {
 	}
 }
 
-// TestOrdersStoreLoadFailClosed Load 非缺失错误(存储故障)→ fail-closed,
-// 不以空态静默启动。
+// TestOrdersStoreLoadFailClosed a non-missing Load error (storage fault) → fail-closed;
+// does not silently start from an empty state.
 func TestOrdersStoreLoadFailClosed(t *testing.T) {
 	p := fixedStoreHarness(t, &memStore{loadErr: errors.New("store down")})
 	if err := p.HealthCheck(context.Background()); err == nil {
@@ -920,14 +920,14 @@ func TestOrdersStoreLoadFailClosed(t *testing.T) {
 	}
 }
 
-// TestOrdersStoreSaveFailClosed Save 失败 → HealthCheck fail-closed,且
-// stateErr 置位后不再重试写(避免反复写坏)。
+// TestOrdersStoreSaveFailClosed a Save failure → HealthCheck fail-closed, and
+// once stateErr is set there are no write retries (to avoid repeatedly writing corrupt data).
 func TestOrdersStoreSaveFailClosed(t *testing.T) {
 	st := &memStore{}
 	p := fixedStoreHarness(t, st)
-	mustCreateOrder(t, p) // Save 成功
+	mustCreateOrder(t, p) // Save succeeds
 	st.saveErr = errors.New("boom")
-	mustCreateOrder(t, p) // Save 失败 → stateErr
+	mustCreateOrder(t, p) // Save fails → stateErr
 	if err := p.HealthCheck(context.Background()); err == nil {
 		t.Fatal("Store 写失败应使 HealthCheck fail-closed")
 	}
@@ -938,13 +938,13 @@ func TestOrdersStoreSaveFailClosed(t *testing.T) {
 	}
 }
 
-// 审核回归(2026-11-12 P1):关单意图不被锁外发货窗口绕过——发货在途时
-// CloseOrder 等待定局后按终局裁决:发货成功 → 订单已 DELIVERED,关单 409。
+// Audit regression (2026-11-12 P1): the close intent must not be bypassed by the out-of-lock delivery window — while a delivery is in flight,
+// CloseOrder waits for the final outcome and rules on it: delivery succeeded → the order is already DELIVERED, close returns 409.
 func TestCloseOrderWaitsForInFlightDelivery(t *testing.T) {
 	release := make(chan struct{})
 	hookDone := make(chan struct{})
 	p, cur := harness(t, "s3cret", func(_ Delivery) error {
-		<-release // 拉长锁外发货窗口
+		<-release // widen the out-of-lock delivery window
 		close(hookDone)
 		return nil
 	}, nil)
@@ -967,7 +967,7 @@ func TestCloseOrderWaitsForInFlightDelivery(t *testing.T) {
 		}
 	}()
 	waitHookEntered := func() bool {
-		for i := 0; i < 200; i++ { // 轮询等 PAID 落库、发货进入在途窗口
+		for i := 0; i < 200; i++ { // poll until PAID is persisted and delivery enters the in-flight window
 			p.mu.Lock()
 			o, ok := p.orders[oid.Data.ID]
 			inHook := ok && o.Status == StatusPaid && len(p.inflight) == 1

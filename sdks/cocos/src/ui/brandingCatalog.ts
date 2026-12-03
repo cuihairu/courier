@@ -1,9 +1,9 @@
-// UI 包品牌目录(契约 branding.md:兜底规则落 UI——Core/Service 零解释)。
-// 宿主在启动与 branding.updated 事件到达时调 applyBranding(热切换:version 相同即忽略);
-// 面板经 tryGetString/get* 读当前品牌,任何字段缺失回落 Courier 内置默认标。
+// UI package branding catalog (branding.md contract: fallback rules land in the UI — Core/Service stay interpretation-free).
+// The host calls applyBranding at startup and when a branding.updated event arrives (hot swap: ignored when version is unchanged);
+// panels read the current branding via tryGetString/get*, and any missing field falls back to the Courier built-in default labels.
 import type { BrandingDto } from "../service/appDto.ts";
 
-/** Courier 默认标(契约「兜底规则」:整能力未接/字段缺失时的内置默认)。 */
+/** Courier default labels (contract "fallback rules": built-in defaults for when the whole capability is unwired or a field is missing). */
 export const BrandingDefaults = {
   companyName: "Courier",
   productTitle: "Courier",
@@ -14,12 +14,12 @@ export const BrandingDefaults = {
 let current: BrandingDto | null = null;
 let version = -1;
 
-/** 当前生效的品牌版本;-1 = 从未应用(全默认)。 */
+/** Currently active branding version; -1 = never applied (all defaults). */
 export function currentBrandingVersion(): number {
   return version;
 }
 
-/** 应用品牌物料(热切换入口):null 或 version 相同即忽略。 */
+/** Apply branding material (hot-swap entry point): null or an unchanged version is ignored. */
 export function applyBranding(branding: BrandingDto | null | undefined): void {
   if (branding == null || branding.version === version) {
     return;
@@ -28,23 +28,23 @@ export function applyBranding(branding: BrandingDto | null | undefined): void {
   version = branding.version;
 }
 
-/** 读字符串字段(缺失返回 null)——消费方自行串兜底链用。 */
+/** Read a string field (null when missing) — consumers chain their own fallback with it. */
 export function tryGetString(field: string): string | null {
   const value = current?.[field];
   return typeof value === "string" ? value : null;
 }
 
-/** 公司名(缺失 → Courier 默认)。 */
+/** Company name (falls back to the Courier default when missing). */
 export function getCompanyName(): string {
   return tryGetString("companyName") ?? BrandingDefaults.companyName;
 }
 
-/** 产品名(缺失 → Courier 默认)。 */
+/** Product name (falls back to the Courier default when missing). */
 export function getProductTitle(): string {
   return tryGetString("productName") ?? BrandingDefaults.productTitle;
 }
 
-/** 主题色(缺失 → Courier 默认;#RRGGBB;嵌套 theme.primaryColor)。 */
+/** Theme color (falls back to the Courier default when missing; #RRGGBB; nested under theme.primaryColor). */
 export function getPrimaryColor(): string {
   const theme = current?.["theme"];
   if (theme != null && typeof theme === "object") {
@@ -56,12 +56,12 @@ export function getPrimaryColor(): string {
   return BrandingDefaults.primaryColor;
 }
 
-/** 客服入口文案(缺失 → Courier 默认)。 */
+/** Customer-service entry label (falls back to the Courier default when missing). */
 export function getSupportLabel(): string {
   return tryGetString("supportEntryLabel") ?? BrandingDefaults.supportLabel;
 }
 
-/** 清空品牌(宿主重置/测试用;回到全默认态)。 */
+/** Clear branding (for host reset/testing; returns to the all-defaults state). */
 export function resetBranding(): void {
   current = null;
   version = -1;

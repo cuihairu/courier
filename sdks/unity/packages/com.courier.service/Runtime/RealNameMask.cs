@@ -1,13 +1,13 @@
-// 实名脱敏口径(契约 realname.md「UI 展示:一律脱敏」)。
-// 全 SDK 唯一口径实现,接入方不得自造:姓名保留姓氏余 *,
-// 证件号前 3 后 4 余 *。纯函数、平台无关(dotnet 可测),UI 面板与接入方共用。
+// Real-name masking rules (contract realname.md "UI display: always masked").
+// The single canonical implementation across the SDK; integrators must not invent their own: names keep the family name, rest as *; ID
+// numbers keep the first 3 and last 4 digits, middle as *. Pure functions, platform-independent (dotnet testable), shared by UI panels and integrators.
 using System.Text;
 
 namespace Courier.Service
 {
     public static class RealNameMask
     {
-        /// <summary>姓名:保留姓氏(首字),其余 *(张三 → 张\*,李四喜 → 李\*\*)。</summary>
+        /// <summary>Name: keep the family name (first character), the rest as * (张三 → 张\*, 李四喜 → 李\*\*).</summary>
         public static string MaskName(string name)
         {
             if (string.IsNullOrEmpty(name))
@@ -23,8 +23,8 @@ namespace Courier.Service
             return sb.ToString();
         }
 
-        /// <summary>证件号:前 3 后 4,中间 *(110101199001011234 → 110\*\*\*\*\*\*\*\*\*\*\*\*1234)。
-        /// 长度异常(非 8+):只出 *,不回显任何原文段。</summary>
+        /// <summary>ID number: keep the first 3 and last 4, middle as * (110101199001011234 → 110\*\*\*\*\*\*\*\*\*\*\*\*1234).
+        /// Abnormal length (not 8+): emit only *, never echo any part of the original.</summary>
         public static string MaskIdNumber(string idNumber)
         {
             if (string.IsNullOrEmpty(idNumber))

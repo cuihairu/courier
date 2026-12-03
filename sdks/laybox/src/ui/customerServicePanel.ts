@@ -1,8 +1,8 @@
-// UI 包客服页面板骨架(unity CustomerServicePanel 同构)。
-// 会话流:提单 → 追加消息 → 坐席回复感知。
-// 实时感知:游戏侧把 messages 通道(SseParser 解析出 support.ticket_replied)
-// 接到 notifyTicketReplied → 面板重拉详情;通道不可用时宿主可不接,
-// 面板仍有轮询/手动刷新兜底(契约拉取兜底语义)。
+// UI package customer-service-panel skeleton (isomorphic with the unity CustomerServicePanel).
+// Conversation flow: file a ticket -> append messages -> become aware of agent replies.
+// Real-time awareness: the game side feeds the messages channel (SseParser decoding support.ticket_replied)
+// into notifyTicketReplied -> the panel re-fetches the detail; the host may skip wiring it when the channel is unavailable,
+// and the panel still has polling/manual refresh as fallback (contract pull-fallback semantics).
 import type { TicketDetailDto } from "../service/serviceDto.ts";
 import type { CourierServices } from "../service/courierServices.ts";
 import { getSupportLabel, tryGetString } from "./brandingCatalog.ts";
@@ -11,9 +11,9 @@ import { wireOf } from "./announcementPanel.ts";
 export const CustomerServicePanelDefaultTitle = "客服";
 
 export class CustomerServicePanel {
-  /** 渲染出口:详情(工单 + 消息升序)交游戏侧控件。 */
+  /** Render outlet: the detail (ticket + messages in ascending order) handed to the game side's control. */
   onDetailRendered: ((detail: TicketDetailDto) => void) | null = null;
-  /** 错误出口:typed wire code 交游戏侧提示(RATE_LIMITED/CLOSED 等分支)。 */
+  /** Error outlet: a typed wire code handed to the game side for messaging (RATE_LIMITED/CLOSED and other branches). */
   onError: ((wireCode: string) => void) | null = null;
 
   brandTitle = CustomerServicePanelDefaultTitle;
@@ -26,23 +26,23 @@ export class CustomerServicePanel {
     this.services = services;
   }
 
-  /** 当前面板关注的工单(实时重拉判断用)。 */
+  /** The ticket the panel currently follows (used to decide real-time re-fetches). */
   getCurrentTicketId(): string | null {
     return this.currentTicketId;
   }
 
-  /** 品牌兜底链标题:远端 productName → 宿主 brandTitle → 内置默认。 */
+  /** Brand fallback-chain title: remote productName -> host brandTitle -> built-in default. */
   resolveTitle(): string {
     const remote = tryGetString("productName");
     return remote != null && remote !== "" ? remote : this.brandTitle;
   }
 
-  /** 客服入口文案:branding → Courier 默认标。 */
+  /** Customer-service entry label: branding -> Courier default label. */
   get supportEntryLabel(): string {
     return getSupportLabel();
   }
 
-  /** 提单并打开。category 可空(服务端缺省 OTHER);限流 → RATE_LIMITED 出错误口。 */
+  /** File a ticket and open it. category is optional (server defaults to OTHER); rate limiting -> RATE_LIMITED out the error outlet. */
   async openTicketAsync(title: string, body: string, category?: string): Promise<void> {
     if (this.services == null) {
       return;
@@ -57,7 +57,7 @@ export class CustomerServicePanel {
     }
   }
 
-  /** 拉取工单详情并渲染(手动刷新/轮询兜底走这里);非本人 → 404 出错误口。 */
+  /** Fetch the ticket detail and render it (manual refresh/polling fallback also comes through here); not the owner -> 404 out the error outlet. */
   async loadTicketAsync(ticketId: string): Promise<void> {
     if (this.services == null) {
       return;
@@ -71,7 +71,7 @@ export class CustomerServicePanel {
     }
   }
 
-  /** 玩家追加消息,成功后重拉详情。CLOSED 工单 → SUPPORT_TICKET_CLOSED 出错误口。 */
+  /** Player appends a message; on success the detail is re-fetched. A CLOSED ticket -> SUPPORT_TICKET_CLOSED out the error outlet. */
   async sendMessageAsync(body: string): Promise<void> {
     if (this.services == null || this.currentTicketId == null) {
       return;
@@ -84,7 +84,7 @@ export class CustomerServicePanel {
     }
   }
 
-  /** FAQ 检索(关键词为空 = 热门问题);空结果是常态,返回「无匹配」文案。 */
+  /** FAQ search (empty keyword = popular questions); an empty result is the norm, return the "no match" text. */
   async searchFaqAsync(keyword?: string): Promise<string> {
     if (this.services == null) {
       return "";
@@ -105,8 +105,8 @@ export class CustomerServicePanel {
     }
   }
 
-  /** messages 通道回调入口:游戏侧解析到 support.ticket_replied 时调用,
-   *  面板自动重拉当前工单(拉取兜底语义的实时面)。 */
+  /** messages-channel callback entry: invoked when the game side decodes support.ticket_replied;
+   *  the panel automatically re-fetches the current ticket (the real-time face of the pull-fallback semantics). */
   async notifyTicketReplied(ticketId: string): Promise<void> {
     if (ticketId !== this.currentTicketId || this.services == null) {
       return;

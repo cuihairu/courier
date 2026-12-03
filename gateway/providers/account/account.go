@@ -1,7 +1,7 @@
-// Package account Courier 自建账号 Provider(M1 默认实现,可换可关)。
+// Package account Courier self-built account Provider (M1 default implementation, swappable and switchable).
 //
-// 实现能力域 identity(/v1/identity/*),契约:docs/contract/auth.md(Frozen v1)。
-// 经 providers.Registry.Register 挂入;可整体替换为接入方自有实现。
+// Implements the identity capability domain (/v1/identity/*); contract: docs/contract/auth.md (Frozen v1).
+// Mounted via providers.Registry.Register; can be wholesale replaced by the integrator's own implementation.
 package account
 
 import (
@@ -23,13 +23,13 @@ import (
 	"github.com/cuihairu/courier/gateway/session"
 )
 
-// DefaultName 注册名(main.go 默认路由表指向它)。
+// DefaultName registration name (the main.go default route table points at it).
 const DefaultName = "courier-account"
 
 const prefixIdentity = "/v1/identity/"
 
-// AccountProvider 自建账号:邮箱+密码、游客(设备)、access/refresh 轮换、
-// 吊销、设备绑定、第三方身份(oauth 域,v1.1)、敏感端点基础限流。
+// AccountProvider self-built account: email+password, guest (device), access/refresh rotation,
+// revocation, device binding, third-party identity (oauth domain, v1.1), basic rate limiting on sensitive endpoints.
 type AccountProvider struct {
 	name     string
 	store    *Store
@@ -39,8 +39,8 @@ type AccountProvider struct {
 	oa       *oauth.Handlers
 }
 
-// oauthStore 适配 oauth.Store:EnsureBindDevice 返回值形状收敛为 error,
-// 设备超限统一翻译为 oauth 域哨兵(Handlers 统一映射)。
+// oauthStore adapts oauth.Store: EnsureBindDevice's return shape is narrowed to a single error,
+// with the device-limit case uniformly translated into the oauth-domain sentinel (Handlers maps it).
 type oauthStore struct{ *Store }
 
 func (a oauthStore) EnsureBindDevice(accountID, deviceID, platform string) error {
@@ -54,7 +54,7 @@ func (a oauthStore) EnsureBindDevice(accountID, deviceID, platform string) error
 	return nil
 }
 
-// New 构造自建账号 Provider。
+// New builds the self-built account Provider.
 func New(opts Options) *AccountProvider {
 	opts.fillDefaults()
 	store := NewStore(opts)
@@ -72,23 +72,23 @@ func New(opts Options) *AccountProvider {
 	}
 }
 
-// Store 暴露存储(运维观测/测试用)。
+// Store exposes the storage (for ops observation/tests).
 func (p *AccountProvider) Store() *Store { return p.store }
 
-// Verifier 暴露会话验证器(main 装配其他 Provider 的 Bearer 校验用)。
+// Verifier exposes the session verifier (main wires it into other Providers' Bearer checks).
 func (p *AccountProvider) Verifier() auth.Verifier { return p.verifier }
 
-// Name 供应商标识。
+// Name provider identifier.
 func (p *AccountProvider) Name() string { return p.name }
 
-// Capability 能力域:identity。
+// Capability capability domain: identity.
 func (p *AccountProvider) Capability() providers.Capability { return providers.CapIdentity }
 
-// HealthCheck 自建内存存储常驻可用。
+// HealthCheck the self-built in-memory storage is always available.
 func (p *AccountProvider) HealthCheck(_ context.Context) error { return nil }
 
-// ServeHTTP 分发 /v1/identity/*(契约 auth.md「端点总览」);
-// 方法不符 → COMMON_INVALID_ARGUMENT(400,契约未冻结 405 信封码)。
+// ServeHTTP dispatches /v1/identity/* (contract auth.md "endpoint overview");
+// wrong method → COMMON_INVALID_ARGUMENT (400; the contract does not freeze a 405 envelope code).
 func (p *AccountProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, prefixIdentity)
 	switch path {
@@ -113,10 +113,10 @@ func (p *AccountProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "devices":
 		p.reqAuth(http.HandlerFunc(p.handleListDevices)).ServeHTTP(w, r)
 	case "oauth/exchange":
-		// v1.1 oauth.md:第三方凭证换会话(匿名,敏感端点限流)。
+		// v1.1 oauth.md: exchange third-party credentials for a session (anonymous, sensitive-endpoint rate limit).
 		p.sensitive(http.HandlerFunc(p.oa.Exchange)).ServeHTTP(w, r)
 	case "oauth/bind":
-		// v1.1 oauth.md:绑定第三方身份(Bearer,敏感端点限流)。
+		// v1.1 oauth.md: bind a third-party identity (Bearer, sensitive-endpoint rate limit).
 		p.sensitive(p.reqAuth(http.HandlerFunc(p.oa.Bind))).ServeHTTP(w, r)
 	case "oauth/bindings":
 		p.reqAuth(http.HandlerFunc(p.oa.ListBindings)).ServeHTTP(w, r)
@@ -128,7 +128,7 @@ func (p *AccountProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if prov, ok := strings.CutPrefix(path, "oauth/bindings/"); ok && prov != "" {
-			// v1.1 oauth.md:解绑(Bearer,幂等)。
+			// v1.1 oauth.md: unbind (Bearer, idempotent).
 			p.reqAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				p.oa.Unbind(w, r, prov)
 			})).ServeHTTP(w, r)
@@ -139,7 +139,7 @@ func (p *AccountProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// sensitive 敏感端点基础限流(契约 auth.md「基础限流」:register/login/guest/bind/refresh)。
+// sensitive basic rate limiting on sensitive endpoints (contract auth.md "basic rate limiting": register/login/guest/bind/refresh).
 func (p *AccountProvider) sensitive(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if p.limiter != nil {
@@ -171,7 +171,7 @@ func itoa(n int) string {
 	return string(b[i:])
 }
 
-// --- 请求/响应 DTO(字段 camelCase,契约 primitives.md) ---
+// --- request/response DTOs (camelCase fields, contract primitives.md) ---
 
 type registerReq struct {
 	Email    string `json:"email"`
@@ -225,7 +225,7 @@ type deviceDTO struct {
 	CreatedAt string `json:"createdAt"`
 }
 
-// deleteDTO 注销受理响应(v1.1:cancelToken 仅 PENDING,deletedAt 仅 DELETED)。
+// deleteDTO delete-request acceptance response (v1.1: cancelToken only when PENDING, deletedAt only when DELETED).
 type deleteDTO struct {
 	Status        string  `json:"status"`
 	CancelToken   string  `json:"cancelToken,omitempty"`
@@ -233,7 +233,7 @@ type deleteDTO struct {
 	DeletedAt     *string `json:"deletedAt,omitempty"`
 }
 
-// fmtTime RFC 3339 毫秒 UTC(契约 primitives.md「Timestamp」)。
+// fmtTime RFC 3339 with milliseconds, UTC (contract primitives.md "Timestamp").
 func fmtTime(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.000Z07:00")
 }
@@ -246,7 +246,7 @@ func toAccountDTO(a accountRow) accountDTO {
 	return dto
 }
 
-// writeSession 签发并写成功信封。
+// writeSession issues a session and writes the success envelope.
 func (p *AccountProvider) writeSession(w http.ResponseWriter, r *http.Request, acc accountRow, deviceID string) {
 	sc, ok := scope.FromContext(r.Context())
 	if !ok {
@@ -291,9 +291,9 @@ func (p *AccountProvider) writeStoreError(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// decode 严格只校验类型,容忍未知字段(契约 versioning:未知字段必须容忍)。
-// 超过 MaxBody 上限的请求体(MaxBytesReader 触发 *http.MaxBytesError)与
-// JSON 语法错误分开报,便于监控区分攻击面与接入方笔误。
+// decode strictly checks only types and tolerates unknown fields (contract versioning: unknown
+// fields must be tolerated). Bodies over the MaxBody limit (MaxBytesReader raises
+// *http.MaxBytesError) are reported separately from JSON syntax errors, so monitoring can tell an attack surface apart from integrator typos.
 func decode[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 	var req T
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -308,7 +308,7 @@ func decode[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 	return req, true
 }
 
-// 校验口径(契约 auth.md):email 格式、password 8–128 字符、deviceId 1–128 字符。
+// Validation rules (contract auth.md): email format, password 8-128 chars, deviceId 1-128 chars.
 var emailOK = func(s string) bool {
 	at := strings.IndexByte(s, '@')
 	return at > 0 && at < len(s)-1 &&
@@ -327,7 +327,7 @@ func badRequest(w http.ResponseWriter, r *http.Request, msg string) {
 	aggregation.WriteError(w, middleware.TraceID(r.Context()), aggregation.CodeInvalidArgument, msg)
 }
 
-// --- 端点实现 ---
+// --- endpoint implementations ---
 
 // POST /register
 func (p *AccountProvider) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -373,20 +373,20 @@ func (p *AccountProvider) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	acc, ok := p.store.VerifyEmailPassword(req.Email, req.Password)
 	if !ok {
-		// 防账号枚举:账号不存在与密码错误返回一致(auth.md POST /login)。
+		// Anti account-enumeration: unknown account and wrong password answer identically (auth.md POST /login).
 		aggregation.WriteError(w, middleware.TraceID(r.Context()), aggregation.CodeInvalidCredentials,
 			"invalid email or password")
 		return
 	}
 	if acc.status == StatusPendingDel {
 		if p.store.FinalizeIfExpired(acc.id) {
-			// 宽限期满已匿名化:级联钩子同步触发;按未知账号处理(与防枚举同口径)。
+			// Grace expired and already anonymized: cascade hooks fire synchronously; treated as unknown account (same answer as anti-enumeration).
 			hooks.Emit(hooks.AccountDeleted, acc.id)
 			aggregation.WriteError(w, middleware.TraceID(r.Context()), aggregation.CodeInvalidCredentials,
 				"invalid email or password")
 			return
 		}
-		// PENDING 态不可登录:防「登录即复活」,撤销走 cancelToken(契约 auth.md v1.1)。
+		// PENDING cannot log in: prevents "login revives the account"; undo goes through cancelToken (contract auth.md v1.1).
 		aggregation.WriteError(w, middleware.TraceID(r.Context()), aggregation.CodeAccountPending,
 			"account pending delete")
 		return
@@ -409,7 +409,7 @@ func (p *AccountProvider) handleLogin(w http.ResponseWriter, r *http.Request) {
 	p.writeSession(w, r, acc, req.DeviceID)
 }
 
-// POST /guest — 按设备幂等。
+// POST /guest — idempotent per device.
 func (p *AccountProvider) handleGuest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		badRequest(w, r, "use POST")
@@ -423,8 +423,8 @@ func (p *AccountProvider) handleGuest(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, "deviceId required")
 		return
 	}
-	// 幂等查重与建号在存储同一临界区完成(审核 2026-11-11 P1:原两段锁下
-	// 同 deviceId 并发请求各自建号)。
+	// Idempotent dedup check and account creation happen in one storage critical section (audit
+	// 2026-11-11 P1: under the old two-phase lock, concurrent same-deviceId requests each created an account).
 	acc, existed, err := p.store.EnsureGuestAccount(req.DeviceID, req.Platform)
 	if err != nil {
 		p.writeStoreError(w, r, err)
@@ -438,7 +438,7 @@ func (p *AccountProvider) handleGuest(w http.ResponseWriter, r *http.Request) {
 	p.writeSession(w, r, acc, req.DeviceID)
 }
 
-// POST /bind(Bearer,游客转正)
+// POST /bind (Bearer, guest-to-registered upgrade)
 func (p *AccountProvider) handleBind(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		badRequest(w, r, "use POST")
@@ -454,7 +454,7 @@ func (p *AccountProvider) handleBind(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := auth.FromContext(r.Context())
 	if acc, ok := p.store.GetAccount(id.AccountID); ok && acc.status == StatusPendingDel {
-		// 会话已随受理吊销,正常不可达;契约口径:bind 对 PENDING 一并拒(防御竞态)。
+		// The session was revoked with the acceptance, so this is normally unreachable; contract rule: bind also rejects PENDING (defense against races).
 		aggregation.WriteError(w, middleware.TraceID(r.Context()), aggregation.CodeAccountPending,
 			"account pending delete")
 		return
@@ -467,7 +467,7 @@ func (p *AccountProvider) handleBind(w http.ResponseWriter, r *http.Request) {
 	aggregation.WriteData(w, toAccountDTO(acc))
 }
 
-// POST /refresh — 轮换与重放检测(契约 auth.md POST /refresh 表)。
+// POST /refresh — rotation and replay detection (contract auth.md POST /refresh table).
 func (p *AccountProvider) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		badRequest(w, r, "use POST")
@@ -499,14 +499,14 @@ func (p *AccountProvider) handleRefresh(w http.ResponseWriter, r *http.Request) 
 			DeviceID:         sess.deviceID,
 		})
 	case RefreshReused:
-		// 已轮换的 refresh 再次出现 = 令牌泄露 → 吊销整个会话
-		//(吊销已在 ConsumeRefresh 同临界区完成,消除原两段锁窗口)。
+		// A rotated refresh token reappearing = leaked token → revoke the whole session
+		// (the revocation already completed in ConsumeRefresh's same critical section, removing the old two-phase-lock window).
 		aggregation.WriteError(w, tid, aggregation.CodeRefreshReused,
 			"refresh token replay detected; session revoked")
 	case RefreshRevoked, RefreshExpired:
 		p.writeStoreError(w, r, err)
 	default:
-		if err != nil { // genToken 内部错误
+		if err != nil { // internal genToken error
 			p.writeStoreError(w, r, err)
 			return
 		}
@@ -514,7 +514,7 @@ func (p *AccountProvider) handleRefresh(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// POST /logout(Bearer)— 吊销当前会话,幂等。
+// POST /logout (Bearer) — revokes the current session, idempotent.
 func (p *AccountProvider) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		badRequest(w, r, "use POST")
@@ -558,11 +558,11 @@ func (p *AccountProvider) handleListDevices(w http.ResponseWriter, r *http.Reque
 			ID: d.id, DeviceID: d.deviceID, Platform: d.platform, CreatedAt: fmtTime(d.createdAt),
 		})
 	}
-	// 列表信封:data.items,nextCursor 缺失即末页(契约 primitives.md)。
+	// List envelope: data.items; a missing nextCursor means the last page (contract primitives.md).
 	aggregation.WriteData(w, map[string]any{"items": items})
 }
 
-// DELETE /devices/{deviceId}(Bearer)— 解绑并吊销该设备全部会话。
+// DELETE /devices/{deviceId} (Bearer) — unbinds and revokes all sessions of that device.
 func (p *AccountProvider) handleUnbindDevice(w http.ResponseWriter, r *http.Request, deviceID string) {
 	if r.Method != http.MethodDelete {
 		badRequest(w, r, "use DELETE")
@@ -577,8 +577,8 @@ func (p *AccountProvider) handleUnbindDevice(w http.ResponseWriter, r *http.Requ
 	aggregation.WriteData(w, struct{}{})
 }
 
-// POST /account/delete(Bearer,v1.1)— 注销受理:受理即吊销全部会话;
-// EMAIL 进宽限期(管理面可配 0–30d),GUEST 立即匿名化;幂等受理重签 cancelToken。
+// POST /account/delete (Bearer, v1.1) — delete acceptance: acceptance revokes all sessions at once;
+// EMAIL enters the grace period (admin-configurable 0-30d), GUEST is anonymized immediately; repeated acceptance re-issues the cancelToken.
 func (p *AccountProvider) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		badRequest(w, r, "use POST")
@@ -594,13 +594,13 @@ func (p *AccountProvider) handleDelete(w http.ResponseWriter, r *http.Request) {
 		aggregation.WriteData(w, deleteDTO{Status: StatusPendingDel, CancelToken: token, PendingDelete: true})
 		return
 	}
-	// 立即删除:级联钩子同步触发(下游 Provider 各自订阅清理;契约注册制)。
+	// Immediate delete: cascade hooks fire synchronously (downstream Providers subscribe and clean up on their own; contract registry model).
 	hooks.Emit(hooks.AccountDeleted, id.AccountID)
 	aggregation.WriteData(w, deleteDTO{Status: StatusDeleted, DeletedAt: strPtr(fmtTime(*deletedAt))})
 }
 
-// POST /account/delete/cancel(匿名,v1.1)— 宽限期内撤销;一次性 cancelToken。
-// 撤销成功账号回 ACTIVE,已吊销会话不恢复(需重登)。
+// POST /account/delete/cancel (anonymous, v1.1) — undo within the grace period; one-shot cancelToken.
+// On success the account returns to ACTIVE; already-revoked sessions are not restored (re-login required).
 func (p *AccountProvider) handleDeleteCancel(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		badRequest(w, r, "use POST")

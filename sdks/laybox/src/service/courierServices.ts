@@ -1,5 +1,5 @@
-// 服务层门面(unity CourierServices 同构):从 CourierClient 取 ApiClient 装配域服务。
-// 依赖方向 service→core,core 不感知本层。
+// Service-layer facade (isomorphic with unity CourierServices): assembles the domain services from the ApiClient of a CourierClient.
+// Dependency direction service→core; core is unaware of this layer.
 import type { CourierClient } from "../core/courierClient.ts";
 import { AnnouncementService } from "./announcementService.ts";
 import { SupportService } from "./supportService.ts";

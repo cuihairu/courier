@@ -1,19 +1,19 @@
-// L2 Identity 域 DTO(auth.md Frozen v1,字段逐一对应 wire camelCase;
-// Newtonsoft camelCase resolver 统一映射,未知字段容忍)。
-// 可选字段不设 = 序列化缺省(Json.NullValueHandling.Ignore)。
+// L2 Identity domain DTOs (auth.md Frozen v1, fields map one-to-one to the wire camelCase;
+// Newtonsoft camelCase resolver maps uniformly, unknown fields tolerated).
+// An optional field left unset = omitted from serialization (Json.NullValueHandling.Ignore).
 using System.Collections.Generic;
 
 namespace Courier.Identity
 {
-    // --- 请求 ---
+    // --- Requests ---
 
     /// <summary>POST /v1/identity/register</summary>
     public sealed class RegisterRequest
     {
         public string Email { get; set; }
         public string Password { get; set; }
-        public string DeviceId { get; set; }    // 可选
-        public string Platform { get; set; }    // 可选
+        public string DeviceId { get; set; }    // optional
+        public string Platform { get; set; }    // optional
     }
 
     /// <summary>POST /v1/identity/login</summary>
@@ -21,18 +21,18 @@ namespace Courier.Identity
     {
         public string Email { get; set; }
         public string Password { get; set; }
-        public string DeviceId { get; set; }    // 可选
-        public string Platform { get; set; }    // 可选
+        public string DeviceId { get; set; }    // optional
+        public string Platform { get; set; }    // optional
     }
 
-    /// <summary>POST /v1/identity/guest(按设备幂等)</summary>
+    /// <summary>POST /v1/identity/guest (idempotent per device)</summary>
     public sealed class GuestRequest
     {
         public string DeviceId { get; set; }
-        public string Platform { get; set; }    // 可选
+        public string Platform { get; set; }    // optional
     }
 
-    /// <summary>POST /v1/identity/bind(游客转正)</summary>
+    /// <summary>POST /v1/identity/bind (guest promotion)</summary>
     public sealed class BindRequest
     {
         public string Email { get; set; }
@@ -45,42 +45,42 @@ namespace Courier.Identity
         public string RefreshToken { get; set; }
     }
 
-    /// <summary>POST /v1/identity/account/delete/cancel(宽限期撤销,匿名;一次性 token)。</summary>
+    /// <summary>POST /v1/identity/account/delete/cancel (grace-period cancellation, anonymous; one-time token).</summary>
     public sealed class CancelDeleteRequest
     {
         public string CancelToken { get; set; }
     }
 
-    /// <summary>POST /v1/identity/oauth/bind(绑定第三方身份;Bearer)。</summary>
+    /// <summary>POST /v1/identity/oauth/bind (bind a third-party identity; Bearer).</summary>
     public sealed class OauthBindRequest
     {
         public string Provider { get; set; }
         public string Token { get; set; }
     }
 
-    /// <summary>POST /v1/identity/oauth/exchange(v1.1 oauth.md:SDK 不内置第三方 SDK,
-    /// 凭证由接入方自行集成取得;凭证只发一次,不本地缓存;TokenType 缺省 ID_TOKEN)。</summary>
+    /// <summary>POST /v1/identity/oauth/exchange (v1.1 oauth.md: the SDK bundles no third-party SDK;
+    /// credentials are obtained through the integrator's own integration; a credential is sent only once and never cached locally; TokenType defaults to ID_TOKEN).</summary>
     public sealed class OAuthExchangeRequest
     {
         public string Provider { get; set; }
         public string Token { get; set; }
-        public string TokenType { get; set; }   // ID_TOKEN / ACCESS_TOKEN / CODE,可选
-        public string DeviceId { get; set; }    // 可选
-        public string Platform { get; set; }    // 可选
+        public string TokenType { get; set; }   // ID_TOKEN / ACCESS_TOKEN / CODE, optional
+        public string DeviceId { get; set; }    // optional
+        public string Platform { get; set; }    // optional
     }
 
-    // --- 响应 ---
+    // --- Responses ---
 
     public sealed class AccountDto
     {
         public string Id { get; set; }
         public string Type { get; set; }        // EMAIL / GUEST
-        public string Email { get; set; }       // GUEST 时缺省
-        public string Status { get; set; }      // ACTIVE / DISABLED / PENDING_DELETE / DELETED(v1.1)
+        public string Email { get; set; }       // omitted for GUEST
+        public string Status { get; set; }      // ACTIVE / DISABLED / PENDING_DELETE / DELETED (v1.1)
         public string CreatedAt { get; set; }   // RFC3339 ms UTC
     }
 
-    /// <summary>登录/注册/游客/refresh 的会话响应。</summary>
+    /// <summary>Session response for login/register/guest/refresh.</summary>
     public sealed class SessionDto
     {
         public AccountDto Account { get; set; }
@@ -91,7 +91,7 @@ namespace Courier.Identity
         public string DeviceId { get; set; }
     }
 
-    /// <summary>GET /v1/identity/session。</summary>
+    /// <summary>GET /v1/identity/session.</summary>
     public sealed class SessionInfoDto
     {
         public AccountDto Account { get; set; }
@@ -107,32 +107,32 @@ namespace Courier.Identity
         public string CreatedAt { get; set; }
     }
 
-    /// <summary>GET /v1/identity/devices(分页信封:items + nextCursor;缺失/空 = 末页)。</summary>
+    /// <summary>GET /v1/identity/devices (pagination envelope: items + nextCursor; missing/empty = last page).</summary>
     public sealed class DeviceListDto
     {
         public List<DeviceDto> Items { get; set; }
         public string NextCursor { get; set; }
     }
 
-    /// <summary>POST /v1/identity/account/delete 响应(v1.1):PENDING_DELETE 带一次性
-    /// CancelToken;DELETED(立即删:GUEST 或宽限期配置为 0)带 DeletedAt。</summary>
+    /// <summary>POST /v1/identity/account/delete response (v1.1): PENDING_DELETE carries a one-time
+    /// CancelToken; DELETED (immediate deletion: GUEST, or grace period configured to 0) carries DeletedAt.</summary>
     public sealed class DeleteAccountDto
     {
         public string Status { get; set; }       // PENDING_DELETE / DELETED
-        public string CancelToken { get; set; }  // 宽限期撤销凭证,一次性,撤销端点匿名
+        public string CancelToken { get; set; }  // grace-period cancellation credential, one-time, cancellation endpoint is anonymous
         public bool PendingDelete { get; set; }
-        public string DeletedAt { get; set; }    // RFC3339 ms UTC,立即删才有
+        public string DeletedAt { get; set; }    // RFC3339 ms UTC, present only on immediate deletion
     }
 
-    /// <summary>已绑定第三方身份(v1.1 oauth.md GET bindings:不返回 Subject,
-    /// 防客户端侧泄露第三方标识)。</summary>
+    /// <summary>A bound third-party identity (v1.1 oauth.md GET bindings: Subject is not returned,
+    /// preventing third-party identifiers from leaking on the client side).</summary>
     public sealed class OAuthBindingDto
     {
         public string Provider { get; set; }
         public string CreatedAt { get; set; }
     }
 
-    /// <summary>GET /v1/identity/oauth/bindings(分页信封:items + nextCursor;缺失/空 = 末页)。</summary>
+    /// <summary>GET /v1/identity/oauth/bindings (pagination envelope: items + nextCursor; missing/empty = last page).</summary>
     public sealed class OAuthBindingListDto
     {
         public List<OAuthBindingDto> Items { get; set; }

@@ -17,7 +17,7 @@ import (
 	"github.com/cuihairu/courier/gateway/scope"
 )
 
-// fakeClock 可推进的测试时钟(存储与验证器共享)。
+// fakeClock advanceable test clock (shared by store and verifier).
 type fakeClock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -35,7 +35,7 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
-// newHarness 组装 provider + scope 中间件(模拟生产链:scope 先于 provider)。
+// newHarness assembles provider + scope middleware (mirrors the production chain: scope before provider).
 type harness struct {
 	p     *AccountProvider
 	h     http.Handler
@@ -46,8 +46,8 @@ func newHarness(t *testing.T, mutate func(*Options)) *harness {
 	t.Helper()
 	clock := newFakeClock()
 	opts := Options{
-		Iterations:    1000, // 测试调低 PBKDF2 迭代
-		RatePerMinute: 1000, // 除非测限流,放开敏感端点限流
+		Iterations:    1000, // tests lower the PBKDF2 iterations
+		RatePerMinute: 1000, // unless rate limiting is under test, open up the sensitive-endpoint limiter
 		RateBurst:     1000,
 		Clock:         clock.Now,
 	}
@@ -142,7 +142,7 @@ func registerBody(email, password, device string) string {
 	return b + `}`
 }
 
-// mustRegister 注册并断言成功。
+// mustRegister registers and asserts success.
 func (h *harness) mustRegister(t *testing.T, email, password, device string) sessionDTO {
 	t.Helper()
 	r := h.post(t, "/v1/identity/register", registerBody(email, password, device))
@@ -152,7 +152,7 @@ func (h *harness) mustRegister(t *testing.T, email, password, device string) ses
 	return r.dataSession(t)
 }
 
-// login 便捷:邮箱登录并返回会话。
+// login convenience: email login returning the session.
 func (h *harness) login(t *testing.T, email, password, device string) sessionDTO {
 	t.Helper()
 	r := h.post(t, "/v1/identity/login", registerBody(email, password, device))
@@ -246,9 +246,9 @@ func TestGuestIdempotent(t *testing.T) {
 	}
 }
 
-// 审核回归(2026-11-11 P1):同 deviceId 并发 /guest 必须幂等——全部请求
-// 指向同一账号 ID。原「FindGuestByDevice→CreateGuestAccount」分两次持锁,
-// 并发请求都查不到、各自建号,产生两个 GUEST 账号。
+// Audit regression (2026-11-11 P1): concurrent /guest with the same deviceId must be idempotent —
+// every request must land on one account ID. The old "FindGuestByDevice→CreateGuestAccount"
+// took the lock twice: concurrent requests both found nothing and each created an account, producing two GUEST accounts.
 func TestGuestConcurrentIdempotent(t *testing.T) {
 	for round := 0; round < 16; round++ {
 		h := newHarness(t, nil)
@@ -354,21 +354,21 @@ func TestRefreshRotationAndReplay(t *testing.T) {
 		if s2.AccessToken == s1.AccessToken || s2.RefreshToken == s1.RefreshToken {
 			t.Fatal("轮换应生成全新 token")
 		}
-		// 旧 access 死
+		// old access dead
 		old := h.getAuth(t, "/v1/identity/session", s1.AccessToken)
 		if old.status != http.StatusUnauthorized || old.code != "AUTH_INVALID_CREDENTIALS" {
 			t.Fatalf("旧 access: status=%d code=%s", old.status, old.code)
 		}
-		// 新 access 活
+		// new access alive
 		if got := h.getAuth(t, "/v1/identity/session", s2.AccessToken); got.status != http.StatusOK {
 			t.Fatalf("新 access: status=%d code=%s", got.status, got.code)
 		}
-		// 重放旧 refresh → REUSED + 吊销整个会话
+		// replay the old refresh → REUSED + the whole session revoked
 		replay := h.post(t, "/v1/identity/refresh", `{"refreshToken":"`+s1.RefreshToken+`"}`)
 		if replay.status != http.StatusUnauthorized || replay.code != "AUTH_REFRESH_REUSED" {
 			t.Fatalf("重放: status=%d code=%s", replay.status, replay.code)
 		}
-		// 会话已吊销:新 refresh 也死
+		// session already revoked: the new refresh is dead too
 		after := h.post(t, "/v1/identity/refresh", `{"refreshToken":"`+s2.RefreshToken+`"}`)
 		if after.status != http.StatusUnauthorized || after.code != "AUTH_TOKEN_REVOKED" {
 			t.Fatalf("吊销后: status=%d code=%s", after.status, after.code)
@@ -388,18 +388,18 @@ func TestRefreshExpired(t *testing.T) {
 	h := newHarness(t, nil)
 	h.mustRegister(t, "exp@b.co", "password8", "")
 	s := h.login(t, "exp@b.co", "password8", "")
-	h.clock.Advance(31 * 24 * time.Hour) // 超过 refresh TTL 默认 30d
+	h.clock.Advance(31 * 24 * time.Hour) // past the default 30d refresh TTL
 	r := h.post(t, "/v1/identity/refresh", `{"refreshToken":"`+s.RefreshToken+`"}`)
 	if r.status != http.StatusUnauthorized || r.code != "AUTH_TOKEN_EXPIRED" {
 		t.Fatalf("status=%d code=%s", r.status, r.code)
 	}
 }
 
-// 审核回归(2026-11-11 P1):并发 refresh 同一 token 必须严格串行化——
-// 恰好一次成功、其余全部 REUSED,且胜者刚换到的新 token 属当前代(会话被
-// 重放侧吊销后应答 TOKEN_REVOKED,绝不 REUSED)。原两段锁(LookupRefresh→
-// RotateSession 分两次持锁)下「都读到当前代、双双轮换」绕过重放检测,
-// 先到者的新 token 立即落后一代,正常使用即被误判 REUSED 整会话吊销。
+// Audit regression (2026-11-11 P1): concurrent refreshes of the same token must serialize strictly —
+// exactly one success, all others REUSED, and the winner's freshly rotated token must be the
+// current generation (once the replay side revokes the session the answer is TOKEN_REVOKED,
+// never REUSED). Under the old two-phase lock (LookupRefresh→RotateSession taking the lock twice)
+// "both read the current generation, both rotated" bypassed replay detection, the first arrival's new token instantly fell one generation behind, and normal use got misjudged REUSED with the whole session revoked.
 func TestRefreshConcurrentRotation(t *testing.T) {
 	for round := 0; round < 16; round++ {
 		h := newHarness(t, nil)
@@ -458,8 +458,8 @@ func TestRefreshConcurrentRotation(t *testing.T) {
 		if ok != 1 || reused != n-1 {
 			t.Fatalf("轮 %d:成功=%d 重放=%d,期望恰好 1/%d", round, ok, reused, n-1)
 		}
-		// 胜者新 token 是当前代;会话已被重放侧吊销 → TOKEN_REVOKED,
-		// 双轮换旧缺陷下它会落后一代被误答 REUSED。
+		// the winner's new token is the current generation; the session was revoked by the replay side → TOKEN_REVOKED,
+		// under the old double-rotation defect it would fall one generation behind and be misanswered REUSED.
 		after := h.post(t, "/v1/identity/refresh", `{"refreshToken":"`+winner.RefreshToken+`"}`)
 		if after.status != http.StatusUnauthorized || after.code != "AUTH_TOKEN_REVOKED" {
 			t.Fatalf("轮 %d:胜者新 token 应 TOKEN_REVOKED: %d %s", round, after.status, after.code)
@@ -471,12 +471,12 @@ func TestAccessExpired(t *testing.T) {
 	h := newHarness(t, nil)
 	h.mustRegister(t, "acc-exp@b.co", "password8", "")
 	s := h.login(t, "acc-exp@b.co", "password8", "")
-	h.clock.Advance(16 * time.Minute) // 超过 access TTL 默认 15m
+	h.clock.Advance(16 * time.Minute) // past the default 15m access TTL
 	r := h.getAuth(t, "/v1/identity/session", s.AccessToken)
 	if r.status != http.StatusUnauthorized || r.code != "AUTH_TOKEN_EXPIRED" {
 		t.Fatalf("status=%d code=%s", r.status, r.code)
 	}
-	// refresh 仍在有效期,可轮换
+	// refresh still valid, rotatable
 	rr := h.post(t, "/v1/identity/refresh", `{"refreshToken":"`+s.RefreshToken+`"}`)
 	if rr.status != http.StatusOK {
 		t.Fatalf("refresh 应仍可用: %d code=%s", rr.status, rr.code)
@@ -515,7 +515,7 @@ func TestDeviceLimit(t *testing.T) {
 	if r.status != http.StatusForbidden || r.code != "AUTH_DEVICE_LIMIT" {
 		t.Fatalf("status=%d code=%s, 期望 403 AUTH_DEVICE_LIMIT", r.status, r.code)
 	}
-	// 已绑定设备可重复登录
+	// already-bound device can log in repeatedly
 	if s := h.login(t, "dev@b.co", "password8", "d1"); s.Account.ID == "" {
 		t.Fatal("d1 重登失败")
 	}
@@ -606,7 +606,7 @@ func TestRouteFallbacks(t *testing.T) {
 	})
 }
 
-// --- 注销与撤销(v1.1,auth.md POST /account/delete + /account/delete/cancel)---
+// --- deletion and undo (v1.1, auth.md POST /account/delete + /account/delete/cancel) ---
 
 func deleteBody(t *testing.T, r resp) deleteDTO {
 	t.Helper()
@@ -662,7 +662,7 @@ func TestDeleteGracePeriodAndCancel(t *testing.T) {
 		if re := h.post(t, pathDeleteCancel, `{"cancelToken":"`+cancelToken+`"}`); re.code != "AUTH_DELETE_TOKEN_INVALID" {
 			t.Fatalf("token 应一次性: code=%s", re.code)
 		}
-		s3 := h.login(t, "del@b.co", "password8", "dev-1") // 撤销后可登录
+		s3 := h.login(t, "del@b.co", "password8", "dev-1") // login works after the undo
 		if s3.Account.Status != "ACTIVE" {
 			t.Fatalf("撤销后 status = %s", s3.Account.Status)
 		}
@@ -693,7 +693,7 @@ func TestDeleteGracePeriodAndCancel(t *testing.T) {
 
 func TestDeleteImmediateGuestAndEmailZeroGrace(t *testing.T) {
 	t.Run("游客恒立即删,同设备再进 = 新游客", func(t *testing.T) {
-		h := newHarness(t, nil) // GUEST 不吃宽限期(契约:恒立即)
+		h := newHarness(t, nil) // GUEST never gets a grace period (contract: always immediate)
 		gs := h.post(t, "/v1/identity/guest", `{"deviceId":"g-dev-1"}`).dataSession(t)
 		d := deleteBody(t, h.postAuth(t, pathDelete, "", gs.AccessToken))
 		if d.Status != "DELETED" || d.DeletedAt == nil || d.CancelToken != "" || d.PendingDelete {
@@ -707,7 +707,7 @@ func TestDeleteImmediateGuestAndEmailZeroGrace(t *testing.T) {
 	})
 
 	t.Run("EMAIL grace=0 立即删:匿名化,同邮箱可重注册,钩子触发", func(t *testing.T) {
-		h := newHarness(t, nil) // 0 = EMAIL 也立即删(契约 0–30d)
+		h := newHarness(t, nil) // 0 = EMAIL also deletes immediately (contract 0-30d)
 		deleted := make(chan string, 1)
 		cancel := hooks.Register(hooks.AccountDeleted, func(id string) { deleted <- id })
 		defer cancel()
@@ -748,7 +748,7 @@ func TestDeleteFinalizeAfterGrace(t *testing.T) {
 	default:
 	}
 	h.clock.Advance(2 * time.Hour)
-	// 终态化是惰性的(login 前顺手):匿名化后按未知账号(防枚举一致)。
+	// Finalization is lazy (opportunistic before login): after anonymization treated as an unknown account (same anti-enumeration answer).
 	r := h.post(t, "/v1/identity/login", registerBody("late@b.co", "password8", ""))
 	if r.status != http.StatusUnauthorized || r.code != "AUTH_INVALID_CREDENTIALS" {
 		t.Fatalf("宽限期满后登录: status=%d code=%s", r.status, r.code)
@@ -761,10 +761,10 @@ func TestDeleteFinalizeAfterGrace(t *testing.T) {
 	default:
 		t.Fatal("终态化应触发 account.deleted 钩子")
 	}
-	h.mustRegister(t, "late@b.co", "password8", "") // PII 已清,同邮箱可重注册
+	h.mustRegister(t, "late@b.co", "password8", "") // PII cleared, the same email can register again
 }
 
-// --- v1.1 oauth.md(第三方身份;校验器经 oauth 注册表装配,测试用确定性实现) ---
+// --- v1.1 oauth.md (third-party identity; verifiers wired via the oauth registry, tests use deterministic implementations) ---
 
 func exchangeBody(provider, token, tokenType, device string) string {
 	b := `{"provider":"` + provider + `","token":"` + token + `"`
@@ -803,7 +803,7 @@ func TestOAuthExchangeNewAccountAndRelogin(t *testing.T) {
 	}
 	accID := s.Account.ID
 
-	// 重复 exchange 同 (provider, subject):登录同账号,签发新会话。
+	// Repeated exchange of the same (provider, subject): logs into the same account, issues a new session.
 	h.clock.Advance(time.Minute)
 	r2 := h.post(t, "/v1/identity/oauth/exchange", exchangeBody("google", "ok.sub-1", "", "dev-1"))
 	if r2.status != http.StatusOK {
@@ -817,14 +817,14 @@ func TestOAuthExchangeNewAccountAndRelogin(t *testing.T) {
 		t.Fatal("每次 exchange 应签发新会话")
 	}
 
-	// tokenType 缺省 = ID_TOKEN;显式枚举合法。
+	// tokenType default = ID_TOKEN; explicit legal enums pass.
 	for _, tt := range []string{"", "ID_TOKEN", "ACCESS_TOKEN", "CODE"} {
 		r3 := h.post(t, "/v1/identity/oauth/exchange", exchangeBody("google", "ok.sub-1", tt, ""))
 		if r3.status != http.StatusOK {
 			t.Fatalf("tokenType %q: status = %d code=%s", tt, r3.status, r3.code)
 		}
 	}
-	// tokenType 非法枚举 → 400。
+	// illegal tokenType enum → 400.
 	r4 := h.post(t, "/v1/identity/oauth/exchange", exchangeBody("google", "ok.sub-1", "JWT", ""))
 	if r4.status != http.StatusBadRequest || r4.code != "COMMON_INVALID_ARGUMENT" {
 		t.Fatalf("tokenType 非法: status=%d code=%s", r4.status, r4.code)
@@ -835,17 +835,17 @@ func TestOAuthIdentityInvalidAndProviderUnknown(t *testing.T) {
 	withDefaultVerifier(t)
 	h := newHarness(t, nil)
 
-	// 伪造凭证 → OAUTH_IDENTITY_INVALID(401,防枚举不区分无效/过期)。
+	// forged credentials → OAUTH_IDENTITY_INVALID (401; anti-enumeration does not distinguish invalid/expired).
 	r := h.post(t, "/v1/identity/oauth/exchange", exchangeBody("google", "forged-token", "", ""))
 	if r.status != http.StatusUnauthorized || r.code != "OAUTH_IDENTITY_INVALID" || r.retryable {
 		t.Fatalf("伪造凭证: status=%d code=%s retryable=%v", r.status, r.code, r.retryable)
 	}
-	// 缺 token → 400。
+	// missing token → 400.
 	r = h.post(t, "/v1/identity/oauth/exchange", exchangeBody("google", "", "", ""))
 	if r.status != http.StatusBadRequest || r.code != "COMMON_INVALID_ARGUMENT" {
 		t.Fatalf("缺 token: status=%d code=%s", r.status, r.code)
 	}
-	// provider 格式不符(大写/下划线/超长)→ OAUTH_PROVIDER_UNKNOWN(未注册同码)。
+	// malformed provider (uppercase/underscore/overlong) → OAUTH_PROVIDER_UNKNOWN (unregistered answers the same code).
 	for _, bad := range []string{"Google", "bad_provider", ""} {
 		r = h.post(t, "/v1/identity/oauth/exchange", exchangeBody(bad, "ok.x", "", ""))
 		if r.status != http.StatusBadRequest || r.code != "OAUTH_PROVIDER_UNKNOWN" {
@@ -855,13 +855,13 @@ func TestOAuthIdentityInvalidAndProviderUnknown(t *testing.T) {
 }
 
 func TestOAuthProviderRegistry(t *testing.T) {
-	// 未按名注册且无缺省校验器 → fail-closed OAUTH_PROVIDER_UNKNOWN。
+	// not registered by name and no default verifier → fail-closed OAUTH_PROVIDER_UNKNOWN.
 	h := newHarness(t, nil)
 	r := h.post(t, "/v1/identity/oauth/exchange", exchangeBody("google", "ok.sub-1", "", ""))
 	if r.status != http.StatusBadRequest || r.code != "OAUTH_PROVIDER_UNKNOWN" {
 		t.Fatalf("未注册 fail-closed: status=%d code=%s", r.status, r.code)
 	}
-	// 按名注册优先于缺省:按名注册的恒拒实现生效。
+	// by-name registration wins over the default: the always-reject implementation registered by name takes effect.
 	withDefaultVerifier(t)
 	oauth.Register("apple", rejectingVerifier{})
 	t.Cleanup(func() { oauth.Register("apple", nil) })
@@ -869,7 +869,7 @@ func TestOAuthProviderRegistry(t *testing.T) {
 	if r.status != http.StatusUnauthorized || r.code != "OAUTH_IDENTITY_INVALID" {
 		t.Fatalf("按名注册优先: status=%d code=%s", r.status, r.code)
 	}
-	// 管理面显式注销(注册 nil)= 回落缺省校验器。
+	// explicit admin-face deregistration (registering nil) = falls back to the default verifier.
 	oauth.Register("apple", nil)
 	r = h.post(t, "/v1/identity/oauth/exchange", exchangeBody("apple", "ok.sub-2", "", ""))
 	if r.status != http.StatusOK {
@@ -877,7 +877,7 @@ func TestOAuthProviderRegistry(t *testing.T) {
 	}
 }
 
-// rejectingVerifier 恒拒校验器(测试按名注册优先级)。
+// rejectingVerifier always-reject verifier (tests by-name registration priority).
 type rejectingVerifier struct{}
 
 func (rejectingVerifier) Verify(provider, token, tokenType string) (string, error) {
@@ -890,7 +890,7 @@ func TestOAuthBindListUnbind(t *testing.T) {
 	acc := h.mustRegister(t, "a@b.co", "password8", "")
 	bearer := acc.AccessToken
 
-	// bind:返回 {provider, createdAt} 形状。
+	// bind: returns the {provider, createdAt} shape.
 	r := h.postAuth(t, "/v1/identity/oauth/bind", `{"provider":"google","token":"ok.sub-9"}`, bearer)
 	if r.status != http.StatusOK {
 		t.Fatalf("bind status = %d code=%s", r.status, r.code)
@@ -903,18 +903,18 @@ func TestOAuthBindListUnbind(t *testing.T) {
 		t.Fatalf("bind 响应形状: raw=%s err=%v", r.data, err)
 	}
 
-	// 重复绑定同 provider → COMMON_INVALID_ARGUMENT。
+	// rebinding the same provider → COMMON_INVALID_ARGUMENT.
 	r = h.postAuth(t, "/v1/identity/oauth/bind", `{"provider":"google","token":"ok.sub-9"}`, bearer)
 	if r.status != http.StatusBadRequest || r.code != "COMMON_INVALID_ARGUMENT" {
 		t.Fatalf("重复绑定: status=%d code=%s", r.status, r.code)
 	}
-	// 凭证无效 → OAUTH_IDENTITY_INVALID。
+	// invalid credentials → OAUTH_IDENTITY_INVALID.
 	r = h.postAuth(t, "/v1/identity/oauth/bind", `{"provider":"google","token":"junk"}`, bearer)
 	if r.status != http.StatusUnauthorized || r.code != "OAUTH_IDENTITY_INVALID" {
 		t.Fatalf("bind 伪造凭证: status=%d code=%s", r.status, r.code)
 	}
 
-	// 再绑第二个 provider;列表按 createdAt 升序且不返回 subject。
+	// bind a second provider; the list is createdAt-ascending and omits subject.
 	h.clock.Advance(time.Minute)
 	if r := h.postAuth(t, "/v1/identity/oauth/bind", `{"provider":"apple","token":"ok.sub-10"}`, bearer); r.status != http.StatusOK {
 		t.Fatalf("bind apple status = %d", r.status)
@@ -941,7 +941,7 @@ func TestOAuthBindListUnbind(t *testing.T) {
 		}
 	}
 
-	// 解绑幂等;解绑后同 subject 再 exchange = 新 OAUTH 账号。
+	// unbind is idempotent; after unbinding, the same subject exchanging again = a new OAUTH account.
 	for i := 0; i < 2; i++ {
 		r = h.do(t, http.MethodDelete, "/v1/identity/oauth/bindings/google", "", bearer, "")
 		if r.status != http.StatusOK {
@@ -967,14 +967,14 @@ func TestOAuthExchangeSubjectTakenAndDeviceLimit(t *testing.T) {
 	h := newHarness(t, nil)
 	acc := h.mustRegister(t, "a@b.co", "password8", "")
 
-	// subject 已属其他账号 → OAUTH_IDENTITY_TAKEN(409)。
+	// subject already owned by another account → OAUTH_IDENTITY_TAKEN (409).
 	h.post(t, "/v1/identity/oauth/exchange", exchangeBody("google", "ok.sub-t", "", ""))
 	r := h.postAuth(t, "/v1/identity/oauth/bind", `{"provider":"google","token":"ok.sub-t"}`, acc.AccessToken)
 	if r.status != http.StatusConflict || r.code != "OAUTH_IDENTITY_TAKEN" || r.retryable {
 		t.Fatalf("subject 被占: status=%d code=%s retryable=%v", r.status, r.code, r.retryable)
 	}
 
-	// 设备超限(按账号计):登录路径换新设备 → AUTH_DEVICE_LIMIT。
+	// device over-limit (counted per account): logging in from a new device → AUTH_DEVICE_LIMIT.
 	h2 := newHarness(t, func(o *Options) { o.MaxDevices = 1 })
 	if r := h2.post(t, "/v1/identity/oauth/exchange", exchangeBody("google", "ok.s1", "", "dev-1")); r.status != http.StatusOK {
 		t.Fatalf("首次 exchange status = %d", r.status)
@@ -983,7 +983,7 @@ func TestOAuthExchangeSubjectTakenAndDeviceLimit(t *testing.T) {
 	if r.status != http.StatusForbidden || r.code != "AUTH_DEVICE_LIMIT" {
 		t.Fatalf("设备超限: status=%d code=%s", r.status, r.code)
 	}
-	// 原设备仍可登录。
+	// the original device can still log in.
 	r = h2.post(t, "/v1/identity/oauth/exchange", exchangeBody("google", "ok.s1", "", "dev-1"))
 	if r.status != http.StatusOK {
 		t.Fatalf("原设备 re-exchange status = %d", r.status)
@@ -1004,11 +1004,11 @@ func TestOAuthCapabilityDisabled(t *testing.T) {
 	}
 }
 
-// TestOAuthPendingStoreDefense PENDING 账号绑定拒绝(防御竞态:受理即吊销会话,
-// HTTP 层正常不可达,存储层仍拒)。
+// TestOAuthPendingStoreDefense binding a PENDING account is refused (race defense: acceptance revokes
+// the sessions so the HTTP layer is normally unreachable, yet the storage layer still refuses).
 func TestOAuthPendingStoreDefense(t *testing.T) {
 	withDefaultVerifier(t)
-	// grace 须显式给值:0 = 立即删(EMAIL 也立即),不会进入 PENDING。
+	// grace must be given explicitly: 0 = immediate delete (EMAIL too), never enters PENDING.
 	h := newHarness(t, func(o *Options) { o.DeleteGrace = 24 * time.Hour })
 	acc := h.mustRegister(t, "a@b.co", "password8", "")
 	if _, _, _, err := h.p.store.RequestDelete(acc.Account.ID, h.p.store.Options().DeleteGrace); err != nil {

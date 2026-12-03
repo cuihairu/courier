@@ -1,9 +1,9 @@
-// 诊断门面(契约 diagnostics.md「SDK 侧接口语义」)。
-// 零开销哲学的落点:options 为 null / transport 为 null → 返回共享 Disabled
-// (零实例零线程零队列);全关 options → 轻量枢纽(行为 no-op,reporter 仍懒建,
-// 为运行时开闸保留端点);某类未开启 → 该类属性返回共享 no-op 实现,不建实例。
-// 运行时 SetEnabled:关立即生效(后续调用 no-op,breadcrumb 清空);开需要端点已配,
-// 未配端点保持 no-op(契约:只开端点不开启关 = 关,开启必须同时配置端点)。
+// Diagnostics facade (contract diagnostics.md "SDK-side interface semantics").
+// Where the zero-overhead philosophy lands: options null / transport null -> return the shared Disabled
+// (zero instances, zero threads, zero queues); all-off options -> lightweight hub (no-op behavior, reporters
+// still built lazily, endpoints retained for runtime enablement); category disabled -> that property returns the shared no-op.
+// Runtime SetEnabled: disabling takes effect immediately (later calls no-op, breadcrumbs cleared); enabling
+// requires an endpoint configured, otherwise it stays disabled (contract: an endpoint alone is not enabled).
 using System;
 using Courier.Core;
 
@@ -11,13 +11,13 @@ namespace Courier.Diagnostics
 {
     public sealed class DiagnosticsHub
     {
-        /// <summary>全关共享实例:所有属性为 no-op(未配置即零开销)。</summary>
+        /// <summary>Shared all-off instance: every property is a no-op (unconfigured means zero overhead).</summary>
         public static readonly DiagnosticsHub Disabled = new DiagnosticsHub(null, null, null);
 
         readonly ITransport _transport;
         readonly DiagnosticsResource _resource;
-        readonly DiagnosticsCategoryOptions[] _options; // (int)category 索引,运行时可变
-        readonly HttpReporter[] _reporters;             // 懒建:开启前不实例化
+        readonly DiagnosticsCategoryOptions[] _options; // indexed by (int)category, mutable at runtime
+        readonly HttpReporter[] _reporters;             // built lazily: not instantiated until enabled
 
         DiagnosticsHub(ITransport transport, DiagnosticsOptions options, DiagnosticsResource resource)
         {
@@ -28,8 +28,8 @@ namespace Courier.Diagnostics
             for (var i = 0; i < 4; i++)
             {
                 var o = options != null ? options.Of((DiagnosticsCategory)i) : null;
-                // 拷贝为内部状态(运行时 SetEnabled 可变),不改调用方配置对象;
-                // 开了开关但没配端点 = 未配置(安全侧归零)。
+                // Copy into internal state (mutable at runtime via SetEnabled); the caller's options object is not modified;
+                // switch on but no endpoint configured counts as unconfigured (safe-side zeroing).
                 _options[i] = new DiagnosticsCategoryOptions
                 {
                     Enabled = o != null && o.Enabled && !string.IsNullOrEmpty(o.Endpoint),
@@ -38,8 +38,8 @@ namespace Courier.Diagnostics
             }
         }
 
-        /// <summary>创建诊断门面:未配置(options/transport 为 null)→ Disabled 共享实例;
-        /// 其余配置(含全关)建轻量枢纽——行为 no-op,reporter 懒建零实例。</summary>
+        /// <summary>Creates the diagnostics facade: unconfigured (options/transport null) -> the shared Disabled instance;
+        /// any other configuration (including all-off) builds a lightweight hub - no-op behavior, reporters lazily built.</summary>
         public static DiagnosticsHub Create(DiagnosticsOptions options, ITransport transport,
             DiagnosticsResource resource)
         {
@@ -60,8 +60,8 @@ namespace Courier.Diagnostics
             return Effective(category);
         }
 
-        /// <summary>运行时开关:关闭立即生效(丢弃未发上下文,v1 无未发缓冲);
-        /// 开启要求端点已配置,否则维持关闭。</summary>
+        /// <summary>Runtime switch: disabling takes effect immediately (discards unreported context; v1 has no
+        /// unreported buffer); enabling requires an endpoint configured, otherwise it stays disabled.</summary>
         public void SetEnabled(DiagnosticsCategory category, bool enabled)
         {
             var o = _options[(int)category];
@@ -71,7 +71,7 @@ namespace Courier.Diagnostics
                 var r = _reporters[(int)category];
                 if (r != null)
                 {
-                    r.OnDisabled(); // 清 breadcrumb 等采集上下文(契约:关闭即清空)
+                    r.OnDisabled(); // drop collection context such as breadcrumbs (contract: disabling clears it)
                 }
                 return;
             }
@@ -81,7 +81,7 @@ namespace Courier.Diagnostics
             }
         }
 
-        // 未开启 → no-op 实现(共享,零实例开销);开启 → 懒建 Http reporter。
+        // not enabled -> no-op implementation (shared, zero instance overhead); enabled -> lazily build the Http reporter.
         T Get<T>(DiagnosticsCategory category) where T : class
         {
             if (!Effective(category))
@@ -96,7 +96,7 @@ namespace Courier.Diagnostics
             return (T)(object)_reporters[(int)category];
         }
 
-        // 有效开启 = 开关开 + 端点在(Disabled 枢纽全 false)。
+        // Effectively enabled = switch on + endpoint present (all false on the Disabled hub).
         bool Effective(DiagnosticsCategory category)
         {
             var o = _options[(int)category];
@@ -115,22 +115,22 @@ namespace Courier.Diagnostics
         }
     }
 
-    // ---- SDK 侧统一接口(契约「SDK 侧接口语义」;全部 fire-and-forget 非阻塞) ----
+    // ---- Unified SDK-side interfaces (contract "SDK-side interface semantics"; all fire-and-forget, non-blocking) ----
 
-    /// <summary>Crash / Error:错误上报 + breadcrumb(为下一次报告附加上下文,环形 20 条)。</summary>
+    /// <summary>Crash / Error: error reporting + breadcrumbs (attached as context for the next report, 20-deep ring buffer).</summary>
     public interface ICrashDiagnostics
     {
         void Report(string message, string stack, string traceId);
         void Breadcrumb(string text);
     }
 
-    /// <summary>Trace:上报已结束的 span;URL 只记 path 不记 query(契约数据范围)。</summary>
+    /// <summary>Trace: reports finished spans; URLs record the path only, never the query (contract data scope).</summary>
     public interface ITraceDiagnostics
     {
         void Span(string name, long durationMs, string path);
     }
 
-    /// <summary>Performance:三个注册指标(startup/frame_jank/network_rtt,ms)。</summary>
+    /// <summary>Performance: the three registered metrics (startup/frame_jank/network_rtt, in ms).</summary>
     public interface IPerformanceDiagnostics
     {
         void Startup(long ms);
@@ -138,13 +138,13 @@ namespace Courier.Diagnostics
         void Rtt(long ms);
     }
 
-    /// <summary>Analytics:埋点;props 仅原始类型,单条 ≤1KB(违例抛参数错,使用方错误)。</summary>
+    /// <summary>Analytics: tracking events; props are primitive types only, at most 1KB per event (violations throw an argument error; caller misuse).</summary>
     public interface IAnalyticsDiagnostics
     {
         void Track(string eventName, System.Collections.Generic.IDictionary<string, object> props);
     }
 
-    // ---- no-op 实现(共享单例;零副作用) ----
+    // ---- no-op implementations (shared singletons; zero side effects) ----
 
     sealed class NoopCrash : ICrashDiagnostics
     {

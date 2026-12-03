@@ -1,8 +1,8 @@
-// L2 Core:messages SSE 流式传输接口面(纯逻辑,无平台引用)。
-// 平台接线(ISseSource 实现)归 L3 Adapter;重连编排(依赖 SseParser)在 Service
-// 的 SseStreamClient——Core 定义接缝,不反向依赖 Service。
-// 语义见 SseStreamClient;契约 messages.md 客户端要求:501 → 降级转纯拉取、
-// 401 → 终态、断线指数退避重连、Retry-After 优先、净停经 CancellationToken。
+// L2 Core: messages SSE streaming transport interface surface (pure logic, no platform references).
+// Platform wiring (the ISseSource implementation) belongs to L3 Adapter; reconnection orchestration (depending on SseParser) lives in the
+// SseStreamClient of Service -- Core defines the seam and does not depend back on Service.
+// Semantics per SseStreamClient; contract messages.md client requirements: 501 -> degrade to pure polling,
+// 401 -> terminal, exponential backoff reconnect on disconnect, Retry-After takes precedence, clean stop via CancellationToken.
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace Courier.Core
 {
-    /// <summary>一次流连接尝试的请求(基础头不含 Authorization,由 client 每次现取拼接)。</summary>
+    /// <summary>The request for one stream connection attempt (base headers exclude Authorization; the client fetches and appends it fresh on every attempt).</summary>
     public sealed class SseStreamRequest
     {
         public string Url { get; set; }
@@ -18,25 +18,25 @@ namespace Courier.Core
         public Func<string> TokenProvider { get; set; }
     }
 
-    /// <summary>一次已建立的流连接:状态码 + 头(实现键小写归一)+ 逐行读(流尾回 null)。</summary>
+    /// <summary>An established stream connection: status code + headers (implementations normalize keys to lowercase) + line-by-line reads (null at end of stream).</summary>
     public abstract class SseStreamConnection : IDisposable
     {
         public int StatusCode { get; set; }
         public IDictionary<string, string> Headers { get; set; }
 
-        /// <summary>读一行(不含换行符);流尾(连接关闭)回 null;网络中断抛 TransportException。</summary>
+        /// <summary>Reads one line (without the line terminator); null at end of stream (connection closed); network interruption throws TransportException.</summary>
         public abstract Task<string> ReadLineAsync(CancellationToken cancellationToken);
 
         public abstract void Dispose();
     }
 
-    /// <summary>平台接线面:单次连接尝试(网络失败抛 TransportException;建连后按响应码分流)。</summary>
+    /// <summary>Platform wiring surface: a single connection attempt (network failure throws TransportException; dispatches by response code once connected).</summary>
     public interface ISseSource
     {
         Task<SseStreamConnection> ConnectAsync(SseStreamRequest request, CancellationToken cancellationToken);
     }
 
-    /// <summary>通道收尾原因(onClosed 收)。</summary>
+    /// <summary>Channel close reason (consumed by onClosed).</summary>
     public static class SseStreamCloseReasons
     {
         public const string CapabilityDisabled = "capability_disabled";
@@ -45,14 +45,14 @@ namespace Courier.Core
         public const string Disconnected = "disconnected";
     }
 
-    /// <summary>重连退避(纯函数):base·2^(attempt-1) 封顶 max;Retry-After(毫秒)优先。</summary>
+    /// <summary>Reconnect backoff (pure function): base * 2^(attempt-1) capped at max; Retry-After (milliseconds) takes precedence.</summary>
     public static class SseBackoff
     {
         public static int DelayMs(int attempt, int retryAfterMs, int baseMs, int maxMs)
         {
             if (retryAfterMs > 0)
             {
-                return retryAfterMs; // 契约语义规则 3:Retry-After 头优先
+                return retryAfterMs; // contract semantics rule 3: the Retry-After header takes precedence
             }
             if (attempt < 1)
             {

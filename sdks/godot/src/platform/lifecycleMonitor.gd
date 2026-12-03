@@ -1,21 +1,21 @@
-# L3 平台生命周期(Godot):前后台信号 → 状态机事件(layers.md L3「生命周期」),
-# 与 Unity ApplicationLifecycleMonitor / cocos LifecycleMonitor 同构。
-# 驱动两路合一:引擎通知(NOTIFICATION_APPLICATION_PAUSED/RESUMED 移动端前后台、
-# FOCUS_OUT/IN 桌面焦点)+ 每帧可见性探测轮询(visibility_probe 注入;无注入时
-# 缺省视为可见,以通知为准),统一经 _set_visible 幂等去重——移动端与桌面端信号
-# 常成对触发,去重后才进状态机。实测入档:Godot 4.3 无
-# DisplayServer.screen_is_visible、SceneTree 无 visibility_changed 信号,故不走信号。
-# 转移被拒(如 Uninitialized 不可挂起)时不更新基线可见性,下一帧重试:
-# 隐藏启动、状态机稍后才就绪的场景不丢挂起。
-# 契约 messages.md 语义规则 4:切后台可主动断流省电、回前台重连,由
-# on_suspended / on_resumed 回调交给通道管理方处理(本类不持通道)。
+# L3 platform lifecycle (Godot): foreground/background signals -> state machine events (layers.md L3 "lifecycle"),
+# isomorphic to Unity ApplicationLifecycleMonitor / cocos LifecycleMonitor. Two drives are merged:
+# engine notifications (NOTIFICATION_APPLICATION_PAUSED/RESUMED mobile foreground/background,
+# FOCUS_OUT/IN desktop focus) + a per-frame visibility probe poll (injected via visibility_probe; when none is
+# injected it defaults to visible and notifications win), all deduplicated idempotently through _set_visible --
+# mobile and desktop signals often fire in pairs; only after dedup does a change reach the state machine.
+# Verified and recorded: Godot 4.3 has no DisplayServer.screen_is_visible and SceneTree has no
+# visibility_changed signal, so no signal is used. When a transition is rejected (e.g. Uninitialized cannot
+# be suspended) the baseline visibility is not updated, and the next frame retries: a hidden startup whose
+# state machine becomes ready later does not lose the suspension. Contract messages.md semantic rule 4:
+# backgrounding may actively cut the stream to save power and resume reconnects, handed to the channel owner via the on_suspended / on_resumed callbacks (this class holds no channel).
 class_name CourierLifecycleMonitor
 extends Node
 
-var lifecycle: CourierLifecycle = null  # bind() 注入;未绑定全 no-op
-var on_suspended: Callable = Callable()  # () -> void 后台:通道可断流
-var on_resumed: Callable = Callable()    # () -> void 前台:通道可重连
-var visibility_probe: Callable = Callable()  # () -> bool 可见性探测(注入即启用轮询)
+var lifecycle: CourierLifecycle = null  # injected by bind(); unbound is an all-around no-op
+var on_suspended: Callable = Callable()  # () -> void background: the channel may cut the stream
+var on_resumed: Callable = Callable()    # () -> void foreground: the channel may reconnect
+var visibility_probe: Callable = Callable()  # () -> bool visibility probe (injecting it enables polling)
 
 var _suspended: bool = false
 var _last_visible: bool = true
@@ -40,7 +40,7 @@ func _process(_delta: float) -> void:
 func _visible() -> bool:
 	if visibility_probe.is_valid():
 		return bool(visibility_probe.call())
-	return true  # 无注入探测:以引擎通知为准,不臆断可见性
+	return true  # no injected probe: engine notifications are authoritative, visibility is never guessed
 
 
 func _set_visible(visible: bool) -> void:
@@ -48,14 +48,14 @@ func _set_visible(visible: bool) -> void:
 		return
 	var applied := _resume() if visible else _suspend()
 	if applied:
-		_last_visible = visible  # 被拒不更新基线:下帧重试,不丢挂起
+		_last_visible = visible  # baseline not updated on rejection: retried next frame, the suspension is not lost
 
 
 func _suspend() -> bool:
 	if _suspended or lifecycle == null:
 		return false
 	if not lifecycle.try_fire(CourierLifecycle.SUSPENDED_TRIGGER):
-		return false  # 非法转移:不动状态、不发回调
+		return false  # illegal transition: the state is untouched, no callback fired
 	_suspended = true
 	if on_suspended.is_valid():
 		on_suspended.call()

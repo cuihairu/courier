@@ -1,8 +1,8 @@
 #!/bin/sh
-# UE 端零依赖测试入口:ISO C++17 独立编译(无引擎依赖),g++ 直接跑。
-# 用法:sh sdks/ue/run_tests.sh
-# 注:UE 引擎集成面(HttpModule 适配、UObject 包装、.uplugin)不在本脚本范围,
-#     需真机/引擎环境;此处验证平台无关的 contract/core/service 逻辑层。
+# UE-side zero-dependency test entry: ISO C++17 compiled standalone (no engine dependencies), run directly with g++.
+# Usage: sh sdks/ue/run_tests.sh
+# Note: the UE engine integration surface (HttpModule adapter, UObject wrappers, .uplugin) is out of this script's scope;
+#     it needs a device/engine environment; what is verified here is the platform-independent contract/core/service logic layer.
 set -e
 cd "$(dirname "$0")"
 

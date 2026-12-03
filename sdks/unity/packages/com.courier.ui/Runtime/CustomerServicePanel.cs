@@ -1,8 +1,8 @@
-// 批次 6 UI 包首发:客服页面板骨架(todo 批次 6「客服页」)。
-// 会话流:提单 → 追加消息 → 坐席回复感知。
-// 实时感知:游戏侧把 messages 通道(SSE,经 SseParser 解析出
-// support.ticket_replied)接到 NotifyTicketReplied → 面板重拉详情;
-// 通道不可用时宿主可不接,面板仍有轮询/手动刷新兜底(契约拉取兜底语义)。
+// Batch 6 UI package first drop: customer-service page panel skeleton (todo batch 6 "customer-service page").
+// Session flow: file a ticket -> append messages -> sense agent replies.
+// Realtime sensing: the game side wires the messages channel (SSE, with
+// support.ticket_replied parsed out by SseParser) into NotifyTicketReplied -> the panel re-fetches the detail;
+// when the channel is unavailable the host may skip wiring it, since the panel still has polling / manual refresh as a fallback (contract poll-fallback semantics).
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,26 +13,26 @@ namespace Courier.UI
 {
     public sealed class CustomerServicePanel : MonoBehaviour
     {
-        /// <summary>Branding 默认标(M3 Config 通道接通后可被远端覆盖)。</summary>
+        /// <summary>Branding default label (may be overridden remotely once the M3 Config channel is wired).</summary>
         public const string DefaultTitle = "客服";
 
         [Tooltip("宿主装配:与登录后的 CourierClient 同生命周期")]
         public CourierServices Services;
         public string BrandTitle = DefaultTitle;
 
-        /// <summary>渲染出口:详情(工单 + 消息升序)交游戏侧控件。</summary>
+        /// <summary>Render outlet: detail (ticket + messages in ascending order) handed to the game-side widgets.</summary>
         public event Action<TicketDetailDto> DetailRendered;
 
-        /// <summary>错误出口:typed 错误码交游戏侧提示(RATE_LIMITED/CLOSED 等分支)。</summary>
+        /// <summary>Error outlet: typed error code handed to the game side for prompts (RATE_LIMITED/CLOSED and similar branches).</summary>
         public event Action<string> ErrorRendered;
 
         string _currentTicketId;
 
-        /// <summary>当前面板关注的工单(SSE 重拉判断用)。</summary>
+        /// <summary>The ticket currently watched by the panel (used to decide on SSE re-fetch).</summary>
         public string CurrentTicketId { get { return _currentTicketId; } }
 
-        /// <summary>品牌兜底链标题:远端 productName → 宿主 BrandTitle → 内置默认
-        /// (契约 branding.md「兜底规则」;消费点在 UI 包)。</summary>
+        /// <summary>Brand fallback-chain title: remote productName -> host BrandTitle -> built-in default
+        /// (contract branding.md "fallback rules"; consumed in the UI package).</summary>
         public string ResolveTitle()
         {
             string remote;
@@ -40,13 +40,13 @@ namespace Courier.UI
                 !string.IsNullOrEmpty(remote) ? remote : BrandTitle;
         }
 
-        /// <summary>客服入口文案:branding supportEntry.label → Courier 默认标。</summary>
+        /// <summary>Support entry label text: branding supportEntry.label -> Courier default label.</summary>
         public string SupportEntryLabel
         {
             get { return BrandingCatalog.GetSupportLabel(); }
         }
 
-        /// <summary>提单并打开。category 可空(服务端缺省 OTHER)。</summary>
+        /// <summary>File a ticket and open it. category is optional (server defaults to OTHER).</summary>
         public async Task OpenTicketAsync(string title, string body, string category,
             CancellationToken ct)
         {
@@ -66,7 +66,7 @@ namespace Courier.UI
             }
         }
 
-        /// <summary>拉取工单详情并渲染(手动刷新/轮询兜底走这里)。</summary>
+        /// <summary>Fetch the ticket detail and render it (manual refresh / polling fallback go here).</summary>
         public async Task LoadTicketAsync(string ticketId, CancellationToken ct)
         {
             if (Services == null)
@@ -85,7 +85,7 @@ namespace Courier.UI
             }
         }
 
-        /// <summary>玩家追加消息,成功后重拉详情。CLOSED 工单 → SUPPORT_TICKET_CLOSED 出错误口。</summary>
+        /// <summary>The player appends a message; the detail is re-fetched on success. CLOSED ticket -> SUPPORT_TICKET_CLOSED on the error outlet.</summary>
         public async Task SendMessageAsync(string body, CancellationToken ct)
         {
             if (Services == null || string.IsNullOrEmpty(_currentTicketId))
@@ -103,7 +103,7 @@ namespace Courier.UI
             }
         }
 
-        /// <summary>FAQ 检索(关键词为空 = 热门问题);命中渲染到详情出口之外的问答文案。</summary>
+        /// <summary>FAQ lookup (empty keyword = popular questions); hits are rendered as question/answer text outside the detail outlet.</summary>
         public async Task<string> SearchFaqAsync(string keyword, CancellationToken ct)
         {
             if (Services == null)
@@ -124,8 +124,8 @@ namespace Courier.UI
             return sb.ToString();
         }
 
-        /// <summary>messages 通道回调入口:游戏侧解析到 support.ticket_replied 时调用,
-        /// 面板自动重拉当前工单(拉取兜底语义的实时面)。</summary>
+        /// <summary>Callback entry for the messages channel: call it when the game side parses support.ticket_replied;
+        /// the panel re-fetches the current ticket automatically (realtime face of the poll-fallback semantics).</summary>
         public async void NotifyTicketReplied(string ticketId)
         {
             if (ticketId != _currentTicketId || Services == null)

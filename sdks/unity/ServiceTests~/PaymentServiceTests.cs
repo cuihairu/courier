@@ -1,5 +1,5 @@
-// M5 支付域服务测试:SKU 投影、下单只发 skuId(服务端定价红线)、订单轮询(发货感知)、
-// 归属 404 直抛、501 → null(隐藏商城/充值 UI)。
+// M5 payments domain-service tests: SKU projection, an order request carrying only skuId (server-side pricing red line), order polling (delivery awareness),
+// ownership 404 thrown through, 501 -> null (hidden shop/top-up UI).
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -40,7 +40,7 @@ namespace Courier.ServiceTests
             var req = transport.Requests.Last();
             Assert.Equal("GET", req.Method);
             Assert.Equal("https://api.example.com/v1/payments/skus", req.Url);
-            Assert.Equal("Bearer access-1", req.Headers["Authorization"]); // 契约:玩家端点全 Bearer
+            Assert.Equal("Bearer access-1", req.Headers["Authorization"]); // contract: all player endpoints are Bearer
             Assert.Single(r.Items);
             Assert.Equal("sku_gem_60", r.Items[0].Id);
             Assert.Equal(600, r.Items[0].AmountCents);
@@ -63,10 +63,10 @@ namespace Courier.ServiceTests
             Assert.Equal("POST", req.Method);
             Assert.Equal("https://api.example.com/v1/payments/orders", req.Url);
             Assert.Equal("Bearer access-1", req.Headers["Authorization"]);
-            // 服务端定价红线:请求体只有 skuId,不含任何金额字段。
+            // Server-side pricing red line: the body carries only skuId, never any amount field.
             Assert.Equal("{\"skuId\":\"sku_gem_60\"}", req.JsonBody);
             Assert.Equal("CREATED", r.Status);
-            Assert.Equal("sbox_abc", r.PayToken); // 下单响应才有 payToken
+            Assert.Equal("sbox_abc", r.PayToken); // only the create-order response carries payToken
             Assert.Equal(600, r.AmountCents);
         }
 
@@ -85,8 +85,8 @@ namespace Courier.ServiceTests
             var req = transport.Requests.Last();
             Assert.Equal("GET", req.Method);
             Assert.Equal("https://api.example.com/v1/payments/orders/order_1", req.Url);
-            Assert.Equal("DELIVERED", r.Status); // 发货感知 = 轮询
-            Assert.Null(r.PayToken);             // 详情不下发 payToken
+            Assert.Equal("DELIVERED", r.Status); // delivery awareness = polling
+            Assert.Null(r.PayToken);             // the detail response does not return payToken
             Assert.Equal("2026-10-09T12:00:02.000Z", r.DeliveredAt);
         }
 
@@ -106,7 +106,7 @@ namespace Courier.ServiceTests
             var req = transport.Requests.Last();
             Assert.Equal("https://api.example.com/v1/payments/orders", req.Url);
             Assert.Equal(2, r.Items.Count);
-            Assert.Equal("order_2", r.Items[0].Id); // updatedAt 倒序由服务端保证
+            Assert.Equal("order_2", r.Items[0].Id); // updatedAt descending order is guaranteed server-side
             Assert.All(r.Items, o => Assert.Null(o.PayToken));
         }
 
@@ -120,7 +120,7 @@ namespace Courier.ServiceTests
             var ex = await Assert.ThrowsAsync<CourierException>(
                 () => svc.Payments.GetOrderAsync("order_other", CancellationToken.None));
             Assert.Equal("PAYMENT_ORDER_NOT_FOUND", ex.Error.WireCode);
-            Assert.Single(transport.Requests.Skip(1)); // retryable=false,无重试
+            Assert.Single(transport.Requests.Skip(1)); // retryable=false, no retry
         }
 
         [Fact]
@@ -130,7 +130,7 @@ namespace Courier.ServiceTests
             transport.EnqueueJson(501, Fixtures.Failure(
                 "COMMON_CAPABILITY_DISABLED", "capability 'payments' not configured", false));
 
-            Assert.Null(await svc.Payments.GetSkusAsync(CancellationToken.None)); // 隐藏商城/充值 UI
+            Assert.Null(await svc.Payments.GetSkusAsync(CancellationToken.None)); // hidden shop/top-up UI
         }
     }
 }

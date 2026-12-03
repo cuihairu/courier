@@ -1,6 +1,6 @@
-// L2 Core:最小 JSON(ISO C++17,零依赖)——wire 形状已知且简单(信封/DTO),
-// 不引第三方库。RFC 8259 子集:\uXXXX 转义含代理对;数字整型/浮点双存
-// (金额分位 cents 走整型);对象保序(键查找线性,DTO 规模无所谓)。
+// L2 Core: minimal JSON (ISO C++17, zero dependencies) — the wire shapes are known and simple (envelope/DTO),
+// so no third-party library is pulled in. RFC 8259 subset: \uXXXX escapes include surrogate pairs; numbers are stored
+// as both int and double (amount cents travel as integers); objects keep insertion order (linear key lookup, irrelevant at DTO scale).
 #ifndef COURIER_CORE_JSON_HPP
 #define COURIER_CORE_JSON_HPP
 
@@ -71,10 +71,10 @@ public:
     const std::string& as_string() const { return str_; }
     const std::vector<Value>& items() const { return arr_; }
 
-    /// 对象成员顺序视图(非对象 → 空视图);供映射型字段(如公告 filters)遍历。
+    /// Ordered view of object members (non-object → empty view); used to iterate map-like fields (e.g. announcement filters).
     const std::vector<std::pair<std::string, Value>>& members() const { return obj_; }
 
-    /// 对象键查找;缺失/非对象 → nullptr。
+    /// Object key lookup; missing key / non-object → nullptr.
     const Value* find(const std::string& key) const {
         if (type_ != Type::kObject) {
             return nullptr;
@@ -89,7 +89,7 @@ public:
 
     bool has(const std::string& key) const { return find(key) != nullptr; }
 
-    /// 对象置键(已存在则覆盖;非对象调用为编程错误,无副作用)。
+    /// Set an object key (overwrites when present; calling on a non-object is a programming error with no side effects).
     Value& set(const std::string& key, Value v) {
         if (type_ == Type::kObject) {
             for (auto& kv : obj_) {
@@ -105,7 +105,7 @@ public:
         return sink;
     }
 
-    /// 数组追加(非数组调用为编程错误,无副作用)。
+    /// Append to an array (calling on a non-array is a programming error with no side effects).
     void push(Value v) {
         if (type_ == Type::kArray) {
             arr_.push_back(std::move(v));
@@ -179,7 +179,7 @@ private:
                         std::snprintf(buf, sizeof(buf), "\\u%04x", ch);
                         out += buf;
                     } else {
-                        out += ch;  // UTF-8 原样透传
+                        out += ch;  // UTF-8 passed through verbatim
                     }
             }
         }
@@ -379,7 +379,7 @@ struct Parser {
     }
 
     bool parse_string(std::string& out) {
-        pos++;  // 开引号
+        pos++;  // opening quote
         std::string v;
         while (pos < s.size()) {
             const char c = s[pos];
@@ -404,7 +404,7 @@ struct Parser {
                         unsigned int cp = 0;
                         if (!parse_hex4(s, pos + 1, cp)) return fail("bad \\u escape");
                         pos += 4;
-                        // 代理对:高代理后必须跟 \uDC00-\uDFFF。
+                        // Surrogate pair: a high surrogate must be followed by \uDC00-\uDFFF.
                         if (cp >= 0xD800 && cp <= 0xDBFF) {
                             if (pos + 6 > s.size() || s[pos + 1] != '\\' || s[pos + 2] != 'u') {
                                 return fail("lone high surrogate");
@@ -439,7 +439,7 @@ struct Parser {
     bool parse_number(Value& out) {
         const std::size_t start = pos;
         if (s[pos] == '-') pos++;
-        // 整数部分:零 或 馀位非零开头(RFC 8259,拒绝前导零)。
+        // Integer part: a zero, or remaining digits starting non-zero (RFC 8259; leading zeros are rejected).
         if (pos >= s.size() || s[pos] < '0' || s[pos] > '9') {
             return fail("bad number");
         }
@@ -478,7 +478,7 @@ struct Parser {
 
 }  // namespace detail
 
-/// 解析整个文本(允首尾空白,拒绝尾随垃圾);失败返回 false 且 err 带原因。
+/// Parse a whole text (leading/trailing whitespace allowed, trailing garbage rejected); on failure returns false and err carries the reason.
 inline bool parse(const std::string& text, Value& out, std::string& err) {
     detail::Parser p(text);
     if (!p.parse_value(out)) {
@@ -493,13 +493,13 @@ inline bool parse(const std::string& text, Value& out, std::string& err) {
     return true;
 }
 
-// ---- DTO 取值辅助(键缺失/类型不符安全,不抛) ----
+// ---- DTO value helpers (safe on missing keys / type mismatches, never throw) ----
 
 inline bool has_field(const Value& v, const char* key) {
     return v.find(key) != nullptr;
 }
 
-/// 字符串;缺失/类型不符 → ""。
+/// String; missing key / type mismatch → "".
 inline std::string get_str(const Value& v, const char* key) {
     const Value* f = v.find(key);
     return (f && f->is_string()) ? f->as_string() : std::string();
@@ -515,7 +515,7 @@ inline std::int64_t get_i64(const Value& v, const char* key, std::int64_t def) {
     return (f && f->is_number()) ? f->as_int() : def;
 }
 
-/// 可选字符串:存在且是字符串 → true。
+/// Optional string: present and is a string → true.
 inline bool get_opt_str(const Value& v, const char* key, std::string& out) {
     const Value* f = v.find(key);
     if (f && f->is_string()) {

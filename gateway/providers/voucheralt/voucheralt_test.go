@@ -32,7 +32,7 @@ func TestRedeemIdempotent(t *testing.T) {
 	if err != nil || !out2.Repeated {
 		t.Fatal("want repeated", out2, err)
 	}
-	// 第二账号:计数已达 1 → 穷尽
+	// Second account: count already at 1 → exhausted
 	_, err = p.Redeem("b", "G1")
 	var ce *aggregation.CodeError
 	if !errors.As(err, &ce) || ce.Code != aggregation.CodeCdkExhausted {
@@ -40,9 +40,9 @@ func TestRedeemIdempotent(t *testing.T) {
 	}
 }
 
-// 审核回归(2026-11-12 P1):grantHook 在锁外执行——钩子回调本 Provider
-// (Register/Redeem 都取 p.mu)不得自锁死锁;原实现持 p.mu 调接入方代码,
-// 回调即死锁。死锁以守护超时呈现为失败。
+// Audit regression (2026-11-12 P1): the grantHook runs outside the lock — a hook calling back into this provider
+// (Register/Redeem both take p.mu) must not self-deadlock; the original implementation called integrator code while holding p.mu,
+// so a callback self-deadlocked. A deadlock surfaces as a failure via the watchdog timeout.
 func TestGrantHookReentrantNoDeadlock(t *testing.T) {
 	var p *Provider
 	var once sync.Once
@@ -50,11 +50,11 @@ func TestGrantHookReentrantNoDeadlock(t *testing.T) {
 	p = New(Options{
 		RequireAuth: authStub,
 		Grant: func(accountID, code, grant string) error {
-			// 钩子回调本 Provider:取 p.mu 的两条路径(登记/兑换)。
+			// the hook calls back into this provider along two p.mu-taking paths (registration / redemption).
 			if err := p.Register("probe", "g", 1); err != nil {
 				t.Errorf("钩子内 Register: %v", err)
 			}
-			if code != "probe" { // probe 自身的兑换不再入钩子递归
+			if code != "probe" { // the probe's own redemption does not recurse into the hook
 				if _, err := p.Redeem(accountID, "probe"); err != nil {
 					t.Errorf("钩子内 Redeem: %v", err)
 				}
@@ -77,7 +77,7 @@ func TestGrantHookReentrantNoDeadlock(t *testing.T) {
 	}
 }
 
-// 并发同码兑换幂等:恰好一次真实发放,其余 repeated;限次不翻倍。
+// Concurrent same-code redemptions are idempotent: exactly one real grant, the rest repeated; the limit does not double.
 func TestRedeemConcurrentIdempotent(t *testing.T) {
 	var grants atomic.Int32
 	p := New(Options{

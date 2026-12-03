@@ -1,10 +1,10 @@
-// tokens.go 签名令牌编解码:HMAC-SHA256 自验证令牌(与自建的 64-hex 不透明
-// 随机令牌刻意不同——契约不冻结令牌格式,只冻结行为)。
+// tokens.go signed-token codec: HMAC-SHA256 self-verifying tokens (deliberately unlike the
+// self-built 64-hex opaque random tokens — the contract does not freeze the token format, only behavior).
 //
-// 形状:at1.<b64url(payload)>.<hex hmac> / rt1.<b64url(payload)>.<hex hmac>
+// Shape: at1.<b64url(payload)>.<hex hmac> / rt1.<b64url(payload)>.<hex hmac>
 // access payload: v1|sessionID|accountID|deviceID|gameID|env|expUnix|nonce
 // refresh payload: v1|sessionID|gen|expUnix|nonce
-// nonce 8B 随机:同秒轮换/同 claim 重签也产出不同令牌(轮换=新令牌是行为契约)。
+// nonce 8B random: a same-second rotation / same-claim reissue still yields a different token (rotation = a new token is the behavioral contract).
 package accountalt
 
 import (
@@ -26,10 +26,10 @@ const (
 	secretLen     = 32
 )
 
-// ErrTokenMalformed 令牌形状/签名不符(验证方按「查无」处理)。
+// ErrTokenMalformed token shape/signature mismatch (verifiers treat it as "not found").
 var ErrTokenMalformed = errors.New("accountalt: 令牌形状或签名不符")
 
-// SigningKey 覆盖签名密钥(测试/多实例共享密钥用;缺省随机 32B)。
+// SigningKey overrides the signing key (for tests / instances sharing a key; default is a random 32B).
 type SigningKey []byte
 
 type codec struct {
@@ -56,18 +56,18 @@ func (c *codec) sign(payload string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// nonce 8B 随机 hex(签发即不同,保证轮换产出新令牌)。
+// nonce 8B random hex (different on every issue, guaranteeing rotations produce fresh tokens).
 func nonce() string {
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
-		// rand 失败即签发失败,panic 比静默复用令牌好
+		// rand failing means issuing failed; panicking beats silently reusing tokens
 		panic(fmt.Sprintf("accountalt: rand: %v", err))
 	}
 	return hex.EncodeToString(b)
 }
 
-// issueAccess 签发 access 令牌(claim 内嵌会话事实,验证无需查表;
-// n 为当前 access 记号,由存储侧持有——轮换即换,旧令牌随之作废)。
+// issueAccess issues an access token (session facts embedded in the claim, verification needs no
+// table lookup; n is the current access marker held by the storage side — rotation swaps it, voiding the old token).
 func (c *codec) issueAccess(sessID, accountID, deviceID, gameID, env string, exp time.Time, n string) string {
 	payload := strings.Join([]string{
 		"v1", sessID, accountID, deviceID, gameID, env,
@@ -77,7 +77,7 @@ func (c *codec) issueAccess(sessID, accountID, deviceID, gameID, env string, exp
 	return accessPrefix + "." + enc + "." + c.sign(enc)
 }
 
-// issueRefresh 签发 refresh 令牌(代际计数内嵌,重放检测无需查历史行)。
+// issueRefresh issues a refresh token (generation count embedded, replay detection needs no history row lookup).
 func (c *codec) issueRefresh(sessID string, gen int, exp time.Time) string {
 	payload := strings.Join([]string{
 		"v1", sessID, strconv.Itoa(gen), strconv.FormatInt(exp.Unix(), 10), nonce(),
@@ -93,7 +93,7 @@ type accessClaims struct {
 	gameID    string
 	env       string
 	expiresAt time.Time
-	nonce     string // 当前 access 唯一记号;轮换后旧令牌作废(nonce 失配即失效)
+	nonce     string // unique marker of the current access; the old token dies after rotation (a nonce mismatch voids it)
 }
 
 type refreshClaims struct {
@@ -102,7 +102,7 @@ type refreshClaims struct {
 	expiresAt time.Time
 }
 
-// parseAccess 验签 + 解 claim;签名不符/形状错一律 ErrTokenMalformed。
+// parseAccess verifies the signature and decodes the claim; signature mismatch/shape errors are always ErrTokenMalformed.
 func (c *codec) parseAccess(token string) (accessClaims, error) {
 	enc, err := c.parse(accessPrefix, token)
 	if err != nil {
@@ -122,7 +122,7 @@ func (c *codec) parseAccess(token string) (accessClaims, error) {
 	}, nil
 }
 
-// parseRefresh 验签 + 解 claim。
+// parseRefresh verifies the signature and decodes the claim.
 func (c *codec) parseRefresh(token string) (refreshClaims, error) {
 	enc, err := c.parse(refreshPrefix, token)
 	if err != nil {
@@ -143,7 +143,7 @@ func (c *codec) parseRefresh(token string) (refreshClaims, error) {
 	return refreshClaims{sessionID: f[1], gen: gen, expiresAt: time.Unix(exp, 0)}, nil
 }
 
-// parse 拆三段 + 常数时间验签。
+// parse splits the three segments and verifies the signature in constant time.
 func (c *codec) parse(prefix, token string) (string, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 || parts[0] != prefix {

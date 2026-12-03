@@ -1,7 +1,7 @@
-// L2 Core:契约错误(cocos courierError.ts / unity CourierApiError 同构)。
-// 分支判断只认 wire code(errors.md:message 人读可变,不得用于分支);
-// 未登记 code 容忍落兜底(契约 versioning.md:未知容忍)。
-// UE 无异常口径:错误随 RequestOutcome 返回,不抛。
+// L2 Core: contract errors (isomorphic to cocos courierError.ts / unity CourierApiError).
+// Branching decisions recognize only the wire code (errors.md: message is human-readable and mutable, and must not be branched on);
+// unregistered codes are tolerated and fall back to a default (contract versioning.md: unknown codes are tolerated).
+// UE has no exception contract: errors come back in RequestOutcome and are never thrown.
 #ifndef COURIER_CORE_COURIER_ERROR_HPP
 #define COURIER_CORE_COURIER_ERROR_HPP
 
@@ -13,18 +13,18 @@
 namespace courier {
 
 struct CourierApiError {
-    /// wire code 原文(未登记 code 原样保留——容忍未知由调用方兜底)。
+    /// The wire code verbatim (unregistered codes are kept as-is — tolerating unknowns is the caller's fallback).
     std::string wire;
-    /// 登记过的码映射为枚举;未登记 = false(枚举值无意义)。
+    /// Registered codes are mapped to the enum; unregistered = false (the enum value is meaningless).
     bool registered = false;
     ErrorCode code = ErrorCode::kCount;
     int http = 0;
     bool retryable = false;
     std::string trace_id;
-    /// Retry-After header(毫秒;契约 errors.md:配合退避重试)。
+    /// Retry-After header (milliseconds; contract errors.md: consumed by the backoff retry).
     bool has_retry_after = false;
     std::int64_t retry_after_ms = 0;
-    /// 人读信息(不得用于分支)。
+    /// Human-readable text (must not be branched on).
     std::string message;
 
     static CourierApiError make(std::string wire, std::string message, int http, bool retryable,
@@ -45,7 +45,7 @@ struct CourierApiError {
     }
 };
 
-/// 降级信号判断:501 COMMON_CAPABILITY_DISABLED(能力未接,调用方隐藏入口)。
+/// Degradation signal check: 501 COMMON_CAPABILITY_DISABLED (capability not wired up; the caller hides the entry point).
 inline bool is_capability_disabled(const CourierApiError& e) {
     return e.wire == "COMMON_CAPABILITY_DISABLED";
 }

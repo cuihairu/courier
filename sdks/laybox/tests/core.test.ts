@@ -1,5 +1,5 @@
-// L2 Core 测试(零依赖,node:test):wire 形状、scope/Bearer 头、信封解析、
-// 重试退避、TOKEN_EXPIRED 自动 refresh 重放、安全事件清场、本地未认证预检。
+// L2 Core tests (zero dependencies, node:test): wire shapes, scope/Bearer headers, envelope parsing,
+// retry backoff, automatic refresh replay on TOKEN_EXPIRED, safe-event clearing, and local unauthenticated pre-checks.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiClient, parseEnvelope } from "../src/core/apiClient.ts";
@@ -19,9 +19,9 @@ const sessionJson = JSON.stringify({
   deviceId: "device-1",
 });
 const success = (data: unknown) => JSON.stringify({ data });
-const successRaw = (raw: string) => '{"data":' + raw + "}"; // 裸 DTO 字符串直接包信封
+const successRaw = (raw: string) => '{"data":' + raw + "}"; // a bare DTO string wrapped straight into the envelope
 
-/** 脚本化假传输:记录请求,按队列回放响应(同 unity FakeTransport)。 */
+/** Scripted fake transport: records requests and replays responses from a queue (same as unity FakeTransport). */
 class FakeTransport implements Transport {
   requests: TransportRequest[] = [];
   private queue: Array<(req: TransportRequest) => TransportResponse> = [];
@@ -42,7 +42,7 @@ class FakeTransport implements Transport {
   }
 }
 
-/** 记录型睡眠(不真等;断言退避间隔)。 */
+/** Recording sleep (does not really wait; used to assert backoff intervals). */
 function fakeSleep() {
   const sleeps: number[] = [];
   return {
@@ -83,7 +83,7 @@ test("guest:wire 形状(scope 头/JSON 体/无 Bearer)+ 会话落库", async () 
   assert.ok(!("Authorization" in req.headers));
   assert.equal(req.jsonBody, '{"deviceId":"device-1","platform":"android"}');
   assert.equal(session.accessToken, "access-1");
-  assert.equal(client.session.current()?.refreshToken, "refresh-1"); // 已落库
+  assert.equal(client.session.current()?.refreshToken, "refresh-1"); // persisted
 });
 
 test("Bearer:认证请求自动附带,匿名请求不带", async () => {
@@ -99,8 +99,8 @@ test("Bearer:认证请求自动附带,匿名请求不带", async () => {
 
   assert.equal(transport.requests[1].headers["Authorization"], "Bearer access-1");
   assert.equal(info.sessionId, "ses_1");
-  assert.ok(!("Authorization" in transport.requests[2].headers)); // guest 匿名
-  assert.equal(refreshed.accessToken, "access-1"); // 响应为准(同设备回同账号)
+  assert.ok(!("Authorization" in transport.requests[2].headers)); // guest: anonymous
+  assert.equal(refreshed.accessToken, "access-1"); // the response wins (the same device returns the same account)
   assert.deepEqual(JSON.parse(transport.requests[2].jsonBody ?? "{}"), { deviceId: "device-2" });
 });
 
@@ -159,11 +159,11 @@ test("重试:retryable(RATE_LIMITED)按 Retry-After 退避后成功;非 retryabl
   const data = await client.api.request<{ ok: boolean }>("GET", "/x", undefined, false);
   assert.deepEqual(data, { ok: true });
   assert.equal(transport.requests.length, 2);
-  assert.deepEqual(sleeps, [2000]); // Retry-After(秒)→ 毫秒
+  assert.deepEqual(sleeps, [2000]); // Retry-After (seconds) -> milliseconds
 
   const e = isErr(await client.api.request("GET", "/x", undefined, false).catch((x) => x));
   assert.equal(e.wire, "COMMON_NOT_FOUND");
-  assert.equal(transport.requests.length, 3); // 不重试
+  assert.equal(transport.requests.length, 3); // no retry
 });
 
 test("重试耗尽:maxAttempts 次后抛最后一次错误", async () => {
@@ -178,7 +178,7 @@ test("重试耗尽:maxAttempts 次后抛最后一次错误", async () => {
   const e = isErr(await client.api.request("GET", "/x", undefined, false).catch((x) => x));
   assert.equal(e.wire, "COMMON_UNAVAILABLE");
   assert.equal(transport.requests.length, 3);
-  assert.equal(sleeps.length, 2); // 3 次尝试间 2 次退避
+  assert.equal(sleeps.length, 2); // two backoff sleeps between three attempts
 });
 
 test("网络失败:映射 COMMON_UNAVAILABLE 可重试,恢复后成功", async () => {
@@ -213,15 +213,15 @@ test("TOKEN_EXPIRED:自动 refresh 一次后重放(新 Bearer),hook 只走一次
     return { statusCode: 200, headers: {}, body: successRaw(sessionJson.replace("access-1", "access-2").replace("refresh-1", "refresh-2")) };
   });
   transport.enqueueHandler((req) => {
-    assert.equal(req.headers["Authorization"], "Bearer access-2"); // 重放带新 token
+    assert.equal(req.headers["Authorization"], "Bearer access-2"); // the replay carries the new token
     return { statusCode: 200, headers: {}, body: success({ ok: true }) };
   });
 
   const data = await client.api.request<{ ok: boolean }>("GET", "/v1/announcements");
   assert.deepEqual(data, { ok: true });
   assert.equal(refreshCalls, 1);
-  assert.equal(store.load()?.accessToken, "access-2"); // 轮换已落库
-  assert.equal(sleeps.length, 0); // refresh 重放不占退避次数
+  assert.equal(store.load()?.accessToken, "access-2"); // the rotation is persisted
+  assert.equal(sleeps.length, 0); // the refresh replay does not consume backoff attempts
 });
 
 test("refresh 失败:重放放弃,原 401 抛出", async () => {
@@ -236,7 +236,7 @@ test("refresh 失败:重放放弃,原 401 抛出", async () => {
   transport.enqueue(401, JSON.stringify({
     error: { code: "AUTH_REFRESH_REUSED", message: "replay", retryable: false },
   }));
-  transport.enqueue(200, success({ ok: true })); // 不会被消费
+  transport.enqueue(200, success({ ok: true })); // never consumed
 
   const e = isErr(await client.api.request("GET", "/x", undefined, false).catch((x) => x));
   assert.equal(e.wire, "AUTH_TOKEN_EXPIRED");
@@ -256,7 +256,7 @@ test("安全事件:refresh REUSED/REVOKED → 本地清场(重登)", async () =>
   const ok = await client.session.refresh();
 
   assert.equal(ok, false);
-  assert.equal(store.load(), null); // 清场,需重登
+  assert.equal(store.load(), null); // cleared; re-login required
 });
 
 test("refresh 轮换:REVOKED 同走安全清场;网络错误非安全事件照常上抛且会话保留", async () => {
@@ -268,14 +268,14 @@ test("refresh 轮换:REVOKED 同走安全清场;网络错误非安全事件照�
 
   transport.enqueueHandler(() => { throw new Error("ECONNRESET"); });
   const e1 = isErr(await client.session.refresh().catch((x) => x));
-  assert.equal(e1.wire, "COMMON_UNAVAILABLE"); // 非安全事件:原样上抛
-  assert.ok(store.load()); // 会话保留,网络恢复后可重试
+  assert.equal(e1.wire, "COMMON_UNAVAILABLE"); // not a safe event: rethrown as-is
+  assert.ok(store.load()); // the session is kept; retryable once the network recovers
 
   transport.enqueue(401, JSON.stringify({
     error: { code: "AUTH_TOKEN_REVOKED", message: "revoked", retryable: false },
   }));
   assert.equal(await client.session.refresh(), false);
-  assert.equal(store.load(), null); // 吊销同走清场(重登)
+  assert.equal(store.load(), null); // revocation goes through the same clearing (re-login)
 });
 
 test("refresh 单飞:并发共享一次轮换", async () => {
@@ -288,7 +288,7 @@ test("refresh 单飞:并发共享一次轮换", async () => {
   transport.enqueue(200, successRaw(sessionJson.replace("access-1", "access-9")));
   const [a, b] = await Promise.all([client.session.refresh(), client.session.refresh()]);
   assert.equal(a && b, true);
-  assert.equal(transport.requests.length, 2); // guest + 一次 refresh
+  assert.equal(transport.requests.length, 2); // guest + one refresh
 });
 
 test("登出:吊销尽力而为,本地必定清场", async () => {
@@ -302,7 +302,7 @@ test("登出:吊销尽力而为,本地必定清场", async () => {
   await client.session.logout();
   assert.equal(store.load(), null);
 
-  // 服务端失败也清本地(尽力而为)
+  // local clearing happens even when the server fails (best effort)
   transport.enqueue(200, successRaw(sessionJson));
   await client.identity.guest({ deviceId: "device-1" });
   for (let i = 0; i < 3; i++) {
@@ -332,7 +332,7 @@ test("bind:Bearer 请求,返回账号不落会话", async () => {
   assert.deepEqual(JSON.parse(transport.requests[1].jsonBody ?? "{}"),
     { email: "a@b.c", password: "pw" });
   assert.equal(account.type, "EMAIL");
-  assert.equal(store.load()?.accessToken, "access-1"); // 会话未被覆盖
+  assert.equal(store.load()?.accessToken, "access-1"); // the session was not overwritten
 });
 
 test("501 判定:isCapabilityDisabled 命中降级信号", async () => {
@@ -373,7 +373,7 @@ test("未登记 wire code 容忍:原样透传 + 兜底 retryable=false", async (
 
   const e = isErr(await client.api.request("GET", "/x", undefined, false).catch((x) => x));
   assert.equal(e.wire, "FUTURE_CODE_X");
-  assert.equal(e.code, undefined); // 未知落兜底分支
+  assert.equal(e.code, undefined); // unknown values fall into the fallback branch
   assert.equal(e.retryable, false);
 });
 
@@ -388,10 +388,10 @@ test("会话 DTO 全字段 wire 对齐(auth.md)", async () => {
     "deviceId", "refreshExpiresAt", "refreshToken",
   ]);
   assert.equal(s.account?.type, "GUEST");
-  assert.ok(!("email" in (s.account as object))); // GUEST 时 email 缺省
+  assert.ok(!("email" in (s.account as object))); // email is absent for GUEST
 });
 
-// --- 注销与撤销(v1.1,auth.md POST /account/delete + /account/delete/cancel)---
+// --- account deletion and cancellation (v1.1, auth.md POST /account/delete + /account/delete/cancel) ---
 
 test("deleteAccount:Bearer POST account/delete,PENDING 响应带一次性 cancelToken", async () => {
   const transport = new FakeTransport();
@@ -427,11 +427,11 @@ test("cancelDelete:匿名 POST account/delete/cancel 携带 cancelToken", async 
   const req = transport.requests[1];
   assert.equal(req.method, "POST");
   assert.equal(req.url, "https://api.example.com/v1/identity/account/delete/cancel");
-  assert.ok(!("Authorization" in req.headers)); // 匿名端点
+  assert.ok(!("Authorization" in req.headers)); // anonymous endpoint
   assert.deepEqual(JSON.parse(req.jsonBody ?? "{}"), { cancelToken: "deltok_x" });
 });
 
-// --- 第三方身份(v1.1,oauth.md exchange / bind / 解绑 / 绑定列表)---
+// --- third-party identity (v1.1, oauth.md exchange / bind / unbind / binding list) ---
 
 test("oauthExchange:匿名 POST oauth/exchange,响应会话落库", async () => {
   const transport = new FakeTransport();
@@ -455,12 +455,12 @@ test("oauthExchange:匿名 POST oauth/exchange,响应会话落库", async () => 
   const req = transport.requests[0];
   assert.equal(req.method, "POST");
   assert.equal(req.url, "https://api.example.com/v1/identity/oauth/exchange");
-  assert.ok(!("Authorization" in req.headers)); // 匿名端点
+  assert.ok(!("Authorization" in req.headers)); // anonymous endpoint
   assert.deepEqual(JSON.parse(req.jsonBody ?? "{}"), {
     provider: "google", token: "tok_x", deviceId: "device-1", platform: "ios",
   });
   assert.equal(s.account?.type, "OAUTH");
-  assert.equal(store.load()?.accessToken, "access-oa"); // 会话落库,同 login 口径
+  assert.equal(store.load()?.accessToken, "access-oa"); // the session is persisted, with the same treatment as login
 });
 
 test("oauthBind/oauthUnbind/oauthBindings:Bearer wire 形状", async () => {
@@ -490,15 +490,15 @@ test("oauthBind/oauthUnbind/oauthBindings:Bearer wire 形状", async () => {
   assert.equal(transport.requests[3].method, "GET");
   assert.equal(transport.requests[3].url, "https://api.example.com/v1/identity/oauth/bindings");
   assert.equal(list.items[0].provider, "apple");
-  assert.ok(!("subject" in list.items[0])); // 不返回 subject,防客户端侧泄露
+  assert.ok(!("subject" in list.items[0])); // subject is not returned, preventing client-side leakage
 });
 
-// ---- 补口:客户端门面守卫与 register/refresh 直连 ----
+// ---- extra coverage: client facade guards and direct register/refresh ----
 
 test("init:gameId/env 空白拒绝(scope 头契约;构造已验,init 复核被改坏的配置)", () => {
   const transport = new FakeTransport();
   const client = new CourierClient({
-    config: { ...config }, // 克隆:避免污染模块级共享 config
+    config: { ...config }, // cloned: avoids polluting the module-level shared config
     transport,
     sleep: async () => {},
   });
@@ -518,7 +518,7 @@ test("registerAsync:邮箱注册匿名 POST register,会话返回(与 loginAsync
   assert.equal(req.method, "POST");
   assert.equal(req.url, "https://api.example.com/v1/identity/register");
   assert.equal(JSON.parse(req.jsonBody as string).email, "a@b.co");
-  assert.ok(!("Authorization" in req.headers)); // 注册前匿名
+  assert.ok(!("Authorization" in req.headers)); // anonymous before registration
   assert.equal(session.accessToken, "access-1");
 });
 
@@ -533,11 +533,11 @@ test("identity.refresh:轮换 wire 形状(匿名 POST refresh)", async () => {
   assert.equal(req.method, "POST");
   assert.equal(req.url, "https://api.example.com/v1/identity/refresh");
   assert.equal(JSON.parse(req.jsonBody as string).refreshToken, "refresh-old");
-  assert.ok(!("Authorization" in req.headers)); // 刷新带 refresh token,不带 access
+  assert.ok(!("Authorization" in req.headers)); // the refresh sends the refresh token, not the access token
   assert.equal(session.refreshToken, "refresh-1");
 });
 
-// --- 补口:parseEnvelope 全分支矩阵、Retry-After 非法值、defaultSleep、refresh 边界 ---
+// --- extra coverage: the full parseEnvelope branch matrix, illegal Retry-After values, defaultSleep, refresh boundaries ---
 
 test("parseEnvelope:空体按状态兜底全分支(401/403/404/429/501/其他)", () => {
   const cases: Array<[number, string, boolean]> = [
@@ -545,20 +545,20 @@ test("parseEnvelope:空体按状态兜底全分支(401/403/404/429/501/其他)",
     [403, "COMMON_PERMISSION_DENIED", false],
     [404, "COMMON_NOT_FOUND", false],
     [429, "RATE_LIMITED", true],
-    [501, "COMMON_CAPABILITY_DISABLED", true], // fb 不可重试,但 5xx 一票可重试
-    [418, "COMMON_INTERNAL", false], // 其他:非 5xx/429 → 不可重试
+    [501, "COMMON_CAPABILITY_DISABLED", true], // fb is non-retryable, but a 5xx votes retryable
+    [418, "COMMON_INTERNAL", false], // other: not 5xx/429 -> non-retryable
   ];
   for (const [status, wire, retryable] of cases) {
     const e = parseEnvelope({ statusCode: status, headers: {}, body: " \n" }).error;
     assert.ok(e instanceof CourierApiError, String(status));
     assert.equal(e.wire, wire, String(status));
     assert.equal(e.retryable, retryable, String(status));
-    assert.match(e.message, new RegExp("HTTP " + status)); // 空白体归一空兜底
+    assert.match(e.message, new RegExp("HTTP " + status)); // a blank body normalizes to the empty fallback
   }
 });
 
 test("parseEnvelope:信封缺字段降级(空 error/无 message/无 retryable 走登记 spec)", () => {
-  // 空 error 对象:code 缺省 ""(未登记),message 缺省 "",retryable 兜底 false
+  // an empty error object: code defaults to "" (unregistered), message defaults to "", retryable falls back to false
   const e1 = parseEnvelope({ statusCode: 400, headers: {}, body: JSON.stringify({ error: {} }) }).error;
   assert.ok(e1 instanceof CourierApiError);
   assert.equal(e1.wire, "");
@@ -566,22 +566,22 @@ test("parseEnvelope:信封缺字段降级(空 error/无 message/无 retryable �
   assert.equal(e1.retryable, false);
   assert.equal(e1.traceId, undefined);
 
-  // 无 message、无 retryable:登记码用冻结 spec 的 retryable 兜底
+  // no message, no retryable: a registered code takes retryable from its frozen spec
   const denied = parseEnvelope({
     statusCode: 403, headers: {},
     body: JSON.stringify({ error: { code: "COMMON_PERMISSION_DENIED" } }),
   }).error;
   assert.ok(denied instanceof CourierApiError);
-  assert.equal(denied.message, ""); // message 缺省
+  assert.equal(denied.message, ""); // message absent
   assert.equal(denied.retryable, false); // spec(COMMON_PERMISSION_DENIED)= false
 
-  // 同路径反向证明 spec 求值:RATE_LIMITED 冻结 retryable=true
+  // the same path proves the spec evaluation in reverse: RATE_LIMITED is frozen with retryable=true
   const limited = parseEnvelope({
     statusCode: 429, headers: {},
     body: JSON.stringify({ error: { code: "RATE_LIMITED" } }),
   }).error;
   assert.ok(limited instanceof CourierApiError);
-  assert.equal(limited.retryable, true); // 若走 ?? false 兜底则断言失败
+  assert.equal(limited.retryable, true); // the assertion fails if the ?? false fallback were taken
 });
 
 test("Retry-After 非法值:降级基础间隔退避(非数字/负数)", async () => {
@@ -597,7 +597,7 @@ test("Retry-After 非法值:降级基础间隔退避(非数字/负数)", async (
 
   const data = await client.api.request<{ ok: number }>("GET", "/x", undefined, false);
   assert.deepEqual(data, { ok: 1 });
-  assert.deepEqual(sleeps, [300, 300]); // 非法 Retry-After → undefined → baseDelayMs
+  assert.deepEqual(sleeps, [300, 300]); // an illegal Retry-After -> undefined -> baseDelayMs
 });
 
 test("默认退避:未注入 sleep 走真实定时器(defaultSleep)", async () => {
@@ -616,7 +616,7 @@ test("token 预检与过期:无 provider 本地抛;无 refreshHook 过期直抛�
   const bare = new ApiClient({ config, transport });
 
   const e1 = isErr(await bare.request("GET", "/x").catch((x) => x));
-  assert.equal(e1.wire, "COMMON_UNAUTHENTICATED"); // provider 缺省 → 本地预检
+  assert.equal(e1.wire, "COMMON_UNAUTHENTICATED"); // provider absent -> the local pre-check
   assert.equal(transport.requests.length, 0);
 
   const withTok = new ApiClient({ config, transport, accessTokenProvider: () => "tok-1" });
@@ -624,7 +624,7 @@ test("token 预检与过期:无 provider 本地抛;无 refreshHook 过期直抛�
     error: { code: "AUTH_TOKEN_EXPIRED", message: "expired", retryable: false },
   }));
   const e2 = isErr(await withTok.request("GET", "/x").catch((x) => x));
-  assert.equal(e2.wire, "AUTH_TOKEN_EXPIRED"); // 无 refreshHook:不重放,直抛
+  assert.equal(e2.wire, "AUTH_TOKEN_EXPIRED"); // no refreshHook: no replay, thrown straight
   assert.equal(transport.requests[0].headers["Authorization"], "Bearer tok-1");
 });
 
@@ -634,7 +634,7 @@ test("refresh 重放边界:二次过期不再 refresh;refresh 后 token 为空 B
   const client = new ApiClient({
     config, transport,
     accessTokenProvider: () => token,
-    refreshHook: async () => { token = null; return true; }, // 刷新"成功"但现取为空
+    refreshHook: async () => { token = null; return true; }, // the refresh "succeeds" but the fresh token is empty
     sleep: async () => {},
   });
   transport.enqueue(401, JSON.stringify({
@@ -645,16 +645,16 @@ test("refresh 重放边界:二次过期不再 refresh;refresh 后 token 为空 B
   }));
 
   const e = isErr(await client.request("GET", "/x").catch((x) => x));
-  assert.equal(e.wire, "AUTH_TOKEN_EXPIRED"); // 二次过期:refreshed 已置位,直抛
-  assert.equal(transport.requests.length, 2); // 只重放一次
-  assert.equal(transport.requests[1].headers["Authorization"], "Bearer tok-1"); // token 空:Bearer 不更新
+  assert.equal(e.wire, "AUTH_TOKEN_EXPIRED"); // a second expiry: refreshed is already set, thrown straight
+  assert.equal(transport.requests.length, 2); // only one replay
+  assert.equal(transport.requests[1].headers["Authorization"], "Bearer tok-1"); // empty token: the Bearer header is not updated
 });
 
 test("refresh 返回非布尔:视作失败回原 401 不重放(与 Godot fail-closed 同契约)", async () => {
   for (const bad of [undefined, null, 1, "yes", { ok: true }]) {
     const transport = new FakeTransport();
     let refreshCalls = 0;
-    const raw: unknown = bad; // 故意违反 Promise<boolean> 契约,验证运行时 fail-closed
+    const raw: unknown = bad; // deliberately violates the Promise<boolean> contract to verify runtime fail-closed behaviour
     const client = new ApiClient({
       config, transport,
       accessTokenProvider: () => "tok-1",
@@ -666,8 +666,8 @@ test("refresh 返回非布尔:视作失败回原 401 不重放(与 Godot fail-cl
     }));
 
     const e = isErr(await client.request("GET", "/x").catch((x) => x));
-    assert.equal(e.wire, "AUTH_TOKEN_EXPIRED"); // 非 true 一律回原 401
-    assert.equal(transport.requests.length, 1); // 不重放
+    assert.equal(e.wire, "AUTH_TOKEN_EXPIRED"); // anything other than true returns to the original 401
+    assert.equal(transport.requests.length, 1); // no replay
     assert.equal(refreshCalls, 1);
   }
 });
@@ -685,10 +685,10 @@ test("refresh 重放:无 accessTokenProvider(匿名请求)hook 仍生效,Bearer 
   }));
   transport.enqueue(200, success({ ok: 1 }));
 
-  const data = await client.request<{ ok: number }>("GET", "/x", undefined, false); // 匿名:无 provider
+  const data = await client.request<{ ok: number }>("GET", "/x", undefined, false); // anonymous: no provider
   assert.deepEqual(data, { ok: 1 });
   assert.equal(refreshCalls, 1);
-  assert.ok(transport.requests.every((r) => !("Authorization" in r.headers))); // token null:不加 Bearer
+  assert.ok(transport.requests.every((r) => !("Authorization" in r.headers))); // token null: no Bearer header
 });
 
 test("transport 抛错归一:CourierApiError 原样透传;非 Error 值归一 COMMON_UNAVAILABLE", async () => {
@@ -698,13 +698,13 @@ test("transport 抛错归一:CourierApiError 原样透传;非 Error 值归一 CO
   transport.enqueueHandler(() => { throw boom; });
 
   const e1 = isErr(await client.request("GET", "/x", undefined, false).catch((x) => x));
-  assert.equal(e1, boom); // transport 已归一的契约错误:透传不重包
+  assert.equal(e1, boom); // a contract error already normalized by the transport: passed through, not re-wrapped
 
   const rawBoom = { send: async () => { throw "socket torn"; } };
   const rawClient = new ApiClient({ config, transport: rawBoom as never, sleep: async () => {} });
   const e2 = isErr(await rawClient.request("GET", "/x", undefined, false).catch((x) => x));
   assert.equal(e2.wire, "COMMON_UNAVAILABLE");
-  assert.match(e2.message, /socket torn/); // 非 Error 值走 String(e)
+  assert.match(e2.message, /socket torn/); // a non-Error value goes through String(e)
 });
 
 test("parseEnvelope:非 JSON 404 → fb 不可重试且状态 <500,归一不可重试", () => {

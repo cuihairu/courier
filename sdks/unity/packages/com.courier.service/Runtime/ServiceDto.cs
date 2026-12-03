@@ -1,10 +1,10 @@
-// M2 服务域 DTO(契约 announcement.md / support.md Frozen v1.1)。
-// wire camelCase 与字段语义与网关响应逐一对齐;nullable = 契约可选字段缺省。
+// M2 service-domain DTO (contracts announcement.md / support.md Frozen v1.1).
+// wire camelCase and field semantics align one-to-one with gateway responses; nullable = contract optional field omitted.
 using System.Collections.Generic;
 
 namespace Courier.Service
 {
-    /// <summary>公告(契约数据模型;严重度大写枚举字符串)。</summary>
+    /// <summary>Announcement (contract data model; severity is an uppercase enum string).</summary>
     public sealed class AnnouncementDto
     {
         public string Id { get; set; }
@@ -14,12 +14,12 @@ namespace Courier.Service
         public string StartAt { get; set; }
         public string EndAt { get; set; }
         public string PublishedAt { get; set; }
-        public Dictionary<string, List<string>> Filters { get; set; } // 定向过滤(v1.1;缺省 = 全量可见)
-        public string Language { get; set; } // 语种声明元数据(F76,RFC 5646;不参与匹配,只读回显)
-        public string GroupKey { get; set; } // 同内容多语关联键(F76;客户端不解释,仅供去重类产品逻辑)
+        public Dictionary<string, List<string>> Filters { get; set; } // targeting filters (v1.1; omitted = visible to everyone)
+        public string Language { get; set; } // language-declaration metadata (F76, RFC 5646; not used for matching, read-back only)
+        public string GroupKey { get; set; } // same-content multi-language group key (F76; not interpreted by clients, for dedup-style product logic only)
     }
 
-    /// <summary>列表定向参数(v1.1):缺省维度不过滤;值须与发布 filters 维度值精确匹配。</summary>
+    /// <summary>List targeting parameters (v1.1): omitted dimensions are not filtered; values must exactly match the published filters dimension values.</summary>
     public sealed class AnnouncementQuery
     {
         public string Platform { get; set; }
@@ -47,7 +47,7 @@ namespace Courier.Service
         }
     }
 
-    /// <summary>分页(items + nextCursor;空串 = 末页,契约 primitives.md)。</summary>
+    /// <summary>Pagination (items + nextCursor; empty string = last page, contract primitives.md).</summary>
     public sealed class PageDto<T>
     {
         public List<T> Items { get; set; }
@@ -56,7 +56,7 @@ namespace Courier.Service
         public bool IsLastPage { get { return string.IsNullOrEmpty(NextCursor); } }
     }
 
-    /// <summary>工单(状态 OPEN/REPLIED/CLOSED)。</summary>
+    /// <summary>Ticket (status OPEN/REPLIED/CLOSED).</summary>
     public sealed class TicketDto
     {
         public string Id { get; set; }
@@ -65,10 +65,10 @@ namespace Courier.Service
         public string Category { get; set; }
         public string CreatedAt { get; set; }
         public string UpdatedAt { get; set; }
-        public Dictionary<string, object> Context { get; set; } // 服务端零解释透传(v1.1)
+        public Dictionary<string, object> Context { get; set; } // server-side zero-interpretation passthrough (v1.1)
     }
 
-    /// <summary>工单消息(senderType: PLAYER/AGENT/SYSTEM,createdAt 升序)。</summary>
+    /// <summary>Ticket message (senderType: PLAYER/AGENT/SYSTEM, createdAt ascending).</summary>
     public sealed class TicketMessageDto
     {
         public string SenderType { get; set; }
@@ -76,27 +76,27 @@ namespace Courier.Service
         public string CreatedAt { get; set; }
     }
 
-    /// <summary>工单附件(契约 support.md v1.1 详情 attachments[] 项;不返回服务端存储路径)。</summary>
+    /// <summary>Ticket attachment (contract support.md v1.1 detail attachments[] item; never returns the server-side storage path).</summary>
     public sealed class TicketAttachmentDto
     {
         public string Id { get; set; }
         public string FileName { get; set; }
         public string ContentType { get; set; }
         public long SizeBytes { get; set; }
-        public string Kind { get; set; }        // IMAGE / LOG / OTHER,可空
+        public string Kind { get; set; }        // IMAGE / LOG / OTHER, nullable
         public string CreatedAt { get; set; }
-        public string DownloadUrl { get; set; } // 预签名短时效;对象未直传完成前由存储返回 404
+        public string DownloadUrl { get; set; } // presigned, short-lived; storage returns 404 until the direct upload completes
     }
 
-    /// <summary>工单详情(ticket + messages + 附件,附件 createdAt 升序)。</summary>
+    /// <summary>Ticket detail (ticket + messages + attachments, attachments createdAt ascending).</summary>
     public sealed class TicketDetailDto
     {
         public TicketDto Ticket { get; set; }
         public List<TicketMessageDto> Messages { get; set; }
-        public List<TicketAttachmentDto> Attachments { get; set; } // v1.1 加法扩展
+        public List<TicketAttachmentDto> Attachments { get; set; } // v1.1 additive extension
     }
 
-    /// <summary>FAQ 知识条目。</summary>
+    /// <summary>FAQ knowledge entry.</summary>
     public sealed class FaqDto
     {
         public string Id { get; set; }
@@ -105,20 +105,20 @@ namespace Courier.Service
         public List<string> Keywords { get; set; }
     }
 
-    /// <summary>提单请求(POST /support/tickets;category 缺省 OTHER)。Context 为 v1.1
-    /// 开集 map:键 1–32 位 [a-zA-Z0-9_.],≤10 键,值 string/number/boolean ≤256 字符,
-    /// 整体 ≤1KiB;服务端零解释透传回 ticket.context。</summary>
-    /// <summary>申请附件直传请求(v1.1;fileName 1–255 字符,contentType 须在 allowlist 内,
-    /// sizeBytes ≤ 10 MiB)。</summary>
+    /// <summary>Create-ticket request (POST /support/tickets; category defaults to OTHER). Context is a v1.1
+    /// open-set map: keys 1–32 chars of [a-zA-Z0-9_.], ≤10 keys, values string/number/boolean ≤256 chars,
+    /// whole ≤1KiB; passed through with zero server-side interpretation back into ticket.context.</summary>
+    /// <summary>Attachment direct-upload request (v1.1; fileName 1–255 chars, contentType must be in the allowlist,
+    /// sizeBytes ≤ 10 MiB).</summary>
     public sealed class AttachmentUploadRequest
     {
         public string FileName { get; set; }
         public string ContentType { get; set; }
         public long SizeBytes { get; set; }
-        public string Kind { get; set; } // IMAGE / LOG / OTHER,可空
+        public string Kind { get; set; } // IMAGE / LOG / OTHER, nullable
     }
 
-    /// <summary>申请附件直传响应(v1.1):客户端拿 uploadUrl 直传存储,不经网关。</summary>
+    /// <summary>Attachment direct-upload response (v1.1): the client uploads straight to storage via uploadUrl, bypassing the gateway.</summary>
     public sealed class AttachmentUploadResult
     {
         public string AttachmentId { get; set; }
@@ -128,46 +128,46 @@ namespace Courier.Service
         public string ExpiresAt { get; set; }
     }
 
-    /// <summary>举报请求(F45):targetType PLAYER/MESSAGE/TICKET(开集)、reason
-    /// CHEATING/ABUSE/SPAM/INAPPROPRIATE/OTHER;detail ≤1000 字符。</summary>
+    /// <summary>Report request (F45): targetType PLAYER/MESSAGE/TICKET (open set), reason
+    /// CHEATING/ABUSE/SPAM/INAPPROPRIATE/OTHER; detail ≤1000 chars.</summary>
     public sealed class ReportRequest
     {
         public string TargetType { get; set; }
         public string TargetId { get; set; }
         public string Reason { get; set; }
-        public string Detail { get; set; } // 可空;缺省键不下发
+        public string Detail { get; set; } // nullable; omitted keys are not sent
     }
 
-    /// <summary>举报受理响应(F45):仅 id——举报进展不向举报人反馈(防骚扰设计)。</summary>
+    /// <summary>Report acceptance response (F45): id only — report progress is never fed back to the reporter (anti-harassment design).</summary>
     public sealed class ReportResult
     {
         public string Id { get; set; }
     }
 
-    /// <summary>申诉状态(F45;判定走管理面,结果以拉取为准)。</summary>
+    /// <summary>Appeal status (F45; the verdict happens on the admin face, results are pull-based).</summary>
     public sealed class AppealDto
     {
         public string State { get; set; } // PENDING / ACCEPTED / REJECTED
         public string SubmittedAt { get; set; }
-        public string DecidedAt { get; set; } // 可空
+        public string DecidedAt { get; set; } // nullable
     }
 
-    /// <summary>处罚投影(F45):type 开集客户端容忍未知;reason 面向玩家,
-    /// 不含内部与坐席信息。</summary>
+    /// <summary>Penalty projection (F45): type is an open set, clients tolerate unknowns; reason is player-facing
+    /// and contains no internal or agent information.</summary>
     public sealed class PenaltyDto
     {
         public string Id { get; set; }
-        public string Type { get; set; } // MUTE / SUSPENSION / LEADERBOARD_BAN…开集
+        public string Type { get; set; } // MUTE / SUSPENSION / LEADERBOARD_BAN… open set
         public string Reason { get; set; }
         public string State { get; set; } // ACTIVE / EXPIRED / LIFTED
         public string IssuedAt { get; set; }
-        public string ExpiresAt { get; set; } // 可空
-        public AppealDto Appeal { get; set; } // 可空
+        public string ExpiresAt { get; set; } // nullable
+        public AppealDto Appeal { get; set; } // nullable
     }
 
-    /// <summary>提单请求(POST /support/tickets;category 缺省 OTHER)。Context 为 v1.1
-    /// 开集 map:键 1–32 位 [a-zA-Z0-9_.],≤10 键,值 string/number/boolean ≤256 字符,
-    /// 整体 ≤1KiB;服务端零解释透传回 ticket.context。</summary>
+    /// <summary>Create-ticket request (POST /support/tickets; category defaults to OTHER). Context is a v1.1
+    /// open-set map: keys 1–32 chars of [a-zA-Z0-9_.], ≤10 keys, values string/number/boolean ≤256 chars,
+    /// whole ≤1KiB; passed through with zero server-side interpretation back into ticket.context.</summary>
     public sealed class CreateTicketRequest
     {
         public string Title { get; set; }
@@ -176,7 +176,7 @@ namespace Courier.Service
         public Dictionary<string, object> Context { get; set; }
     }
 
-    /// <summary>追加消息请求(POST /support/tickets/{id}/messages)。</summary>
+    /// <summary>Append-message request (POST /support/tickets/{id}/messages).</summary>
     public sealed class AppendMessageRequest
     {
         public string Body { get; set; }

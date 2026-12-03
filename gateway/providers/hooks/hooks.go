@@ -1,13 +1,13 @@
-// Package hooks 账号级联钩子注册表(契约 auth.md v1.1「扩展与演进」)。
+// Package hooks account cascade hook registry (contract auth.md v1.1 "Extensions and Evolution").
 //
-// 注销的数据级联范围由各下游 Provider 自行订阅(OnAccountDeleted 注册制):
-// 网关不认识任何下游存储,新 Provider 接入 = 注册钩子,契约不动。
-// 进程级注册表,与内存存储同生命周期;持久化实现替换时随存储面演进。
+// The data-cascade scope of account deletion is subscribed to by each downstream provider itself (OnAccountDeleted registry):
+// the gateway knows nothing about downstream storage; onboarding a new provider = registering a hook, contract untouched.
+// Process-level registry sharing the in-memory storage's lifetime; evolves with the storage face when persistent implementations replace it.
 package hooks
 
 import "sync"
 
-// 事件名(域.事件,契约 events.md 命名规则;钩子走同一命名习惯)。
+// Event name (domain.event, contract events.md naming rule; hooks follow the same naming convention).
 const AccountDeleted = "account.deleted"
 
 type subscription struct {
@@ -21,7 +21,7 @@ var (
 	subs = map[string][]subscription{}
 )
 
-// Register 订阅事件;返回取消函数(测试隔离/Provider 卸载用)。
+// Register subscribes to an event; returns a cancel function (for test isolation / provider unload).
 func Register(event string, fn func(accountID string)) func() {
 	mu.Lock()
 	defer mu.Unlock()
@@ -41,7 +41,7 @@ func Register(event string, fn func(accountID string)) func() {
 	}
 }
 
-// Emit 触发事件;单个订阅者 panic 不影响其余(级联失败不阻断注销受理)。
+// Emit fires an event; a single subscriber's panic does not affect the others (cascade failure must not block accepting the deletion).
 func Emit(event, accountID string) {
 	mu.Lock()
 	list := make([]subscription, len(subs[event]))

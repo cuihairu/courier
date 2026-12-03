@@ -1,13 +1,13 @@
-// L3 Adapter:前后台信号 → 状态机事件(layers.md L3「生命周期」)。
-// architecture.md:Suspended⇄Resuming,resume 恢复到挂起前状态(转移表归 L2)。
-// 移动端 OnApplicationPause 与桌面端 OnApplicationFocus 会成对触发,归一化与幂等
-// 去重在引擎无关的 LifecycleSignalRelay(本类只转发引擎回调),故其逻辑可纯 dotnet 单测。
+// L3 Adapter: foreground/background signals → state machine events (layers.md L3 "Lifecycle").
+// architecture.md: Suspended⇄Resuming; resume restores the pre-suspension state (transition table lives in L2).
+// Mobile OnApplicationPause and desktop OnApplicationFocus fire in pairs; normalization and idempotent
+// dedup live in the engine-agnostic LifecycleSignalRelay (this class only forwards engine callbacks), so its logic is unit-testable in pure dotnet.
 using Courier.Core;
 using UnityEngine;
 
 namespace Courier.Adapter
 {
-    /// <summary>挂到场景常驻物体(建议 DontDestroyOnLoad);Bind 传入客户端状态机。</summary>
+    /// <summary>Attach to a persistent scene object (DontDestroyOnLoad recommended); Bind passes in the client state machine.</summary>
     public sealed class ApplicationLifecycleMonitor : MonoBehaviour
     {
         readonly LifecycleSignalRelay _relay = new LifecycleSignalRelay();

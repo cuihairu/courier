@@ -1,8 +1,8 @@
-// 批次 72 支付域第二实现一致性 e2e(批次 18/64/67/68/69/70/71 先例同构):
-// 同一 wire 场景对 teller(可变状态表)与 teller-alt(追加式事件账本 + 投影
-// 重放)各跑一遍、同一断言——「支付 Provider 可换」有行为证明而非仅接口冻结。
-// 两实现异构面不在本文件断言,由各自单测承载(teller 由 e2e/m5 承载 /
-// providers/telleralt 含 TestProjectionEquivalenceWithTeller 显式等价证明)。
+// Batch 72 payments domain second-implementation conformance e2e (isomorphic to the batch 18/64/67/68/69/70/71 precedents):
+// the same wire scenarios run once each against teller (mutable state table) and teller-alt (append-only event ledger + projection
+// replay), with identical assertions — "the payments provider is swappable" has behavioural proof, not just a frozen interface.
+// The implementations' divergent faces are not asserted in this file; their unit tests carry them (teller is carried by e2e/m5 /
+// providers/telleralt contains TestProjectionEquivalenceWithTeller as an explicit equivalence proof).
 package e2e
 
 import (
@@ -31,7 +31,7 @@ const (
 	payConcAdminMissing = ""
 )
 
-// paymentsHarness 装配 account + 一个支付实现(经路由,与 main 同构)。
+// paymentsHarness assembles account + one payments implementation (through the routes, isomorphic to main).
 type paymentsHarness struct {
 	srv        *httptest.Server
 	tp         *teller.PaymentsProvider
@@ -41,7 +41,7 @@ type paymentsHarness struct {
 	fail       *bool
 }
 
-// newPaymentsHarness 装配;adminToken 空 = 管理端点 fail-closed 场景。
+// newPaymentsHarness assembles; an empty adminToken = the admin-endpoint fail-closed scenario.
 func newPaymentsHarness(t *testing.T, useAlt bool, adminToken string) *paymentsHarness {
 	t.Helper()
 	h := &paymentsHarness{fail: new(bool)}
@@ -114,7 +114,7 @@ type errConc string
 
 func (e errConc) Error() string { return string(e) }
 
-// capture 推送事件捕获:type + 载荷 JSON(v1.1 载荷只含 orderId)。
+// capture records pushed events: type + payload JSON (v1.1 payload contains only orderId).
 func (h *paymentsHarness) capture(typ string, data any) {
 	b, _ := json.Marshal(data)
 	h.events = append(h.events, typ+"|"+string(b))
@@ -157,7 +157,7 @@ func (h *paymentsHarness) scopeHeaders(r *http.Request) {
 	r.Header.Set("X-Courier-Env", "prod")
 }
 
-// do 带 Bearer + scope 的 JSON 请求;token 空 = 匿名。
+// do sends a JSON request with Bearer + scope; an empty token = anonymous.
 func (h *paymentsHarness) do(t *testing.T, token, method, path, body string, hdr map[string]string) (int, string) {
 	t.Helper()
 	req, _ := http.NewRequest(method, h.srv.URL+path, strings.NewReader(body))
@@ -177,14 +177,14 @@ func (h *paymentsHarness) do(t *testing.T, token, method, path, body string, hdr
 	return resp.StatusCode, string(b)
 }
 
-// sign 按契约算法签名:X-Payment-Signature = hex HMAC-SHA256(secret, rawBody)。
+// sign signs per the contract algorithm: X-Payment-Signature = hex HMAC-SHA256(secret, rawBody).
 func payConcSign(secret string, body string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(body))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// doAdmin 管理面请求:Authorization: Bearer <adminToken>(空 = 匿名/缺凭证)+ scope。
+// doAdmin sends an admin-plane request: Authorization: Bearer <adminToken> (empty = anonymous/missing credentials) + scope.
 func (h *paymentsHarness) doAdmin(t *testing.T, adminToken, method, path, body string) (int, string) {
 	t.Helper()
 	req, _ := http.NewRequest(method, h.srv.URL+path, strings.NewReader(body))
@@ -201,12 +201,12 @@ func (h *paymentsHarness) doAdmin(t *testing.T, adminToken, method, path, body s
 	return resp.StatusCode, string(b)
 }
 
-// addSku 管理面登记价格表(两实现同语义)。
+// addSku registers the price table via the admin plane (same semantics for both implementations).
 func (h *paymentsHarness) addSku(useAlt bool, id, productID, form string, amountCents int64, currency string) {
 	h.addSkuScoped(useAlt, id, productID, form, amountCents, currency, "", "")
 }
 
-// addSkuScoped 按 (gameID,env) 登记 SKU(v1.3 scope 隔离;空 = 全局)。
+// addSkuScoped registers a SKU scoped to (gameID, env) (v1.3 scope isolation; empty = global).
 func (h *paymentsHarness) addSkuScoped(useAlt bool, id, productID, form string, amountCents int64, currency, gameID, env string) {
 	if useAlt {
 		h.ap.AddSkuScoped(id, productID, form, amountCents, currency, gameID, env)
@@ -215,12 +215,12 @@ func (h *paymentsHarness) addSkuScoped(useAlt bool, id, productID, form string, 
 	h.tp.AddSkuScoped(id, productID, form, amountCents, currency, gameID, env)
 }
 
-// create 买家下单,返回订单 ID。
+// create places a buyer order and returns the order ID.
 func (h *paymentsHarness) create(t *testing.T, token, skuID string) string {
 	return h.createWithHeaders(t, token, skuID, nil)
 }
 
-// createWithHeaders 带自定义 scope 头下单,返回订单 ID。
+// createWithHeaders places an order with custom scope headers and returns the order ID.
 func (h *paymentsHarness) createWithHeaders(t *testing.T, token, skuID string, hdr map[string]string) string {
 	t.Helper()
 	code, body := h.do(t, token, http.MethodPost, "/v1/payments/orders", `{"skuId":"`+skuID+`"}`, hdr)
@@ -242,7 +242,7 @@ func (h *paymentsHarness) createWithHeaders(t *testing.T, token, skuID string, h
 	return out.Data.ID
 }
 
-// callback 渠道回调(签名按契约算法)。
+// callback is the channel callback (signed per the contract algorithm).
 func (h *paymentsHarness) callback(t *testing.T, orderID, paidAt string, secret string) (int, string) {
 	t.Helper()
 	body := `{"orderId":"` + orderID + `"`
@@ -254,7 +254,7 @@ func (h *paymentsHarness) callback(t *testing.T, orderID, paidAt string, secret 
 	return h.do(t, "", http.MethodPost, "/v1/payments/callback", body, hdr)
 }
 
-// getOrder 拉订单详情,返回 data 段。
+// getOrder fetches the order detail and returns the data section.
 func (h *paymentsHarness) getOrder(t *testing.T, token, orderID string) map[string]any {
 	t.Helper()
 	code, body := h.do(t, token, http.MethodGet, "/v1/payments/orders/"+orderID, "", nil)
@@ -270,7 +270,7 @@ func (h *paymentsHarness) getOrder(t *testing.T, token, orderID string) map[stri
 	return out.Data
 }
 
-// reconcile 管理面对账重发(两实现同语义)。
+// reconcile re-delivers via admin-plane reconciliation (same semantics for both implementations).
 func (h *paymentsHarness) reconcile(useAlt bool) (int, int) {
 	if useAlt {
 		return h.ap.Reconcile()
@@ -278,7 +278,7 @@ func (h *paymentsHarness) reconcile(useAlt bool) (int, int) {
 	return h.tp.Reconcile()
 }
 
-// closeOrder 管理面关单(两实现同语义)。
+// closeOrder closes the order via the admin plane (same semantics for both implementations).
 func (h *paymentsHarness) closeOrder(useAlt bool, orderID string) error {
 	if useAlt {
 		return h.ap.CloseOrder(orderID)
@@ -286,20 +286,20 @@ func (h *paymentsHarness) closeOrder(useAlt bool, orderID string) error {
 	return h.tp.CloseOrder(orderID)
 }
 
-// runPaymentsContract 支付契约链:认证 → 路由形状 → 价格表 → 下单(服务端定价/
-// 风控)→ 归属 404 → 回调签名 fail-closed → 状态机 → 幂等 → 断单对账 → 关单
-// → 推送事件 → 列表序。
+// runPaymentsContract is the payments contract chain: auth → route shape → price table → order creation (server pricing/
+// risk control) → ownership 404 → callback signature fail-closed → state machine → idempotency → broken-order reconciliation → close
+// → push events → list order.
 func runPaymentsContract(t *testing.T, h *paymentsHarness, useAlt bool) {
 	t.Helper()
 	token := h.login(t, "buyer_conc")
 	other := h.login(t, "other_conc")
 
-	// 匿名 → 401 COMMON_UNAUTHENTICATED(契约 payment.md)。
+	// anonymous → 401 COMMON_UNAUTHENTICATED (contract payment.md).
 	if code, body := h.do(t, "", http.MethodGet, "/v1/payments/orders", "", nil); code != http.StatusUnauthorized ||
 		!strings.Contains(body, "COMMON_UNAUTHENTICATED") {
 		t.Fatalf("anon = %d %s, want 401 COMMON_UNAUTHENTICATED", code, body)
 	}
-	// 路由形状:未知路径 → 404;callback 非 POST → 404。
+	// route shape: unknown path → 404; callback with a non-POST method → 404.
 	if code, _ := h.do(t, token, http.MethodGet, "/v1/payments/telemetry", "", nil); code != http.StatusNotFound {
 		t.Fatalf("unknown path = %d, want 404", code)
 	}
@@ -307,7 +307,7 @@ func runPaymentsContract(t *testing.T, h *paymentsHarness, useAlt bool) {
 		t.Fatalf("callback GET = %d, want 404", code)
 	}
 
-	// 价格表:登记后按登记序投影。
+	// price table: projected in registration order after registration.
 	h.addSku(useAlt, "sku_gem_60", "com.demo.gem60", "DIRECT_PURCHASE", 600, "CNY")
 	h.addSku(useAlt, "sku_pass", "com.demo.pass", "GAME_WALLET", 3000, "CNY")
 	code, body := h.do(t, token, http.MethodGet, "/v1/payments/skus", "", nil)
@@ -316,13 +316,13 @@ func runPaymentsContract(t *testing.T, h *paymentsHarness, useAlt bool) {
 		t.Fatalf("skus = %d %s", code, body)
 	}
 
-	// 未知 SKU → 404 PAYMENT_SKU_NOT_FOUND。
+	// unknown SKU → 404 PAYMENT_SKU_NOT_FOUND.
 	code, body = h.do(t, token, http.MethodPost, "/v1/payments/orders", `{"skuId":"sku_nope"}`, nil)
 	if code != http.StatusNotFound || !strings.Contains(body, "PAYMENT_SKU_NOT_FOUND") {
 		t.Fatalf("unknown sku = %d %s", code, body)
 	}
 
-	// 风控前置:3000 > 1000 → 403 PAYMENT_RISK_REJECTED,订单不落库。
+	// risk-control pre-check: 3000 > 1000 → 403 PAYMENT_RISK_REJECTED, the order is not persisted.
 	code, body = h.do(t, token, http.MethodPost, "/v1/payments/orders", `{"skuId":"sku_pass"}`, nil)
 	if code != http.StatusForbidden || !strings.Contains(body, "PAYMENT_RISK_REJECTED") {
 		t.Fatalf("risk reject = %d %s", code, body)
@@ -332,7 +332,7 @@ func runPaymentsContract(t *testing.T, h *paymentsHarness, useAlt bool) {
 		t.Fatalf("risk-rejected order must not exist: %d %s", code, body)
 	}
 
-	// 下单:服务端定价(请求体只有 skuId)+ payToken 只出现一次。
+	// order creation: server-priced (request body only skuId) + payToken appears exactly once.
 	oid := h.create(t, token, "sku_gem_60")
 	d := h.getOrder(t, token, oid)
 	if d["status"] != "CREATED" || d["payToken"] == "" || d["amountCents"].(float64) != 600 ||
@@ -340,7 +340,7 @@ func runPaymentsContract(t *testing.T, h *paymentsHarness, useAlt bool) {
 		t.Fatalf("create snapshot = %v", d)
 	}
 
-	// 归属:他人 404 不泄露;本人可见。
+	// ownership: another player gets 404 with no leak; the owner sees it.
 	if code, body = h.do(t, other, http.MethodGet, "/v1/payments/orders/"+oid, "", nil); code != http.StatusNotFound ||
 		!strings.Contains(body, "PAYMENT_ORDER_NOT_FOUND") {
 		t.Fatalf("other get = %d %s", code, body)
@@ -350,7 +350,7 @@ func runPaymentsContract(t *testing.T, h *paymentsHarness, useAlt bool) {
 		t.Fatalf("other list leaks order: %d %s", code, body)
 	}
 
-	// 回调签名 fail-closed:缺头/错密钥/篡改 body 一律 403,订单停 CREATED。
+	// callback signature fail-closed: missing header / wrong key / tampered body all 403, the order stays CREATED.
 	badBody := `{"orderId":"` + oid + `","paidAt":"2026-10-09T12:00:01Z"}`
 	for _, tc := range []struct {
 		name string
@@ -369,14 +369,14 @@ func runPaymentsContract(t *testing.T, h *paymentsHarness, useAlt bool) {
 			t.Fatalf("%s 后订单应停 CREATED: %v", tc.name, d)
 		}
 	}
-	// 未知订单回调 → 404 PAYMENT_ORDER_NOT_FOUND。
+	// callback for an unknown order → 404 PAYMENT_ORDER_NOT_FOUND.
 	code, body = h.do(t, "", http.MethodPost, "/v1/payments/callback",
 		`{"orderId":"order_nope"}`, map[string]string{"X-Payment-Signature": payConcSign(payConcSecret, `{"orderId":"order_nope"}`)})
 	if code != http.StatusNotFound || !strings.Contains(body, "PAYMENT_ORDER_NOT_FOUND") {
 		t.Fatalf("unknown order callback = %d %s", code, body)
 	}
 
-	// 签名回调(发货成功)→ DELIVERED;paidAt 取回调体;响应不含 payToken。
+	// signed callback (delivery succeeds) → DELIVERED; paidAt comes from the callback body; the response carries no payToken.
 	code, body = h.callback(t, oid, "2026-10-09T12:00:30Z", payConcSecret)
 	if code != http.StatusOK {
 		t.Fatalf("callback = %d %s", code, body)
@@ -394,19 +394,19 @@ func runPaymentsContract(t *testing.T, h *paymentsHarness, useAlt bool) {
 	if h.deliveries != 1 {
 		t.Fatalf("deliveries = %d, want 1", h.deliveries)
 	}
-	// 推送事件:paid + delivered 顺序,载荷只含 orderId。
+	// push events: paid + delivered in order, payload contains only orderId.
 	if len(h.events) != 2 || h.events[0] != `payment.paid|{"orderId":"`+oid+`"}` ||
 		h.events[1] != `payment.delivered|{"orderId":"`+oid+`"}` {
 		t.Fatalf("events = %v", h.events)
 	}
 
-	// 重复回调:幂等受理 200,不二次发货、不重发事件。
+	// duplicate callback: idempotent 200 acceptance, no second delivery, no re-pushed events.
 	code, body = h.callback(t, oid, "2026-10-09T12:00:30Z", payConcSecret)
 	if code != http.StatusOK || h.deliveries != 1 || len(h.events) != 2 {
 		t.Fatalf("replay = %d deliveries=%d events=%d", code, h.deliveries, len(h.events))
 	}
 
-	// 断单:发货失败停 PAID 不丢单;对账重发恢复;已恢复不再入对账。
+	// broken order: delivery failure stays PAID without being lost; reconciliation re-delivery recovers it; a recovered order no longer enters reconciliation.
 	*h.fail = true
 	oid2 := h.create(t, token, "sku_gem_60")
 	code, body = h.callback(t, oid2, "", payConcSecret)
@@ -433,7 +433,7 @@ func runPaymentsContract(t *testing.T, h *paymentsHarness, useAlt bool) {
 		t.Fatalf("second reconcile = (%d,%d)", attempted, delivered)
 	}
 
-	// 关单:CREATED → CLOSED;关单后回调幂等受理停 CLOSED;DELIVERED 不可关。
+	// close: CREATED → CLOSED; after closing, callbacks are accepted idempotently and stay CLOSED; DELIVERED cannot be closed.
 	oid3 := h.create(t, token, "sku_gem_60")
 	if err := h.closeOrder(useAlt, oid3); err != nil {
 		t.Fatalf("close: %v", err)
@@ -452,7 +452,7 @@ func runPaymentsContract(t *testing.T, h *paymentsHarness, useAlt bool) {
 		t.Fatalf("close delivered = %v", err)
 	}
 
-	// 列表:updatedAt 倒序;不下发 payToken。
+	// list: updatedAt descending; payToken is never handed out.
 	code, body = h.do(t, token, http.MethodGet, "/v1/payments/orders", "", nil)
 	if code != http.StatusOK {
 		t.Fatalf("list = %d %s", code, body)
@@ -478,7 +478,7 @@ func runPaymentsContract(t *testing.T, h *paymentsHarness, useAlt bool) {
 	}
 }
 
-// TestPaymentsContractConformance 两实现 × 同一契约,同一断言。
+// TestPaymentsContractConformance: two implementations × one contract, identical assertions.
 func TestPaymentsContractConformance(t *testing.T) {
 	for _, impl := range []struct {
 		name   string
@@ -493,14 +493,14 @@ func TestPaymentsContractConformance(t *testing.T) {
 	}
 }
 
-// runPaymentsAdmin 管理面契约链(v1.2):凭证 fail-closed → SKU 登记 → 全局检索
-// (筛选 + 分页)→ 管理详情 → 断单重发 → 退款/冲正(幂等 + 金额口径)。
-// 同一场景对两实现同断言(与玩家面 conformance 同构)。
+// runPaymentsAdmin is the admin-plane contract chain (v1.2): credentials fail-closed → SKU registration → global search
+// (filtering + pagination) → admin detail → broken-order re-delivery → refund/correction (idempotent + amount semantics).
+// The same scenarios are asserted identically against both implementations (isomorphic to the player-facing conformance).
 func runPaymentsAdmin(t *testing.T, h *paymentsHarness, useAlt bool) {
 	t.Helper()
 	token := h.login(t, "admin_buyer_conc")
 
-	// 凭证 fail-closed:缺凭证/错凭证一律 401,不泄露端点存在性以外的信息。
+	// credentials fail-closed: missing/wrong credentials all 401, leaking nothing beyond endpoint existence.
 	if code, body := h.doAdmin(t, "", http.MethodGet, "/v1/payments/admin/orders", ""); code != http.StatusUnauthorized ||
 		!strings.Contains(body, "COMMON_UNAUTHENTICATED") {
 		t.Fatalf("admin anon = %d %s, want 401", code, body)
@@ -509,12 +509,12 @@ func runPaymentsAdmin(t *testing.T, h *paymentsHarness, useAlt bool) {
 		t.Fatalf("admin wrong token = %d, want 401", code)
 	}
 
-	// 路由形状:管理面未知路径 → 404(凭证正确时)。
+	// route shape: unknown admin-plane path → 404 (with correct credentials).
 	if code, _ := h.doAdmin(t, payConcAdminToken, http.MethodGet, "/v1/payments/admin/telemetry", ""); code != http.StatusNotFound {
 		t.Fatalf("admin unknown path = %d, want 404", code)
 	}
 
-	// SKU 登记:合法 → 200 回 sku;玩家面随即可见;非法体 → 400。
+	// SKU registration: valid → 200 with the sku; visible on the player face right after; invalid body → 400.
 	code, body := h.doAdmin(t, payConcAdminToken, http.MethodPost, "/v1/payments/admin/skus",
 		`{"skuId":"sku_admin_gem","productId":"com.demo.gem","form":"DIRECT_PURCHASE","amountCents":888,"currency":"CNY"}`)
 	if code != http.StatusOK || !strings.Contains(body, `"amountCents":888`) {
@@ -529,25 +529,25 @@ func runPaymentsAdmin(t *testing.T, h *paymentsHarness, useAlt bool) {
 		t.Fatalf("player sees registered sku = %d %s", code, body)
 	}
 
-	// 下单 + 回调(DELIVERED)造全局检索素材。
+	// order + callback (DELIVERED) builds the material for the global search.
 	oid := h.create(t, token, "sku_admin_gem")
 	if code, body = h.callback(t, oid, "2026-10-09T12:00:30Z", payConcSecret); code != http.StatusOK {
 		t.Fatalf("admin callback = %d %s", code, body)
 	}
 
-	// 管理详情:DELIVERED + accountId + gameId,不下发 payToken。
+	// admin detail: DELIVERED + accountId + gameId, payToken is never handed out.
 	code, body = h.doAdmin(t, payConcAdminToken, http.MethodGet, "/v1/payments/admin/orders/"+oid, "")
 	if code != http.StatusOK || !strings.Contains(body, `"status":"DELIVERED"`) ||
 		!strings.Contains(body, `"gameId":"game_demo"`) || !strings.Contains(body, `"accountId":"acc_`) ||
 		strings.Contains(body, "payToken") {
 		t.Fatalf("admin get order = %d %s", code, body)
 	}
-	// 未知订单管理详情 → 404。
+	// admin detail for an unknown order → 404.
 	if code, _ = h.doAdmin(t, payConcAdminToken, http.MethodGet, "/v1/payments/admin/orders/order_nope", ""); code != http.StatusNotFound {
 		t.Fatalf("admin get missing = %d, want 404", code)
 	}
 
-	// 全局检索:gameId 筛选命中、accountId 筛选命中、status=CREATED 空、无筛选含订单。
+	// global search: gameId filter hits, accountId filter hits, status=CREATED is empty, no filter includes the order.
 	code, body = h.doAdmin(t, payConcAdminToken, http.MethodGet, "/v1/payments/admin/orders?gameId=game_demo", "")
 	if code != http.StatusOK || !strings.Contains(body, oid) {
 		t.Fatalf("admin list by game = %d %s", code, body)
@@ -561,7 +561,7 @@ func runPaymentsAdmin(t *testing.T, h *paymentsHarness, useAlt bool) {
 		t.Fatalf("admin list by account=nobody = %d %s", code, body)
 	}
 
-	// 断单重发:停 PAID(发货失败)→ 重发成功 → DELIVERED;DELIVERED 再重发 → 409。
+	// broken-order re-delivery: stuck at PAID (delivery failed) → re-delivery succeeds → DELIVERED; re-delivering DELIVERED again → 409.
 	*h.fail = true
 	oid2 := h.create(t, token, "sku_admin_gem")
 	if code, body = h.callback(t, oid2, "", payConcSecret); code != http.StatusOK {
@@ -578,8 +578,8 @@ func runPaymentsAdmin(t *testing.T, h *paymentsHarness, useAlt bool) {
 		t.Fatalf("admin redeliver delivered = %d %s, want 409", code, body)
 	}
 
-	// 退款:REFUND 全额 → 登记;重复同动作幂等返回既有;金额超实付 → 400;
-	// 未付款订单(CREATED)→ 409。
+	// refund: REFUND for the full amount → registered; a repeated identical action is idempotent and returns the existing one; an amount over paid → 400;
+	// an unpaid order (CREATED) → 409.
 	code, body = h.doAdmin(t, payConcAdminToken, http.MethodPost, "/v1/payments/admin/orders/"+oid+"/refund",
 		`{"action":"REFUND","amountCents":888,"reason":"test refund"}`)
 	if code != http.StatusOK || !strings.Contains(body, `"action":"REFUND"`) ||
@@ -590,7 +590,7 @@ func runPaymentsAdmin(t *testing.T, h *paymentsHarness, useAlt bool) {
 		`{"action":"REFUND","amountCents":888,"reason":"again"}`); code != http.StatusOK {
 		t.Fatalf("admin refund idempotent = %d %s", code, body)
 	}
-	// 金额超实付用未登记动作(CORRECTION)触发 → 400(REFUND 已被幂等路径接管)。
+	// the amount-over-paid case is triggered via the unregistered action (CORRECTION) → 400 (REFUND is already taken by the idempotent path).
 	if code, body = h.doAdmin(t, payConcAdminToken, http.MethodPost, "/v1/payments/admin/orders/"+oid+"/refund",
 		`{"action":"CORRECTION","amountCents":9999,"reason":"over"}`); code != http.StatusBadRequest {
 		t.Fatalf("admin refund over = %d %s, want 400", code, body)
@@ -600,7 +600,7 @@ func runPaymentsAdmin(t *testing.T, h *paymentsHarness, useAlt bool) {
 		!strings.Contains(body, `"action":"CORRECTION"`) {
 		t.Fatalf("admin correction = %d %s", code, body)
 	}
-	oid3 := h.create(t, token, "sku_admin_gem") // 未付款 CREATED
+	oid3 := h.create(t, token, "sku_admin_gem") // unpaid CREATED
 	if code, body = h.doAdmin(t, payConcAdminToken, http.MethodPost, "/v1/payments/admin/orders/"+oid3+"/refund",
 		`{"action":"REFUND","amountCents":1,"reason":"nope"}`); code != http.StatusConflict ||
 		!strings.Contains(body, "PAYMENT_ORDER_STATE") {
@@ -608,7 +608,7 @@ func runPaymentsAdmin(t *testing.T, h *paymentsHarness, useAlt bool) {
 	}
 }
 
-// TestPaymentsAdminConformance 管理面 v1.2:两实现 × 同一管理契约,同一断言。
+// TestPaymentsAdminConformance is admin-plane v1.2: two implementations × one admin contract, identical assertions.
 func TestPaymentsAdminConformance(t *testing.T) {
 	for _, impl := range []struct {
 		name   string
@@ -623,7 +623,7 @@ func TestPaymentsAdminConformance(t *testing.T) {
 	}
 }
 
-// TestPaymentsAdminFailClosed 管理凭证未配置 = 管理端点一律 401(不裸奔)。
+// TestPaymentsAdminFailClosed: admin credentials unconfigured = admin endpoints always 401 (no exposed surface).
 func TestPaymentsAdminFailClosed(t *testing.T) {
 	for _, impl := range []struct {
 		name   string
@@ -642,9 +642,9 @@ func TestPaymentsAdminFailClosed(t *testing.T) {
 	}
 }
 
-// TestPaymentsSkuScopeIsolation v1.3:全局 SKU 跨 scope 可见可购(历史零变化);
-// scoped SKU 只在登记 (gameID,env) 可见可购;跨 scope 列表隐身 + 下单 404。
-// 两实现同 wire 场景同断言。
+// TestPaymentsSkuScopeIsolation v1.3: global SKUs are visible and purchasable across scopes (zero history change);
+// scoped SKUs are visible and purchasable only in the registered (gameID, env); hidden from cross-scope lists + order creation 404.
+// Both implementations share the same wire scenarios and assertions.
 func TestPaymentsSkuScopeIsolation(t *testing.T) {
 	for _, impl := range []struct {
 		name   string
@@ -664,7 +664,7 @@ func TestPaymentsSkuScopeIsolation(t *testing.T) {
 			otherToken := h.loginWithHeaders(t, "scope_buyer_other", hdrOther)
 			hdrDev := map[string]string{"X-Courier-Game-Id": "game_demo", "X-Courier-Env": "dev"}
 			devToken := h.loginWithHeaders(t, "scope_buyer_dev", hdrDev)
-			// 正确 scope:三类 SKU 全部可见,global 与 scoped 均可下单。
+			// correct scope: all three SKU kinds visible; both global and scoped can be ordered.
 			code, body := h.do(t, token, http.MethodGet, "/v1/payments/skus", "", nil)
 			if code != http.StatusOK || !strings.Contains(body, `"id":"sku_global"`) ||
 				!strings.Contains(body, `"id":"sku_scoped"`) || !strings.Contains(body, `"id":"sku_game_wide"`) {
@@ -673,7 +673,7 @@ func TestPaymentsSkuScopeIsolation(t *testing.T) {
 			h.create(t, token, "sku_global")
 			h.create(t, token, "sku_scoped")
 
-			// 跨 scope:scoped SKU 隐身,global 仍在(历史行为零变化),下单 scoped = 404。
+			// cross scope: the scoped SKU is hidden, global remains (zero historical behaviour change), ordering scoped = 404.
 			hdr := hdrOther
 			code, body = h.do(t, otherToken, http.MethodGet, "/v1/payments/skus", "", hdr)
 			if code != http.StatusOK || strings.Contains(body, `"id":"sku_scoped"`) ||
@@ -685,7 +685,7 @@ func TestPaymentsSkuScopeIsolation(t *testing.T) {
 				t.Fatalf("cross-game order = %d %s, want 404 sku not found", code, body)
 			}
 
-			// 同 game 异 env:env 精确 scoped SKU 隐身;game 全域 SKU 仍可见可购。
+			// same game, different env: the env-exact scoped SKU is hidden; the game-wide SKU stays visible and purchasable.
 			hdr = hdrDev
 			code, body = h.do(t, devToken, http.MethodGet, "/v1/payments/skus", "", hdr)
 			if code != http.StatusOK || strings.Contains(body, `"id":"sku_scoped"`) ||
@@ -694,7 +694,7 @@ func TestPaymentsSkuScopeIsolation(t *testing.T) {
 			}
 			h.createWithHeaders(t, devToken, "sku_game_wide", hdr)
 
-			// 管理面登记带 scope:只给 env 不给 gameId → 400(防误登记为全局)。
+			// scoped admin-plane registration: env without gameId → 400 (guards against accidentally registering as global).
 			code, body = h.doAdmin(t, payConcAdminToken, http.MethodPost, "/v1/payments/admin/skus",
 				`{"skuId":"sku_env_only","productId":"com.demo.bad","form":"DIRECT_PURCHASE","amountCents":100,"currency":"CNY","env":"prod"}`)
 			if code != http.StatusBadRequest {

@@ -1,7 +1,7 @@
-# 契约测试:Godot 端错误枚举/信封 key 与 fixture 对齐断言。
-# 运行(装 Godot 4 后,从仓库根):
+# Contract tests: assertions that the Godot-side error enum / envelope keys align with the fixture.
+# Run (with Godot 4 installed, from the repo root):
 #   godot --headless --path sdks/godot --script tests/test_contract.gd
-# 本机无 Godot 二进制时由 tools/contractgen 保证 fixture↔生成物一致。
+# When no Godot binary is available locally, tools/contractgen guarantees fixture <-> generated-artifact consistency.
 extends SceneTree
 
 const Errors := preload("res://contract/errors.gd")
@@ -23,7 +23,7 @@ func _run() -> int:
 	var data: Dictionary = JSON.parse_string(f.get_as_text())
 	var codes: Array = data["codes"]
 
-	# 每个冻结码都有 spec,且 http/retryable 与 fixture 一致。
+	# Every frozen code has a spec, and http/retryable match the fixture.
 	for c in codes:
 		var spec: Dictionary = Errors.spec_of(c["code"])
 		if spec.is_empty():
@@ -34,17 +34,17 @@ func _run() -> int:
 			print("FAIL: 映射不一致 " + str(c["code"]))
 			failed += 1
 
-	# 域前缀数量一致。
+	# Domain prefix count matches.
 	if Errors.PREFIXES.size() != data["prefixes"].size():
 		print("FAIL: 域前缀数量不一致")
 		failed += 1
 
-	# 未知 wire code 容忍(返回空)。
+	# Unknown wire codes are tolerated (returns empty).
 	if Errors.name_of("NOT_A_CODE") != "":
 		print("FAIL: 未知码应返回空串")
 		failed += 1
 
-	# 信封 wire key(primitives.md Frozen v1)。
+	# Envelope wire keys (primitives.md Frozen v1).
 	if Envelope.KEY_DATA != "data" or Envelope.KEY_ERROR != "error" \
 			or Envelope.KEY_TRACE_ID != "traceId" or Envelope.KEY_NEXT_CURSOR != "nextCursor":
 		print("FAIL: 信封 key 漂移")

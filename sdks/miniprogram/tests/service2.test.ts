@@ -1,5 +1,5 @@
-// M3/M4/M5 服务域测试(零依赖,node:test):app/config/branding/player/assistant/
-// payment/realname(含 consent v1.1)的 wire 形状、501 降级语义、typed 错误、缓存判据。
+// M3/M4/M5 service-domain tests (zero dependencies, node:test): app/config/branding/player/assistant/
+// payment/realname (incl. consent v1.1): wire shapes, 501 degradation semantics, typed errors, cache criteria.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CourierClient } from "../src/core/courierClient.ts";
@@ -40,7 +40,7 @@ const disabled = JSON.stringify({
   error: { code: "COMMON_CAPABILITY_DISABLED", message: "not configured", retryable: false },
 });
 
-// ---- App 域(匿名可,501 → null) ----
+// ---- app domain (anonymous allowed, 501 -> null) ----
 
 test("app:三端点匿名(无 Bearer),501 → null(跳过检查直接登录)", async () => {
   const transport = new FakeTransport();
@@ -51,13 +51,13 @@ test("app:三端点匿名(无 Bearer),501 → null(跳过检查直接登录)", a
   }));
   const version = await svc.app.checkUpdateAsync("1.1.0", "android");
 
-  assert.ok(!("Authorization" in transport.requests[1].headers)); // 匿名
+  assert.ok(!("Authorization" in transport.requests[1].headers)); // anonymous
   assert.equal(transport.requests[1].url,
     "https://api.example.com/v1/app/version?appVersion=1.1.0&platform=android");
   assert.equal(version?.forceUpdate, false);
 
   transport.enqueue(501, disabled);
-  transport.enqueue(501, disabled); // 每端点一份(非 retryable,单次)
+  transport.enqueue(501, disabled); // one per endpoint (non-retryable, a single attempt)
   assert.equal(await svc.app.checkMaintenanceAsync(), null);
   assert.equal(await svc.app.getEnvironmentAsync(), null);
 });
@@ -81,11 +81,11 @@ test("app/config/assistant:无参版本查询(空 query 不带 ?);region 维度;
   transport.enqueue(200, JSON.stringify({
     data: { latestVersion: "1.2.0", minVersion: "1.0.0", updateUrl: "https://dl", forceUpdate: false },
   }));
-  await svc.app.checkUpdateAsync(); // 缺省维度:不判定,不带 query
+  await svc.app.checkUpdateAsync(); // no dimensions given: no check, no query carried
   assert.equal(transport.requests[1].url, "https://api.example.com/v1/app/version");
 
   transport.enqueue(200, JSON.stringify({ data: { configVersion: 3, items: { shop_banner: "v" } } }));
-  const snapshot = await svc.config.fetchAsync("ios", "2.0.0", "cn"); // region 维度参与过滤
+  const snapshot = await svc.config.fetchAsync("ios", "2.0.0", "cn"); // the region dimension joins the filter
   assert.equal(transport.requests[2].url,
     "https://api.example.com/v1/app/config?platform=ios&appVersion=2.0.0&region=cn");
   assert.equal(snapshot.configVersion, 3);
@@ -94,16 +94,16 @@ test("app/config/assistant:无参版本查询(空 query 不带 ?);region 维度;
     error: { code: "COMMON_INVALID_ARGUMENT", message: "text too long", retryable: false },
   }));
   const e = await svc.assistant.queryAsync("x".repeat(501)).catch((x) => x);
-  assert.equal(e.code, "CommonInvalidArgument"); // 参数错非降级:照常抛给调用方
+  assert.equal(e.code, "CommonInvalidArgument"); // an argument error is not degradable: thrown to the caller as usual
 });
 
-// ---- Config 域(缓存 + 重拉判据 + 501 → 空结果) ----
+// ---- config domain (cache + refetch criteria + 501 -> empty result) ----
 
 test("config:拉取缓存;needsRefetch 判据;501 → v0 空 items(用内建默认值)", async () => {
   const transport = new FakeTransport();
   const svc = await newServices(transport);
 
-  assert.equal(svc.config.needsRefetch(7), true); // 从未拉到 → 一律重拉
+  assert.equal(svc.config.needsRefetch(7), true); // never fetched -> always refetch
   transport.enqueue(200, JSON.stringify({
     data: { configVersion: 7, items: { shop_banner: "https://cdn/x.png", limit: 3 } },
   }));
@@ -117,16 +117,16 @@ test("config:拉取缓存;needsRefetch 判据;501 → v0 空 items(用内建默�
   assert.equal(svc.config.get<number>("limit"), 3);
   assert.equal(svc.config.get("missing"), undefined);
 
-  assert.equal(svc.config.needsRefetch(7), false); // 相同 version 忽略
+  assert.equal(svc.config.needsRefetch(7), false); // the same version: ignored
   assert.equal(svc.config.needsRefetch(8), true);
 
   transport.enqueue(501, disabled);
   const empty = await svc.config.fetchAsync();
-  assert.deepEqual(empty, { configVersion: 0, items: {} }); // 不进报错路径
-  assert.equal(svc.config.cachedConfig?.configVersion, 7); // 失败沿用缓存
+  assert.deepEqual(empty, { configVersion: 0, items: {} }); // does not enter the error path
+  assert.equal(svc.config.cachedConfig?.configVersion, 7); // on failure the cache stays in use
 });
 
-// ---- Branding 域(匿名,501 → null,version 判据) ----
+// ---- branding domain (anonymous, 501 -> null, version criteria) ----
 
 test("branding:匿名拉取透传业务字段;501 → null;needsRefetch 判据", async () => {
   const transport = new FakeTransport();
@@ -140,7 +140,7 @@ test("branding:匿名拉取透传业务字段;501 → null;needsRefetch 判据",
 
   assert.ok(!("Authorization" in transport.requests[1].headers));
   assert.equal(dto?.version, 3);
-  assert.equal(dto?.companyName, "Demo"); // 业务字段透传,SDK 零解释
+  assert.equal(dto?.companyName, "Demo"); // business fields passed through; the SDK interprets nothing
   assert.equal(svc.branding.needsRefetch(3), false);
   assert.equal(svc.branding.needsRefetch(4), true);
 
@@ -148,7 +148,7 @@ test("branding:匿名拉取透传业务字段;501 → null;needsRefetch 判据",
   assert.equal(await svc.branding.fetchAsync(), null);
 });
 
-// ---- Player 域 ----
+// ---- player domain ----
 
 test("player:档案懒建解析;PATCH undefined 键不下发;501 → null", async () => {
   const transport = new FakeTransport();
@@ -159,7 +159,7 @@ test("player:档案懒建解析;PATCH undefined 键不下发;501 → null", asyn
 
   const profile = await svc.player.getProfileAsync();
   assert.equal(profile?.displayName, "Player");
-  assert.ok(!("avatarUrl" in (profile as object))); // 可选字段缺省
+  assert.ok(!("avatarUrl" in (profile as object))); // optional field absent
 
   transport.enqueue(200, JSON.stringify({
     data: { displayName: "新名字", avatarUrl: "https://cdn/a.png", createdAt: "t1", updatedAt: "t2" },
@@ -173,7 +173,7 @@ test("player:档案懒建解析;PATCH undefined 键不下发;501 → null", asyn
   assert.equal(await svc.player.listCharactersAsync(), null);
 });
 
-// ---- Assistant 域 ----
+// ---- assistant domain ----
 
 test("assistant:命中原样快照;未命中非错误;501 → null", async () => {
   const transport = new FakeTransport();
@@ -191,19 +191,19 @@ test("assistant:命中原样快照;未命中非错误;501 → null", async () =>
   assert.equal(transport.requests[1].url, "https://api.example.com/v1/assistant/query");
   assert.deepEqual(JSON.parse(transport.requests[1].jsonBody ?? "{}"), { text: "账号怎么找回" });
   assert.equal(hit?.matched, true);
-  assert.equal(hit?.answer?.question, "怎么找回账号"); // 原样快照
+  assert.equal(hit?.answer?.question, "怎么找回账号"); // a verbatim snapshot
 
   transport.enqueue(200, JSON.stringify({ data: { matched: false, suggestTransfer: true } }));
   const miss = await svc.assistant.queryAsync("如何下载游戏");
   assert.equal(miss?.matched, false);
-  assert.equal(miss?.suggestTransfer, true); // UI 据此转人工
+  assert.equal(miss?.suggestTransfer, true); // the UI uses this to steer to a human agent
   assert.equal(miss?.answer, undefined);
 
   transport.enqueue(501, disabled);
   assert.equal(await svc.assistant.queryAsync("q"), null);
 });
 
-// ---- Payment 域 ----
+// ---- payment domain ----
 
 test("payment:下单只发 skuId(服务端定价红线);payToken 仅下单响应;轮询详情", async () => {
   const transport = new FakeTransport();
@@ -234,7 +234,7 @@ test("payment:下单只发 skuId(服务端定价红线);payToken 仅下单响应
   }));
   const detail = await svc.payments.getOrderAsync("order_1");
   assert.equal(detail?.status, "DELIVERED");
-  assert.ok(!("payToken" in (detail as object))); // 详情不下发 payToken
+  assert.ok(!("payToken" in (detail as object))); // the detail response never carries payToken
 });
 
 test("payment:他人订单 typed PAYMENT_ORDER_NOT_FOUND;501 → null(隐藏商城)", async () => {
@@ -246,13 +246,13 @@ test("payment:他人订单 typed PAYMENT_ORDER_NOT_FOUND;501 → null(隐藏商�
 
   const e = await svc.payments.getOrderAsync("order_other").catch((x) => x);
   assert.equal(e.code, "PaymentOrderNotFound");
-  assert.equal(transport.requests.length, 2); // 不重试
+  assert.equal(transport.requests.length, 2); // no retry
 
   transport.enqueue(501, disabled);
   assert.equal(await svc.payments.getSkusAsync(), null);
 });
 
-// ---- RealName 域 ----
+// ---- real-name domain ----
 
 test("realname:提交 wire(字段只在传输链);curfew;charge-check;501 → null", async () => {
   const transport = new FakeTransport();
@@ -281,14 +281,14 @@ test("realname:提交 wire(字段只在传输链);curfew;charge-check;501 → nu
   assert.equal(charge?.allowed, true);
 
   transport.enqueue(501, disabled);
-  assert.equal(await svc.realname.statusAsync(), null); // 隐藏实名 UI
+  assert.equal(await svc.realname.statusAsync(), null); // hide the real-name UI
 });
 
 test("realname.consent:declare wire(出生日期只在传输链);status;VPC 幂等;501 → null", async () => {
   const transport = new FakeTransport();
   const svc = await newServices(transport);
 
-  // 申报即判定:响应 data = 同意状态(六态原样下发,SDK 不推断)。
+  // declaring is judging: the response data = the consent state (all six states sent verbatim; the SDK infers nothing).
   transport.enqueue(200, JSON.stringify({ data: { state: "PENDING_PARENT", declaredAt: "t1" } }));
   const declared = await svc.realname.consent.declareAgeAsync("2015-06-20");
   assert.equal(transport.requests[1].method, "POST");
@@ -305,7 +305,7 @@ test("realname.consent:declare wire(出生日期只在传输链);status;VPC 幂�
   assert.equal(status?.state, "GRANTED");
   assert.equal(status?.grantedAt, "t2");
 
-  // VPC 请求:空体;回执 requestId + requestExpiresAt(PENDING_PARENT 期间幂等)。
+  // the VPC request: an empty body; the receipt carries requestId + requestExpiresAt (idempotent while PENDING_PARENT).
   transport.enqueue(200, JSON.stringify({
     data: { requestId: "req_1", requestExpiresAt: "exp" },
   }));
@@ -316,11 +316,11 @@ test("realname.consent:declare wire(出生日期只在传输链);status;VPC 幂�
   assert.equal(vpc?.requestId, "req_1");
   assert.equal(vpc?.requestExpiresAt, "exp");
 
-  // 501 → null(隐藏年龄门 UI,不进报错路径)。
+  // 501 -> null (hide the age-gate UI, never entering the error path).
   transport.enqueue(501, disabled);
   assert.equal(await svc.realname.consent.statusAsync(), null);
 
-  // 非降级错误照常抛(不吞,同实名域 v1)。
+  // non-degradable errors are thrown as usual (not swallowed, same as the real-name domain in v1).
   transport.enqueue(400, JSON.stringify({
     error: { code: "COMMON_INVALID_ARGUMENT", message: "bad birthDate", retryable: false },
   }));
@@ -328,7 +328,7 @@ test("realname.consent:declare wire(出生日期只在传输链);status;VPC 幂�
   assert.equal(e.wire, "COMMON_INVALID_ARGUMENT");
 });
 
-// ---- 补口:分页 cursor / 角色绑定与订单列表 / 访问器 / 非降级错误照常抛 ----
+// ---- extra coverage: pagination cursor / character binding and order listing / accessors / non-degradable errors rethrown ----
 
 test("support:listTicketsAsync 组装 limit 与 cursor(URL 编码)", async () => {
   const transport = new FakeTransport();
@@ -359,13 +359,13 @@ test("player:bindCharacterAsync wire 形状;501 → null;非降级照常抛", as
   assert.equal(bound?.playerId, "player_1");
 
   transport.enqueue(501, disabled);
-  assert.equal(await svc.player.bindCharacterAsync("player_1"), null); // 隐藏角色绑定入口
+  assert.equal(await svc.player.bindCharacterAsync("player_1"), null); // hide the character-binding entry
 
   transport.enqueue(403, JSON.stringify({
     error: { code: "COMMON_PERMISSION_DENIED", message: "denied", retryable: false },
   }));
   const e = await svc.player.bindCharacterAsync("player_1").catch((x) => x);
-  assert.equal(e.wire, "COMMON_PERMISSION_DENIED"); // 非降级错误不吞
+  assert.equal(e.wire, "COMMON_PERMISSION_DENIED"); // a non-degradable error is not swallowed
 });
 
 test("payments:listOrdersAsync GET 列表;501 → null", async () => {
@@ -385,7 +385,7 @@ test("payments:listOrdersAsync GET 列表;501 → null", async () => {
 test("branding:cachedBranding 访问器(null → 值);非降级照常抛", async () => {
   const transport = new FakeTransport();
   const svc = await newServices(transport);
-  assert.equal(svc.branding.cachedBranding, null); // 从未拉到
+  assert.equal(svc.branding.cachedBranding, null); // never fetched
 
   transport.enqueue(200, JSON.stringify({ data: { version: 3, companyName: "Demo" } }));
   await svc.branding.fetchAsync();

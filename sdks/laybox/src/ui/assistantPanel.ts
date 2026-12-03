@@ -1,7 +1,7 @@
-// UI 包小助手面板(M4,契约 assistant.md「客户端要求」;unity AssistantPanel 同构)。
-// 问答流:提问 → 命中渲染答案原样快照;未命中(非错误)→ 转人工引导:
-// 一键经 support 域提单(标题带 [助手] 前缀,截 120),后续坐席回复走客服面板链路。
-// 能力未接(501→null)→ onError 出口,UI 隐藏入口。
+// UI package assistant panel (M4, assistant.md contract "client requirements"; isomorphic with the unity AssistantPanel).
+// Q&A flow: ask -> on hit, render the answer verbatim as a snapshot; on miss (not an error) -> guide to human transfer:
+// one click files a ticket via the support domain (title prefixed with the assistant tag, truncated to 120); subsequent agent replies go through the customer-service-panel path.
+// Capability not wired (501 -> null) -> onError outlet, UI hides the entry.
 import type { AssistantQueryDto } from "../service/assistantService.ts";
 import type { CourierServices } from "../service/courierServices.ts";
 import { tryGetString } from "./brandingCatalog.ts";
@@ -10,11 +10,11 @@ import { wireOf } from "./announcementPanel.ts";
 export const AssistantPanelDefaultTitle = "助手";
 
 export class AssistantPanel {
-  /** 渲染出口:命中时答案条目;未命中时 suggestTransfer=true。 */
+  /** Render outlet: the answer entry on a hit; suggestTransfer=true on a miss. */
   onAnswerRendered: ((result: AssistantQueryDto) => void) | null = null;
-  /** 转人工完成:新工单 ID(游戏侧可跳转客服面板)。 */
+  /** Human transfer completed: the new ticket ID (the game side may jump to the customer service panel). */
   onTicketCreated: ((ticketId: string) => void) | null = null;
-  /** 错误出口:typed wire code + 能力未接(COMMON_CAPABILITY_DISABLED)。 */
+  /** Error outlet: typed wire code + capability not wired (COMMON_CAPABILITY_DISABLED). */
   onError: ((wireCode: string) => void) | null = null;
 
   brandTitle = AssistantPanelDefaultTitle;
@@ -25,13 +25,13 @@ export class AssistantPanel {
     this.services = services;
   }
 
-  /** 品牌兜底链标题:远端 productName → 宿主 brandTitle → 内置默认。 */
+  /** Brand fallback-chain title: remote productName -> host brandTitle -> built-in default. */
   resolveTitle(): string {
     const remote = tryGetString("productName");
     return remote != null && remote !== "" ? remote : this.brandTitle;
   }
 
-  /** 提问。未命中不进错误路径:渲染 suggestTransfer=true 的结果(契约「未命中不是错误」)。 */
+  /** Ask a question. A miss does not enter the error path: render the result with suggestTransfer=true (contract: "a miss is not an error"). */
   async askAsync(text: string): Promise<void> {
     if (this.services == null) {
       return;
@@ -39,7 +39,7 @@ export class AssistantPanel {
     try {
       const result = await this.services.assistant.queryAsync(text);
       if (result == null) {
-        this.onError?.("COMMON_CAPABILITY_DISABLED"); // 契约:隐藏入口
+        this.onError?.("COMMON_CAPABILITY_DISABLED"); // contract: hide the entry
         return;
       }
       this.onAnswerRendered?.(result);
@@ -48,8 +48,8 @@ export class AssistantPanel {
     }
   }
 
-  /** 一键转人工(未命中后调用):经 support 域提单,把玩家问题带进工单。
-   *  提单成功后坐席侧照常回复,实时感知复用客服面板链路。 */
+  /** One-click transfer to a human (call after a miss): files a ticket via the support domain, carrying the player question into it.
+   *  Once the ticket is filed, agents reply as usual; real-time notification reuses the customer-service-panel path. */
   async transferToHumanAsync(question: string): Promise<void> {
     if (this.services == null) {
       return;
@@ -66,7 +66,7 @@ export class AssistantPanel {
   }
 }
 
-/// 工单标题上限 120 字符(契约 support.md title 长度)。
+/// Ticket title is capped at 120 characters (support.md contract title length).
 function truncate(s: string, max: number): string {
   return s.length <= max ? s : s.slice(0, max);
 }

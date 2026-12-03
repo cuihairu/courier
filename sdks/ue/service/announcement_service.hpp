@@ -1,5 +1,5 @@
-// L2 Service:公告域客户端(契约 announcement.md:玩家侧只读投影)。
-// 列表/详情经 ApiClient(scope 头、Bearer、信封、重试全部归 L2)。
+// L2 Service: announcement domain client (contract announcement.md: a player-side read-only projection).
+// List/detail go through ApiClient (scope headers, Bearer, envelope and retry all belong to L2).
 #ifndef COURIER_SERVICE_ANNOUNCEMENT_SERVICE_HPP
 #define COURIER_SERVICE_ANNOUNCEMENT_SERVICE_HPP
 
@@ -11,17 +11,17 @@ namespace courier {
 
 class AnnouncementService {
 public:
-    /// default_language:接入方传入 CourierConfig.language(F76);配置缺省 = 不附带。
+    /// default_language: the integrator passes CourierConfig.language (F76); unset in config = not attached.
     explicit AnnouncementService(ApiClient* api, std::string default_language = std::string())
         : api_(api), default_language_(std::move(default_language)) {}
 
-    /// 可见公告列表(分页;limit 默认 20 最大 100,游标回传 nextCursor)。
+    /// Visible announcement list (paged; limit defaults to 20 with a maximum of 100, the cursor returns nextCursor).
     ServiceOutcome<Page<AnnouncementDto>> list(int limit, const std::string& cursor = "") {
         return list(limit, cursor, AnnouncementQuery{});
     }
 
-    /// 可见公告列表(v1.1 定向):query 缺省维度不过滤;详情被过滤出局
-    /// → typed ANNOUNCEMENT_NOT_FOUND。
+    /// Visible announcement list (v1.1 targeting): an absent query dimension does not filter; a detail filtered out
+    /// → typed ANNOUNCEMENT_NOT_FOUND.
     ServiceOutcome<Page<AnnouncementDto>> list(int limit, const std::string& cursor,
                                                const AnnouncementQuery& query) {
         std::string path = "/v1/announcements?limit=" + std::to_string(limit);
@@ -32,8 +32,8 @@ public:
         append_dim(path, "appVersion", query.appVersion);
         append_dim(path, "region", query.region);
         append_dim(path, "language", query.language);
-        // F76 多语内容:配置 locale 自动附带 language(仅列表);显式 query.language 覆写,
-        // 配置缺省不附带(与 v1 行为一致)。行内 language 元数据不参与匹配。
+        // F76 multi-language content: the configured locale auto-attaches language (list only); an explicit query.language overrides,
+        // and an unset config attaches nothing (consistent with the v1 behavior). The row's language metadata does not take part in matching.
         if ((!query.language.has_value() || query.language->empty()) && !default_language_.empty()) {
             path += "&language=" + url_encode(default_language_);
         }
@@ -48,7 +48,7 @@ public:
         return result;
     }
 
-    /// 公告详情;不可见/不存在 → typed ANNOUNCEMENT_NOT_FOUND(404,不重试)。
+    /// Announcement detail; invisible/absent → typed ANNOUNCEMENT_NOT_FOUND (404, not retried).
     ServiceOutcome<AnnouncementDto> get(const std::string& id) {
         RequestOutcome out =
             api_->request("GET", "/v1/announcements/" + url_encode(id), nullptr, true);

@@ -1,6 +1,6 @@
-// telleralt 管理面单测(v1.2):凭证 fail-closed、SKU 登记校验、检索/详情分支、
-// 断单重发守卫、退款金额口径与幂等、游标编解码。wire 行为一致性由 e2e
-// conformance 对两实现同断言承载,此处补包内可直达的分支臂。
+// telleralt admin-face unit tests (v1.2): credential fail-closed, SKU registration validation, search/detail branches,
+// redelivery guard, refund amount semantics and idempotency, cursor codec. wire behavior consistency is carried by the e2e
+// conformance suite asserting both implementations identically; this file adds the branch arms reachable in-package.
 package telleralt
 
 import (
@@ -116,8 +116,8 @@ func TestAdminCursorRoundtrip(t *testing.T) {
 	}
 }
 
-// TestAdminStateSurvivesRestart v1.2 新增字段随 F77 全量快照跨重启保留:
-// GameID scope 快照 + 退款登记事实;旧快照(无新字段)回放缺省空,不误造数据。
+// TestAdminStateSurvivesRestart v1.2's new fields survive restarts inside the F77 full snapshot:
+// GameID scope snapshot + refund registration facts; old snapshots (without the new fields) replay as empty by default and never fabricate data.
 func TestAdminStateSurvivesRestart(t *testing.T) {
 	stateFile := filepath.Join(t.TempDir(), "orders.json")
 	p1 := fixedStateHarness(t, stateFile)

@@ -1,4 +1,4 @@
-// scribe 单元测试:条件投影、灰度稳定性、发布校验、版本门槛、维护/环境端点。
+// scribe unit tests: condition projection, canary stability, publish validation, version gate, maintenance/environment endpoints.
 package scribe
 
 import (
@@ -16,7 +16,7 @@ import (
 	"github.com/cuihairu/courier/gateway/scope"
 )
 
-// withAccount 测试用认证中间件:注入固定身份(替代 auth.RequireAuth)。
+// withAccount test auth middleware: injects a fixed identity (a stand-in for auth.RequireAuth).
 func withAccount(accountID string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -26,7 +26,7 @@ func withAccount(accountID string) func(http.Handler) http.Handler {
 	}
 }
 
-// call 直打 Provider(不经网关链;身份经注入的认证中间件带上)。
+// call hits the provider directly (bypassing the gateway chain; identity is carried by the injected auth middleware).
 func call(t *testing.T, p *AppProvider, method, path, query string) *httptest.ResponseRecorder {
 	t.Helper()
 	req, err := http.NewRequest(method, path+query, nil)
@@ -102,21 +102,21 @@ func TestConfigProjectionConditions(t *testing.T) {
 		return got.Items
 	}
 
-	// 缺省维度不参与过滤:不带任何参数 → 全量(所有条件被跳过)。
+	// Default dimensions do not participate in filtering: no parameters → full set (all conditions skipped).
 	if n := len(get("")); n != 3 {
 		t.Fatalf("no-dim items = %d, want 3(缺省维度不参与过滤)", n)
 	}
-	// 只带 platform=ios:ios_only 命中;cn_new 的 region/appVersion 缺省被跳过 → 仍 3 键。
+	// Only platform=ios: ios_only matches; cn_new's region/appVersion are omitted and skipped → still 3 keys.
 	items := get("?platform=ios")
 	if len(items) != 3 || items["ios_only"] != "v1" {
 		t.Fatalf("ios items = %v", items)
 	}
-	// platform=android:ios_only 被滤掉,cn_new 条件跳过 → 2 键。
+	// platform=android: ios_only is filtered out, cn_new conditions skipped → 2 keys.
 	items = get("?platform=android")
 	if len(items) != 2 || items["shop_switch"] != true {
 		t.Fatalf("android items = %v", items)
 	}
-	// 全维度提供:cn+2.0.0 命中 cn_new(us 不命中);ios_only 条件跳过仍命中。
+	// All dimensions provided: cn+2.0.0 matches cn_new (us does not match); ios_only conditions are skipped so it still matches.
 	items = get("?region=cn&appVersion=2.0.0")
 	if len(items) != 3 || items["cn_new"] != float64(3) {
 		t.Fatalf("cn items = %v", items)
@@ -140,7 +140,7 @@ func TestVersionMonotonicAndRollback(t *testing.T) {
 	if err != nil || v2 != 2 {
 		t.Fatalf("publish v2 = %d err=%v", v2, err)
 	}
-	// 回滚 = 历史内容再发布 → 新版本号,不回退。
+	// Rollback = republishing historical content → a new version number, no rewind.
 	v3, err := p.Publish([]Entry{{Key: "k", Value: "a"}})
 	if err != nil || v3 != 3 {
 		t.Fatalf("rollback publish = %d err=%v", v3, err)
@@ -157,7 +157,7 @@ func TestVersionMonotonicAndRollback(t *testing.T) {
 }
 
 func TestGrayBucketStableAndMonotonic(t *testing.T) {
-	// 身份经闭包注入:同一 Provider 换账号重拉,不复制带锁结构。
+	// Identity is injected via a closure: refetching the same provider with another account does not copy the lock-bearing struct.
 	cur := "acc_default"
 	p := New(Options{RequireAuth: func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +197,7 @@ func TestGrayBucketStableAndMonotonic(t *testing.T) {
 		t.Fatalf("50%% 分桶应两侧皆非空:in=%d out=%d", in, out)
 	}
 
-	// 稳定性:同账号同键再发布(内容不变),命中集不抖动。
+	// Stability: republishing the same key for the same account (content unchanged) does not make the hit set flap.
 	if _, err := p.Publish([]Entry{{Key: "gray", Value: true, Percent: 50}}); err != nil {
 		t.Fatalf("republish: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestGrayBucketStableAndMonotonic(t *testing.T) {
 		}
 	}
 
-	// 放量单调:100% 全量;缺省 0 = 全量(零值安全);「不下发」= 不发布该键。
+	// Monotonic rollout: 100% full; default 0 = full (zero-value safe); "not delivered" = do not publish this key.
 	if _, err := p.Publish([]Entry{{Key: "gray", Value: true, Percent: 100}}); err != nil {
 		t.Fatalf("publish 100: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestGrayBucketStableAndMonotonic(t *testing.T) {
 			t.Fatalf("100%% 应全量,账号 %s 缺失", a)
 		}
 	}
-	if _, err := p.Publish([]Entry{{Key: "gray", Value: true}}); err != nil { // 缺省 Percent
+	if _, err := p.Publish([]Entry{{Key: "gray", Value: true}}); err != nil { // default Percent
 		t.Fatalf("publish default: %v", err)
 	}
 	for _, a := range accounts {
@@ -224,7 +224,7 @@ func TestGrayBucketStableAndMonotonic(t *testing.T) {
 			t.Fatalf("缺省 Percent 应全量,账号 %s 缺失", a)
 		}
 	}
-	if _, err := p.Publish(nil); err != nil { // 移除键 = 不下发
+	if _, err := p.Publish(nil); err != nil { // removing the key = not delivered
 		t.Fatalf("publish empty: %v", err)
 	}
 	for _, a := range accounts {
@@ -258,7 +258,7 @@ func TestPublishValidation(t *testing.T) {
 }
 
 func TestConfigFailClosedWithoutAuth(t *testing.T) {
-	p := New(Options{}) // 未注入 RequireAuth:fail-closed
+	p := New(Options{}) // RequireAuth not injected: fail-closed
 	rec := call(t, p, http.MethodGet, "/v1/app/config", "")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401(fail-closed)", rec.Code)
@@ -282,7 +282,7 @@ func TestVersionEndpoint(t *testing.T) {
 		t.Fatalf("below min: code=%d m=%v", code, m)
 	}
 	if _, m := get("?appVersion=2.0.0"); m["forceUpdate"] != false {
-		t.Fatalf("equal min: %v", m) // 等于 minVersion 可用
+		t.Fatalf("equal min: %v", m) // equal to minVersion is allowed
 	}
 	if _, m := get("?appVersion=2.0.1"); m["forceUpdate"] != false {
 		t.Fatalf("above min: %v", m)
@@ -290,7 +290,7 @@ func TestVersionEndpoint(t *testing.T) {
 	if _, m := get(""); m["forceUpdate"] != false {
 		t.Fatalf("缺省不判定: %v", m)
 	}
-	if _, m := get("?appVersion=1"); m["forceUpdate"] != true { // 1 < 2.0.0(段数补齐比较)
+	if _, m := get("?appVersion=1"); m["forceUpdate"] != true { // 1 < 2.0.0 (comparison with padded segments)
 		t.Fatalf("short version: %v", m)
 	}
 	if code, _ := get("?appVersion=2.0.x"); code != http.StatusBadRequest {
@@ -326,7 +326,7 @@ func TestMaintenanceEndpointAndGate(t *testing.T) {
 
 	p.SetMaintenance(MaintenanceState{})
 	rec = call(t, p, http.MethodGet, "/v1/app/maintenance", "")
-	var m2 map[string]any // 新 map:防上次 decode 的键残影(json.Unmarshal 合并语义)
+	var m2 map[string]any // fresh map: avoids stale keys from a previous decode (json.Unmarshal merge semantics)
 	decodeData(t, rec, &m2)
 	if m2["inMaintenance"] != false {
 		t.Fatalf("recovered: %v", m2)
@@ -351,7 +351,7 @@ func TestEnvironmentEcho(t *testing.T) {
 		t.Fatalf("environment = %v", m)
 	}
 
-	// 无 scope(未经网关链直打)→ 400 而非裸 panic。
+	// No scope (direct hit bypassing the gateway chain) → 400 rather than a bare panic.
 	req2, _ := http.NewRequest(http.MethodGet, "/v1/app/environment", nil)
 	rec2 := httptest.NewRecorder()
 	p.ServeHTTP(rec2, req2)
@@ -402,7 +402,7 @@ func TestBrandingEndpoint(t *testing.T) {
 		datas = append(datas, m)
 	}})
 
-	// 未设置:{"version":0},空字段非错误。
+	// Unset: {"version":0}; empty fields are not an error.
 	rec := call(t, p, http.MethodGet, "/v1/app/branding", "")
 	var m map[string]any
 	decodeData(t, rec, &m)
@@ -410,7 +410,7 @@ func TestBrandingEndpoint(t *testing.T) {
 		t.Fatalf("initial branding = %v", m)
 	}
 
-	// 设置 → version 1 + 业务字段透传 + 事件广播。
+	// Set → version 1 + business fields passed through + event broadcast.
 	v, err := p.SetBranding([]byte(
 		`{"companyName":"示例互娱","theme":{"primaryColor":"#4C8DFF"}}`))
 	if err != nil || v != 1 {
@@ -427,7 +427,7 @@ func TestBrandingEndpoint(t *testing.T) {
 		t.Fatalf("theme = %v(嵌套对象透传)", m2["theme"])
 	}
 
-	// 再设置 → version 单调递增。
+	// Set again → version increments monotonically.
 	if v, err := p.SetBranding([]byte(`{"companyName":"新名字"}`)); err != nil || v != 2 {
 		t.Fatalf("reset branding: v=%d err=%v", v, err)
 	}

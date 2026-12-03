@@ -1,8 +1,8 @@
-// 批次 67 玩家域第二实现一致性 e2e(批次 18 identity / 64 realname 先例同构):
-// 同一 wire 场景对 archivist(状态表)与 archivist-alt(事件日志)各跑一遍、
-// 同一断言——「玩家档案 Provider 可换」有行为证明而非仅接口冻结。
-// 两实现异构面(状态表 vs 事件日志/投影重放)不在本文件断言,
-// 由各自单测承载(archivist_test.go / providers/archivistalt)。
+// Batch 67: player domain second-implementation conformance e2e (isomorphic to the batch 18 identity / 64 realname precedents):
+// the same wire scenarios run once against archivist (state table) and once against archivist-alt (event log), with
+// identical assertions — "the player profile provider is swappable" has behavioural proof, not just a frozen interface.
+// The implementations' divergent faces (state table vs event log/projection replay) are not asserted in this file;
+// their unit tests carry them (archivist_test.go / providers/archivistalt).
 package e2e
 
 import (
@@ -25,7 +25,7 @@ type playerHarness struct {
 	srv *httptest.Server
 }
 
-// newPlayerHarness 装配 account + 一个玩家档案实现(经路由,与 main 同构)。
+// newPlayerHarness assembles account + one player profile implementation (through the routes, isomorphic to main).
 func newPlayerHarness(t *testing.T, useAlt bool) *playerHarness {
 	t.Helper()
 	reg := providers.NewRegistry()
@@ -109,19 +109,19 @@ func (h *playerHarness) call(t *testing.T, method, path, token, body string, out
 	return resp.StatusCode, errCode
 }
 
-// runPlayerContract 玩家档案契约链:懒建档 → 改名修剪 → 校验 → 绑定幂等 →
-// scope 隔离;认证/入参边缘(401/400)。
+// runPlayerContract is the player profile contract chain: lazy creation -> name trimming -> validation -> binding idempotency ->
+// scope isolation; auth/argument edges (401/400).
 func runPlayerContract(t *testing.T, h *playerHarness) {
 	t.Helper()
 	token := h.login(t)
 
-	// 未认证 → 401(通用码,两实现一致)。
+	// unauthenticated -> 401 (generic code, identical for both implementations).
 	if code, errCode := h.call(t, http.MethodGet, "/v1/player/profile", "", "", nil); code != http.StatusUnauthorized ||
 		errCode != "COMMON_UNAUTHENTICATED" {
 		t.Fatalf("anon profile = %d %q, want 401 COMMON_UNAUTHENTICATED", code, errCode)
 	}
 
-	// 首次 GET 即建档:默认展示名 Player,createdAt=updatedAt。
+	// the first GET creates the profile: default display name Player, createdAt=updatedAt.
 	var prof struct {
 		DisplayName string `json:"displayName"`
 		AvatarURL   string `json:"avatarUrl"`
@@ -133,7 +133,7 @@ func runPlayerContract(t *testing.T, h *playerHarness) {
 		t.Fatalf("lazy profile = %d %+v", code, prof)
 	}
 
-	// PATCH 修剪首尾空白,响应体为准(契约客户端要求);再读回一致。
+	// PATCH trims leading/trailing whitespace, the response body wins (the contract requires it on the client side); read back consistent.
 	if code, _ := h.call(t, http.MethodPatch, "/v1/player/profile", token,
 		`{"displayName":"  新名字  ","avatarUrl":"https://cdn.example/a.png"}`, &prof); code != 200 ||
 		prof.DisplayName != "新名字" || prof.AvatarURL != "https://cdn.example/a.png" {
@@ -143,14 +143,14 @@ func runPlayerContract(t *testing.T, h *playerHarness) {
 		prof.DisplayName != "新名字" {
 		t.Fatalf("readback = %d %+v", code, prof)
 	}
-	// 只改 displayName 不动 avatarUrl(字段级合并语义,两实现一致)。
+	// changing only displayName leaves avatarUrl alone (field-level merge semantics, identical for both implementations).
 	if code, _ := h.call(t, http.MethodPatch, "/v1/player/profile", token,
 		`{"displayName":"三号"}`, &prof); code != 200 || prof.DisplayName != "三号" ||
 		prof.AvatarURL != "https://cdn.example/a.png" {
 		t.Fatalf("partial patch = %d %+v", code, prof)
 	}
 
-	// 校验:空名(修剪后)/超长 → 400 COMMON_INVALID_ARGUMENT。
+	// validation: empty name (after trimming) / too long -> 400 COMMON_INVALID_ARGUMENT.
 	if code, errCode := h.call(t, http.MethodPatch, "/v1/player/profile", token,
 		`{"displayName":"   "}`, nil); code != http.StatusBadRequest || errCode != "COMMON_INVALID_ARGUMENT" {
 		t.Fatalf("blank name = %d %q", code, errCode)
@@ -161,7 +161,7 @@ func runPlayerContract(t *testing.T, h *playerHarness) {
 		t.Fatalf("long name = %d %q", code, errCode)
 	}
 
-	// 绑定:首绑 → 幂等重绑(列表不重复)。
+	// binding: first bind -> idempotent re-bind (no duplicates in the list).
 	var bound struct {
 		PlayerID string `json:"playerId"`
 		BoundAt  string `json:"boundAt"`
@@ -184,14 +184,14 @@ func runPlayerContract(t *testing.T, h *playerHarness) {
 		t.Fatalf("characters = %d %+v", code, page)
 	}
 
-	// 校验:空 playerId → 400。
+	// validation: empty playerId -> 400.
 	if code, errCode := h.call(t, http.MethodPost, "/v1/player/characters", token,
 		`{"playerId":""}`, nil); code != http.StatusBadRequest || errCode != "COMMON_INVALID_ARGUMENT" {
 		t.Fatalf("empty playerId = %d %q", code, errCode)
 	}
 }
 
-// TestPlayerContractConformance 两实现 × 同一契约,同一断言。
+// TestPlayerContractConformance: two implementations x one contract, identical assertions.
 func TestPlayerContractConformance(t *testing.T) {
 	for _, impl := range []struct {
 		name   string

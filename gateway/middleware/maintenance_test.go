@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// TestMaintenanceGate 维护门白名单契约(app.md):维护开启 → /v1/* 除 /v1/app/*
-// 一律 503 APP_MAINTENANCE;本域端点与 /healthz 放行;维护关闭全放行。
+// TestMaintenanceGate covers the maintenance gate whitelist contract (app.md): maintenance on → /v1/* except /v1/app/*
+// always 503 APP_MAINTENANCE; this domain's endpoints and /healthz pass; maintenance off lets everything through.
 func TestMaintenanceGate(t *testing.T) {
 	var on bool
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -41,7 +41,7 @@ func TestMaintenanceGate(t *testing.T) {
 		}
 	}
 
-	// 503 信封形状:code=APP_MAINTENANCE,traceId 必带(32-hex)。
+	// 503 envelope shape: code=APP_MAINTENANCE, traceId mandatory (32-hex).
 	on = true
 	req := httptest.NewRequest(http.MethodPost, "http://gateway/v1/identity/guest", nil)
 	rec := httptest.NewRecorder()
@@ -62,7 +62,7 @@ func TestMaintenanceGate(t *testing.T) {
 		t.Fatalf("traceId = %q, want 32-hex(未过 Trace 中间件时现场生成)", env.TraceID)
 	}
 
-	// enabled = nil(未装配)→ 永不拦截。
+	// enabled = nil (not assembled) → never intercept.
 	req2 := httptest.NewRequest(http.MethodGet, "http://gateway/v1/identity/guest", nil)
 	rec2 := httptest.NewRecorder()
 	Maintenance(nil)(next).ServeHTTP(rec2, req2)

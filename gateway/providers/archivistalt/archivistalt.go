@@ -1,18 +1,18 @@
-// Package archivistalt 玩家档案第二实现(批次 67,契约 docs/contract/player.md)。
+// Package archivistalt the second player-profile implementation (batch 67, contract docs/contract/player.md).
 //
-// 与自建 archivist 同一冻结契约,但存储模型刻意不同——证明契约约束的是行为
-// 而非实现:
-//   - archivist(状态表):两个可变 map 就地更新,读=查表
-//   - 本实现(事件日志):变更一律追加事件,读=投影重放;不存任何「当前状态」,
-//     档案字段与绑定序全部由历史推导(事件溯源 vs 状态表,与 accountalt
-//     「HMAC 令牌 vs 会话表」同构的第二实现先例)
+// Same frozen contract as the self-built archivist, but the storage model is deliberately
+// different — proving the contract constrains behavior, not implementation:
+//   - archivist (state tables): two mutable maps updated in place; a read is a table lookup
+//   - this implementation (event log): every change appends an event and a read is a projection replay; no "current state"
+//     is stored — profile fields and binding order are entirely derived from history (event sourcing vs state
+//     tables, isomorphic to the accountalt "HMAC token vs session table" second-implementation precedent)
 //
-// 一致性证明:e2e/player_conformance_test.go——两实现同一 wire 场景同断言
-// (批次 18 identity / 64 realname 先例)。接入方切换 =
-// {"player":{"primary":"archivist-alt"}} 一行配置。
+// Conformance proof: e2e/player_conformance_test.go — both implementations, same wire scenarios, same assertions
+// (following the batch 18 identity / 64 realname precedents). An integrator switch =
+// {"player":{"primary":"archivist-alt"}}, a one-line config change.
 //
-// 红线同 archivist:角色数据归各游戏(本包只存账号↔角色映射);不采集
-// 邮箱/手机/设备/行为字段;角色映射按 scope(game_id+env)隔离。
+// Red line same as archivist: character data belongs to each game (this package stores only the account↔character mapping); no
+// email/phone/device/behavior fields are collected; character mappings are isolated by scope (game_id+env).
 package archivistalt
 
 import (
@@ -30,12 +30,12 @@ import (
 	"github.com/cuihairu/courier/gateway/scope"
 )
 
-// DefaultName 注册名;路由表 {"player":{"primary":"archivist-alt"}} 即换。
+// DefaultName registration name; the route table {"player":{"primary":"archivist-alt"}} swaps it in.
 const DefaultName = "archivist-alt"
 
 const prefixPlayer = "/v1/player/"
 
-// 契约上限(player.md「数据模型」,与 archivist 同源)。
+// Contract limits (player.md "data model", same source as archivist).
 const (
 	maxDisplayName = 30
 	maxPlayerID    = 64
@@ -44,23 +44,23 @@ const (
 	defaultName    = "Player"
 )
 
-// Options 构造参数(与 archivist.Options 同形状)。
+// Options construction parameters (same shape as archivist.Options).
 type Options struct {
-	// Name 供应商标识(默认 DefaultName)。
+	// Name provider identifier (default DefaultName).
 	Name string
-	// Clock 当前时间(事件时刻);默认 time.Now。
+	// Clock current time (event time); default time.Now.
 	Clock func() time.Time
-	// RequireAuth 认证中间件;nil = fail-closed(一律 401)。
+	// RequireAuth auth middleware; nil = fail-closed (always 401).
 	RequireAuth func(http.Handler) http.Handler
 }
 
-// 事件种类(追加日志的最小完备集:开档/改档/绑角)。
+// Event kinds (a minimal complete set for the append log: open/patch/bind).
 type eventKind int
 
 const (
-	evOpened  eventKind = iota // 首次触达即开档(懒建,对应 archivist ensureProfile)
-	evPatched                  // PATCH 档案(携带可选字段,与请求指针语义一致)
-	evBound                    // 绑定角色(携带 scope 键与 playerId)
+	evOpened  eventKind = iota // first touch opens the profile (lazy create, mirroring archivist ensureProfile)
+	evPatched                  // PATCH profile (carries optional fields, matching the request's pointer semantics)
+	evBound                    // bind character (carries the scope key and playerId)
 )
 
 type event struct {
@@ -72,17 +72,17 @@ type event struct {
 	playerID    string  // evBound
 }
 
-// Provider 玩家档案第二实现(事件日志模型)。
+// Provider the second player-profile implementation (event-log model).
 type Provider struct {
 	name  string
 	clock func() time.Time
 	auth  func(http.Handler) http.Handler
 
 	mu   sync.Mutex
-	logs map[string][]event // accountID → 追加日志(只追加,不改写)
+	logs map[string][]event // accountID → append log (append-only, never rewritten)
 }
 
-// New 构造玩家档案第二实现。
+// New builds the second player-profile implementation.
 func New(opts Options) *Provider {
 	if opts.Name == "" {
 		opts.Name = DefaultName
@@ -91,7 +91,7 @@ func New(opts Options) *Provider {
 		opts.Clock = time.Now
 	}
 	authMW := func(next http.Handler) http.Handler {
-		// fail-closed:未注入认证中间件时拒绝一切(契约:本域全部要求 Bearer)。
+		// fail-closed: refuse everything when no auth middleware is injected (contract: this domain requires Bearer everywhere).
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			aggregation.WriteError(w, middleware.TraceID(r.Context()),
 				aggregation.CodeUnauthenticated, "not authenticated")
@@ -108,24 +108,24 @@ func New(opts Options) *Provider {
 	}
 }
 
-// Name 供应商标识。
+// Name provider identifier.
 func (p *Provider) Name() string { return p.name }
 
-// DeleteAccount 账号注销级联(OnAccountDeleted 订阅方):整条日志丢弃——
-// 事件溯源模型下历史即状态,弃历史 = 清档案与全部角色绑定。
+// DeleteAccount account-deletion cascade (an OnAccountDeleted subscriber): the whole log is dropped —
+// in an event-sourcing model history is the state, so discarding history = clearing the profile and all character bindings.
 func (p *Provider) DeleteAccount(accountID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.logs, accountID)
 }
 
-// Capability 能力域:player。
+// Capability capability domain: player.
 func (p *Provider) Capability() providers.Capability { return providers.CapPlayer }
 
-// HealthCheck 内存日志常驻可用。
+// HealthCheck the in-memory log is always available.
 func (p *Provider) HealthCheck(_ context.Context) error { return nil }
 
-// ServeHTTP 分发 /v1/player/*(全部 Bearer)。
+// ServeHTTP dispatches /v1/player/* (all Bearer).
 func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.auth(http.HandlerFunc(p.route)).ServeHTTP(w, r)
 }
@@ -147,8 +147,8 @@ func (p *Provider) route(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// touch 首次触达开档(懒建;对应状态表实现的 ensureProfile);调用方须持锁。
-// now 在确需开档时才求值——与状态表实现「已存在不再走 clock」同语义。
+// touch opens the profile on first touch (lazy create; mirrors the state-table implementation's ensureProfile); the caller must hold the lock.
+// now is only evaluated when a profile genuinely needs opening — same semantics as the state-table implementation's "no clock once it exists".
 func (p *Provider) touch(accountID string, now func() time.Time) {
 	if _, ok := p.logs[accountID]; ok {
 		return
@@ -170,8 +170,8 @@ func (p *Provider) handleGetProfile(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// projectProfile 从日志重放档案现状:字段=最后一次改写胜出,createdAt=开档
-// 时刻,updatedAt=最后一个档案事件时刻;调用方须持锁。
+// projectProfile replays the log into the profile's current state: fields = last write wins, createdAt = the open
+// moment, updatedAt = the last profile-event moment; the caller must hold the lock.
 func (p *Provider) projectProfile(accountID string) (displayName, avatarURL string, createdAt, updatedAt time.Time) {
 	displayName = defaultName
 	for _, e := range p.logs[accountID] {
@@ -216,7 +216,7 @@ func (p *Provider) handlePatchProfile(w http.ResponseWriter, r *http.Request) {
 
 	id, _ := auth.FromContext(r.Context())
 	p.mu.Lock()
-	p.touch(id.AccountID, p.clock) // 首改即开档(与状态表实现同语义)
+	p.touch(id.AccountID, p.clock) // the first patch opens the profile (same semantics as the state-table implementation)
 	p.logs[id.AccountID] = append(p.logs[id.AccountID], event{
 		kind: evPatched, at: p.clock(), displayName: req.DisplayName, avatarURL: req.AvatarURL,
 	})
@@ -236,7 +236,7 @@ func (p *Provider) handleListCharacters(w http.ResponseWriter, r *http.Request) 
 	key := characterKey(id.AccountID, r)
 	p.mu.Lock()
 	items := []characterDTO{}
-	for _, e := range p.logs[id.AccountID] { // 追加序=boundAt 升序
+	for _, e := range p.logs[id.AccountID] { // append order = boundAt ascending
 		if e.kind == evBound && e.scopeKey == key {
 			items = append(items, characterDTO{PlayerID: e.playerID, BoundAt: formatMilli(e.at)})
 		}
@@ -261,8 +261,8 @@ func (p *Provider) handleBindCharacter(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.FromContext(r.Context())
 	key := characterKey(id.AccountID, r)
 	p.mu.Lock()
-	// 幂等:已绑定返回既有(首个绑定事件的时刻,不是当前时刻;与状态表实现
-	// 返回既有记录同语义)。
+	// Idempotent: already bound returns the existing row (the first bind event's moment, not the current time; same semantics as the
+	// state-table implementation returning the existing record).
 	for _, e := range p.logs[id.AccountID] {
 		if e.kind == evBound && e.scopeKey == key && e.playerID == req.PlayerID {
 			p.mu.Unlock()
@@ -270,7 +270,7 @@ func (p *Provider) handleBindCharacter(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// 上限:该 scope 已绑定数(日志计数;幂等保证无重复事件,计数即绑定数)。
+	// Limit: the bound count in this scope (log count; idempotency guarantees no duplicate events, so the count is the binding count).
 	n := 0
 	for _, e := range p.logs[id.AccountID] {
 		if e.kind == evBound && e.scopeKey == key {
@@ -288,7 +288,7 @@ func (p *Provider) handleBindCharacter(w http.ResponseWriter, r *http.Request) {
 	aggregation.WriteData(w, characterDTO{PlayerID: e.playerID, BoundAt: formatMilli(e.at)})
 }
 
-// characterKey 账号 + scope(game_id+env)联合键:同一账号在不同游戏各自成表。
+// characterKey account + scope (game_id+env) composite key: the same account forms separate tables in different games.
 func characterKey(accountID string, r *http.Request) string {
 	if s, ok := scope.FromContext(r.Context()); ok {
 		return accountID + "|" + s.GameID + "|" + s.Env
@@ -301,7 +301,7 @@ func (p *Provider) writeInvalid(w http.ResponseWriter, r *http.Request, msg stri
 		aggregation.CodeInvalidArgument, msg)
 }
 
-// wire DTO(契约数据模型,与 archivist 同形)。
+// wire DTOs (contract data model, same shapes as archivist).
 
 type profileDTO struct {
 	DisplayName string `json:"displayName"`

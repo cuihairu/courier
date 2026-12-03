@@ -27,7 +27,7 @@ const (
 	EventRedeemed = "cdk.redeemed"
 )
 
-// Code 兑换码(管理面实体)。
+// Code redemption code (admin-face entity).
 type Code struct {
 	Value          string
 	MaxRedemptions int
@@ -62,9 +62,9 @@ type Provider struct {
 	codes    map[string]*Code
 	redeemed map[string]map[string]bool // code → accountID → redeemed
 
-	// inflight 按码登记交付中的信号量:grantHook 在锁外执行期间,同码并发
-	// 兑换在此等待、定局后重查——与原锁内执行的外部可观察行为一致;钩子
-	// 本身零锁,可安全回调本 Provider(审核 2026-11-11 P1)。
+	// inflight registers per-code in-delivery semaphores: while the grantHook runs outside the lock, concurrent redemptions of the same code
+	// wait here and re-check after the outcome — externally observable behavior matches the original in-lock execution; the hook
+	// itself holds zero locks and can safely call back into this provider (audit 2026-11-11 P1).
 	inflight map[string]chan struct{}
 }
 
@@ -96,7 +96,7 @@ func (p *Provider) Name() string                        { return p.name }
 func (p *Provider) Capability() providers.Capability    { return providers.CapCdk }
 func (p *Provider) HealthCheck(_ context.Context) error { return nil }
 
-// Register 管理面登记兑换码(重复登记覆盖;限次语义在 Provider 内)。
+// Register admin-face registration of a redemption code (re-registering overwrites; the redemption-limit semantics live inside the provider).
 func (p *Provider) Register(value, grant string, maxRedemptions int) error {
 	if value == "" || grant == "" || maxRedemptions < 1 {
 		return errInvalid("code/grant 必填,maxRedemptions>=1")
@@ -112,12 +112,12 @@ func (p *Provider) Register(value, grant string, maxRedemptions int) error {
 	return nil
 }
 
-// Redeem 兑换(幂等:同账号同码重复 = 同结果,不二次发放)。
-// grantHook 在锁外执行(审核 2026-11-11 P1:原实现持 p.mu 调接入方代码,
-// 钩子回调本 Provider 即自锁死锁)。同码并发经 inflight 信号串行化:后到者
-// 等待交付定局后整轮重查——先到成功则幂等返回 repeated、先到失败则名额
-// 回滚由后到者接手,限次与重复判定与原锁内执行的外部可观察行为一致;
-// 预占一格(计数先行)保证钩子执行期间并发请求不越过限次。
+// Redeem redemption (idempotent: the same account redeeming the same code again = the same result, no second grant).
+// The grantHook runs outside the lock (audit 2026-11-11 P1: the original implementation called integrator code while holding p.mu,
+// so a hook calling back into this provider self-deadlocked). Concurrent redemptions of the same code are serialized via the inflight signal: latecomers
+// wait for the delivery outcome and re-run the whole check — if the first arrival succeeded they idempotently get repeated; if it failed the quota
+// is rolled back and a latecomer takes over; the limit and duplicate checks match the original in-lock execution's externally observable behavior;
+// reserving a slot (incrementing the count first) guarantees that concurrent requests cannot exceed the limit while the hook runs.
 func (p *Provider) Redeem(accountID, value string) (redeemDTO, error) {
 	for {
 		p.mu.Lock()
@@ -134,7 +134,7 @@ func (p *Provider) Redeem(accountID, value string) (redeemDTO, error) {
 			return redeemDTO{Code: value, Grant: c.Grant, Repeated: true}, nil
 		}
 		if f, busy := p.inflight[value]; busy {
-			// 同码交付进行中:等定局后重查(钩子在锁外执行期间)。
+			// Same-code delivery in progress: wait for the outcome and re-check (while the hook runs outside the lock).
 			p.mu.Unlock()
 			<-f
 			continue
@@ -145,8 +145,8 @@ func (p *Provider) Redeem(accountID, value string) (redeemDTO, error) {
 		}
 		f := make(chan struct{})
 		p.inflight[value] = f
-		c.RedeemCount++  // 预占一格,失败回滚
-		grant := c.Grant // 锁内捕获:钩子期间 Register 可改写,锁外读即竞争
+		c.RedeemCount++  // reserve a slot, rolled back on failure
+		grant := c.Grant // captured inside the lock: Register may overwrite during the hook; reading outside would race
 		p.mu.Unlock()
 
 		err := error(nil)
@@ -157,7 +157,7 @@ func (p *Provider) Redeem(accountID, value string) (redeemDTO, error) {
 		p.mu.Lock()
 		delete(p.inflight, value)
 		if err != nil {
-			c.RedeemCount-- // 回滚预占
+			c.RedeemCount-- // roll back the reservation
 		} else {
 			p.redeemed[value][accountID] = true
 		}
@@ -171,7 +171,7 @@ func (p *Provider) Redeem(accountID, value string) (redeemDTO, error) {
 	}
 }
 
-// ServeHTTP 分发 /v1/cdk/*(全部要求 Bearer)。
+// ServeHTTP dispatches /v1/cdk/* (all require Bearer).
 func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.auth(http.HandlerFunc(p.route)).ServeHTTP(w, r)
 }

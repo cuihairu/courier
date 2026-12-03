@@ -1,4 +1,4 @@
-// 重试策略与信封解析单测(契约 errors.md / primitives.md)。
+// Retry policy and envelope parsing unit tests (contracts errors.md / primitives.md).
 using System;
 using Courier.Core;
 using Xunit;
@@ -32,7 +32,7 @@ namespace Courier.CoreTests
             TimeSpan delay;
             Assert.True(p.ShouldRetry(1, Retryable(), out delay));
             Assert.True(p.ShouldRetry(2, Retryable(), out delay));
-            Assert.False(p.ShouldRetry(3, Retryable(), out delay));  // 第 3 次失败后不再重试
+            Assert.False(p.ShouldRetry(3, Retryable(), out delay));  // no more retries after the 3rd failure
         }
 
         [Fact]
@@ -47,7 +47,7 @@ namespace Courier.CoreTests
             p.ShouldRetry(3, Retryable(), out delay);
             Assert.Equal(1200, delay.TotalMilliseconds);
             p.ShouldRetry(4, Retryable(), out delay);
-            Assert.Equal(2000, delay.TotalMilliseconds);  // 封顶 MaxDelay
+            Assert.Equal(2000, delay.TotalMilliseconds);  // capped at MaxDelay
         }
 
         [Fact]
@@ -61,7 +61,7 @@ namespace Courier.CoreTests
 
             var huge = new CourierError("RATE_LIMITED", "slow down", true, 429, null, 3600);
             p.ShouldRetry(1, huge, out delay);
-            Assert.Equal(5, delay.TotalSeconds);  // 封顶
+            Assert.Equal(5, delay.TotalSeconds);  // capped
         }
     }
 
@@ -101,7 +101,7 @@ namespace Courier.CoreTests
         [Fact]
         public void UnknownCode_Tolerated_TypedCodeNull()
         {
-            // 契约 versioning.md:未知错误码必须容忍,落兜底分支。
+            // Contract versioning.md: unknown error codes must be tolerated and land in the fallback branch.
             var r = EnvelopeParser.Parse(Resp(418,
                 "{\"error\":{\"code\":\"TEAPOT_BREWING\",\"message\":\"x\",\"retryable\":true},\"traceId\":\"" +
                 new string('0', 32) + "\"}"));

@@ -1,7 +1,7 @@
-# L2 Core 单测(cocos core.test.ts 同构):wire 形状、scope/Bearer 头、信封解析、
-# 退避重试、TOKEN_EXPIRED 自动 refresh 重放、安全事件清场、本地未认证预检、
-# 门面装配(auth_flow 状态流 + 守卫)。
-# 运行(从仓库根):
+# L2 Core unit tests (isomorphic to cocos core.test.ts): wire shapes, scope/Bearer headers, envelope parsing,
+# backoff retry, TOKEN_EXPIRED auto-refresh replay, security-event sweep, the local unauthenticated pre-check,
+# and the facade assembly (the auth_flow state flow + guard).
+# Run (from the repo root):
 #   godot --headless --path sdks/godot --script tests/test_core.gd
 extends SceneTree
 
@@ -9,16 +9,16 @@ var failed: int = 0
 
 
 class FakeTransport extends CourierTransport:
-	# 脚本化假传输(unity FakeTransport 同构):记录请求,按队列回放响应。
-	# 每次 send 让出一帧(模拟真实网络往返,与 TS Promise 语义对齐);
-	# --script 环境无 Engine.get_main_loop(),由测试传入自身(SceneTree)。
+	# A scripted fake transport (isomorphic to unity FakeTransport): records requests and replays responses from a queue.
+	# Every send yields one frame (simulating a real network round trip, aligned with TS Promise semantics);
+	# the --script environment has no Engine.get_main_loop(), so the test passes itself in (SceneTree).
 	var tree: SceneTree
 	var requests: Array = []
 	var queue: Array = []
-	# fn 处理器(TOKEN_EXPIRED 重放链:refresh/重放按序入队)。
+	# fn handler (the TOKEN_EXPIRED replay chain: refresh/replay enqueued in order).
 	var fn_requests: Array = []
 	var fn_call_count: int = 0
-	# 下一请求让出的帧数(默认 1;单飞测试拉长在途窗口)。
+	# Number of frames yielded by the next request (default 1; the single-flight test lengthens the in-flight window).
 	var delay_frames: int = 1
 
 
@@ -40,7 +40,7 @@ class FakeTransport extends CourierTransport:
 
 	func send(request: Dictionary) -> Dictionary:
 		for i in range(delay_frames):
-			await tree.process_frame  # 网络往返让出(协程交错前提)
+			await tree.process_frame  # yield the network round trip (a prerequisite for coroutine interleaving)
 		delay_frames = 1
 		requests.append(request)
 		if queue.is_empty():
@@ -56,7 +56,7 @@ class FakeTransport extends CourierTransport:
 
 
 class SleepRecorder:
-	# 记录型睡眠(不真等;断言退避间隔)。
+	# A recording sleep (does not actually wait; asserts the backoff intervals).
 	var sleeps: Array = []
 
 	func fn(ms: int) -> void:
@@ -64,7 +64,7 @@ class SleepRecorder:
 
 
 class Recorder:
-	# 生命周期事件记录器。
+	# Lifecycle event recorder.
 	var events: Array = []
 	var off: Callable
 
@@ -89,7 +89,7 @@ func session_json(access: String = "access-1", refresh: String = "refresh-1") ->
 
 
 func success(raw: String) -> String:
-	return '{"data":' + raw + '}'  # 裸 DTO 字符串直接包信封
+	return '{"data":' + raw + '}'  # wrap the bare DTO string straight into an envelope
 
 
 func err_wire(r: Dictionary) -> String:
@@ -109,7 +109,7 @@ func make_client(transport: FakeTransport, sleeps: SleepRecorder = null,
 	return CourierClient.new(options)
 
 
-# ---- guest:wire 形状(scope 头/JSON 体/无 Bearer)+ 会话落库 ----
+# ---- guest: wire shapes (scope headers / JSON body / no Bearer) + the session persisted ----
 func t_guest_wire() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -127,7 +127,7 @@ func t_guest_wire() -> void:
 	check(str(client.session.current().get("refreshToken", "")) == "refresh-1", "会话应已落库")
 
 
-# ---- Bearer:认证请求自动附带,匿名请求不带 ----
+# ---- Bearer: carried automatically by authenticated requests, absent on anonymous ones ----
 func t_bearer() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -146,7 +146,7 @@ func t_bearer() -> void:
 			"二次 guest body 应为新设备")
 
 
-# ---- 未认证预检:withAuth 无会话本地返回,不发包 ----
+# ---- the unauthenticated pre-check: withAuth with no session returns locally, nothing is sent ----
 func t_unauthenticated_precheck() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -157,7 +157,7 @@ func t_unauthenticated_precheck() -> void:
 	check(transport.requests.is_empty(), "未认证不应发包")
 
 
-# ---- 失败信封:typed 错误(wire/枚举/http/retryable/traceId) ----
+# ---- failure envelopes: typed errors (wire / enum / http / retryable / traceId) ----
 func t_typed_error_envelope() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -171,7 +171,7 @@ func t_typed_error_envelope() -> void:
 	check(str(e.get("message", "")).contains("gone"), "message 应透传")
 
 
-# ---- 空 body/非 JSON:按状态兜底 typed(5xx → COMMON_UNAVAILABLE) ----
+# ---- empty body / non-JSON: fall back to a typed error by status (5xx -> COMMON_UNAVAILABLE) ----
 func t_fallback_wire() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -184,7 +184,7 @@ func t_fallback_wire() -> void:
 	check(err_wire(r2) == "COMMON_UNAVAILABLE", "非 JSON 502 应兜底 COMMON_UNAVAILABLE")
 
 
-# ---- 重试:retryable 按 Retry-After 退避后成功;非 retryable 一次即返 ----
+# ---- retry: a retryable error succeeds after backing off per Retry-After; a non-retryable one returns after a single attempt ----
 func t_retry() -> void:
 	var transport := FakeTransport.new(self)
 	var sleeps := SleepRecorder.new()
@@ -201,7 +201,7 @@ func t_retry() -> void:
 	check(transport.requests.size() == 3, "非 retryable 不重试")
 
 
-# ---- 重试耗尽:maxAttempts 次后返回最后一次错误 ----
+# ---- retries exhausted: after maxAttempts attempts, the last error is returned ----
 func t_retry_exhausted() -> void:
 	var transport := FakeTransport.new(self)
 	var sleeps := SleepRecorder.new()
@@ -214,19 +214,19 @@ func t_retry_exhausted() -> void:
 	check(sleeps.sleeps.size() == 2, "3 次尝试间 2 次退避(实际 %d)" % sleeps.sleeps.size())
 
 
-# ---- 网络失败:映射 COMMON_UNAVAILABLE 可重试,恢复后成功 ----
+# ---- network failure: mapped to a retryable COMMON_UNAVAILABLE, then succeeds once recovered ----
 func t_network_failure() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
 	transport.enqueue_fail("ECONNRESET")
 	transport.enqueue(200, success('{"ok":1}'))
 	var r: Dictionary = await client.api.request("GET", "/x", null, false)
-	# JSON 数字一律浮点,而 Dictionary == 逐元素按类型严格比较:逐字段断言。
+	# JSON numbers are always floats, and Dictionary == compares element by element with strict types: assert field by field.
 	check(r.get("ok", false) and int(r["data"].get("ok", 0)) == 1, "网络失败恢复后应成功")
 	check(transport.requests.size() == 2, "网络失败应重试一次后成功")
 
 
-# ---- TOKEN_EXPIRED:自动 refresh 一次后重放(新 Bearer),hook 只走一次 ----
+# ---- TOKEN_EXPIRED: after one automatic refresh, replay with the new Bearer; the hook runs only once ----
 func t_token_expired_replay() -> void:
 	var transport := FakeTransport.new(self)
 	var store := CourierTokenStore.MemoryTokenStore.new()
@@ -253,7 +253,7 @@ func t_token_expired_replay() -> void:
 	check(rec.types().has("lifecycle.token_expired"), "自动 refresh 应发 token_expired 契约事件")
 
 
-# ---- refresh 失败:重放放弃,原 401 返回 ----
+# ---- a failed refresh: the replay is abandoned and the original 401 is returned ----
 func t_refresh_failure_keeps_original() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -261,16 +261,16 @@ func t_refresh_failure_keeps_original() -> void:
 	await client.identity.guest("device-1")
 	transport.enqueue(401, '{"error":{"code":"AUTH_TOKEN_EXPIRED","message":"expired","retryable":false}}')
 	transport.enqueue(401, '{"error":{"code":"AUTH_REFRESH_REUSED","message":"replay","retryable":false}}')
-	transport.enqueue(200, success('{"ok":true}'))  # 不会被消费
+	transport.enqueue(200, success('{"ok":true}'))  # not consumed here
 	var r: Dictionary = await client.api.request("GET", "/x", null, false)
 	check(err_wire(r) == "AUTH_TOKEN_EXPIRED", "refresh 失败应返回原 401(实际 %s)" % err_wire(r))
 	check(transport.requests.size() == 3, "应共 3 次请求(guest/过期/refresh)")
 
 
-# ---- 审核回归(2026-11-11 P1):hook 返回非 bool 一律视为失败,不得重放 ----
-# 常见误接:把返回 Dictionary 的刷新函数直接挂上(如 session.refresh)。
-# GDScript Dictionary 恒真值,旧实现 `if await refresh_hook.call():` 会把
-# {ok:false} 误判为成功——刷新失败仍重放已吊销 token。
+# ---- audit regression (2026-11-11 P1): a non-bool hook return always counts as a failure, no replay ----
+# The common mis-hooking: wiring a refresh function that returns a Dictionary directly (e.g. session.refresh).
+# GDScript Dictionaries are always truthy, so the old implementation `if await refresh_hook.call():` would
+# mistake {ok:false} for success and replay a revoked token after a failed refresh.
 func t_refresh_hook_non_bool_no_replay() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -278,13 +278,13 @@ func t_refresh_hook_non_bool_no_replay() -> void:
 	await client.identity.guest("device-1")
 	client.api.refresh_hook = func(): return {"ok": false, "message": "refresh failed"}
 	transport.enqueue(401, '{"error":{"code":"AUTH_TOKEN_EXPIRED","message":"expired","retryable":false}}')
-	transport.enqueue_fn(200, success('{"ok":true}'))  # 不会被消费
+	transport.enqueue_fn(200, success('{"ok":true}'))  # not consumed here
 	var r: Dictionary = await client.api.request("GET", "/x", null, false)
 	check(err_wire(r) == "AUTH_TOKEN_EXPIRED", "非 bool hook 失败应返回原 401(实际 %s)" % err_wire(r))
 	check(transport.requests.size() == 2, "应共 2 次请求(guest/过期),不得重放(实际 %d)" % transport.requests.size())
 
 
-# ---- 安全事件:refresh REUSED → 本地清场(重登) ----
+# ---- a security event: refresh REUSED -> local sweep (re-login) ----
 func t_security_event_clears() -> void:
 	var transport := FakeTransport.new(self)
 	var store := CourierTokenStore.MemoryTokenStore.new()
@@ -297,7 +297,7 @@ func t_security_event_clears() -> void:
 	check(store.load().is_empty(), "安全事件应本地清场(需重登)")
 
 
-# ---- refresh 单飞:并发共享一次轮换 ----
+# ---- refresh single-flight: concurrent callers share one rotation ----
 func t_refresh_single_flight() -> void:
 	var transport := FakeTransport.new(self)
 	var store := CourierTokenStore.MemoryTokenStore.new()
@@ -305,11 +305,11 @@ func t_refresh_single_flight() -> void:
 	transport.enqueue(200, success(session_json()))
 	await client.identity.guest("device-1")
 	transport.enqueue_fn(200, success(session_json("access-9")))
-	# GDScript 禁止无 await 调协程(含 Callable.call):用 call_deferred 起第一个,
-	# 多帧 transport 延迟拉长在途窗口,第二个并发进入共享分支。
+	# GDScript forbids calling a coroutine without await (including Callable.call): kick off the first via call_deferred,
+	# the multi-frame transport delay lengthens the in-flight window, and the second concurrent caller enters the shared branch.
 	transport.delay_frames = 4
 	client.session.call_deferred("refresh")
-	await process_frame  # 自身即 SceneTree
+	await process_frame  # this tree is itself a SceneTree
 	check(bool(client.session._refresh_in_flight), "refresh#1 应在途")
 	client.session.call_deferred("refresh")
 	for i in range(12):
@@ -320,7 +320,7 @@ func t_refresh_single_flight() -> void:
 	check(str(store.load().get("accessToken", "")) == "access-9", "共享轮换应已落库")
 
 
-# ---- 登出:吊销尽力而为,本地必定清场 ----
+# ---- logout: revocation is best effort, the local sweep is guaranteed ----
 func t_logout_best_effort() -> void:
 	var transport := FakeTransport.new(self)
 	var store := CourierTokenStore.MemoryTokenStore.new()
@@ -330,7 +330,7 @@ func t_logout_best_effort() -> void:
 	transport.enqueue(200, success("null"))
 	await client.session.logout()
 	check(store.load().is_empty(), "登出后应清场")
-	# 服务端失败也清本地(尽力而为)
+	# a server-side failure still sweeps local (best effort)
 	transport.enqueue(200, success(session_json()))
 	await client.identity.guest("device-1")
 	for i in range(3):
@@ -339,7 +339,7 @@ func t_logout_best_effort() -> void:
 	check(store.load().is_empty(), "吊销失败也必须本地清场")
 
 
-# ---- bind:Bearer 请求,返回账号不落会话 ----
+# ---- bind: Bearer request, the returned account does not land in the session ----
 func t_bind_keeps_session() -> void:
 	var transport := FakeTransport.new(self)
 	var store := CourierTokenStore.MemoryTokenStore.new()
@@ -356,7 +356,7 @@ func t_bind_keeps_session() -> void:
 	check(str(store.load().get("accessToken", "")) == "access-1", "bind 不应覆盖会话")
 
 
-# ---- 501 判定:is_capability_disabled 命中降级信号 ----
+# ---- 501 verdict: is_capability_disabled hits the degradation signal ----
 func t_capability_disabled() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -367,7 +367,7 @@ func t_capability_disabled() -> void:
 	check(not CourierApiError.is_capability_disabled(null), "null 不命中")
 
 
-# ---- endpoint 尾斜杠归一 + 配置校验(gameId/env/transport 必填) ----
+# ---- endpoint trailing-slash normalization + config validation (gameId/env/transport required) ----
 func t_config_validation() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport, null, null,
@@ -381,7 +381,7 @@ func t_config_validation() -> void:
 	check(not no_transport.valid, "缺 transport 应校验失败")
 
 
-# ---- 未登记 wire code 容忍:原样透传 + 兜底枚举名空 ----
+# ---- unregistered wire code tolerated: passed through verbatim + fallback enum name empty ----
 func t_unknown_wire_tolerated() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -393,7 +393,7 @@ func t_unknown_wire_tolerated() -> void:
 	check(not bool(e.get("retryable", true)), "未知码 retryable 应按信封 false")
 
 
-# ---- 会话 DTO 全字段 wire 对齐(auth.md) ----
+# ---- session DTO: all fields wire-aligned (auth.md) ----
 func t_session_dto_shape() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -408,7 +408,7 @@ func t_session_dto_shape() -> void:
 	check(not s.get("account", {}).has("email"), "GUEST 时 email 缺省")
 
 
-# ---- 门面:guest_login 全流(init → Ready → PlayerReady) ----
+# ---- facade: the full guest_login flow (init -> Ready -> PlayerReady) ----
 func t_facade_auth_flow() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -427,7 +427,7 @@ func t_facade_auth_flow() -> void:
 	check(client.lifecycle.state == CourierLifecycle.PLAYER_READY, "守卫拒绝不应改状态")
 
 
-# ---- 门面:认证失败回退(AuthFailed → Ready) ----
+# ---- facade: auth failure falls back (AuthFailed -> Ready) ----
 func t_facade_auth_failure() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -438,7 +438,7 @@ func t_facade_auth_failure() -> void:
 	check(client.lifecycle.state == CourierLifecycle.READY, "认证失败应回退 Ready(实际 %s)" % client.lifecycle.state)
 
 
-# ---- 门面:登出后换账号登录 → account_switched(切号检测;TS lifecycle.test.ts 同场景) ----
+# ---- facade: log out then log in with a different account -> account_switched (account-switch detection; same scenario as TS lifecycle.test.ts) ----
 func t_facade_account_switch() -> void:
 	var transport := FakeTransport.new(self)
 	var client := make_client(transport)
@@ -455,7 +455,7 @@ func t_facade_account_switch() -> void:
 	check(client.lifecycle.state == CourierLifecycle.SIGNED_OUT,
 			"登出应到 SignedOut(实际 %s)" % client.lifecycle.state)
 
-	# acc_2 换账号重登(SignedOut → 重登)。
+	# acc_2 logs in again with a different account (SignedOut -> re-login).
 	var acc2 := '{"account":{"id":"acc_2","type":"GUEST","status":"ACTIVE","createdAt":"2026-10-09T12:00:00.000Z"},"accessToken":"access-9","accessExpiresAt":"2026-10-09T12:15:00.000Z","refreshToken":"refresh-9","refreshExpiresAt":"2026-10-10T12:00:00.000Z","deviceId":"device-1"}'
 	transport.enqueue(200, success(acc2))
 	var r2: Dictionary = await client.guest_login("device-1", "android")

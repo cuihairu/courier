@@ -1,6 +1,6 @@
-// support.md v1.1「工单附件」(F44)验收:申请直传返回短时效预签名 URL、详情
-// attachments[] 回显、限额/上限/归属/状态与存储 fail-closed。存储面是确定性
-// fake Signer(生产 main.go 不内置假存储)。
+// support.md v1.1 "ticket attachments" (F44) acceptance: requesting a direct upload returns a short-lived presigned URL, the detail
+// echoes attachments[], with the per-ticket limit / size cap / ownership / status rules and the storage side failing closed. The storage side is a deterministic
+// fake Signer (production main.go ships no fake storage).
 package e2e
 
 import (
@@ -21,7 +21,7 @@ import (
 	"github.com/cuihairu/courier/gateway/routing"
 )
 
-// staticSigner 确定性预签名:URL 含 key 与 ttl,headers 回显签名字段。
+// staticSigner is a deterministic presigner: the URL carries key and ttl, headers echo the signed fields.
 type staticSigner struct {
 	bases []string
 }
@@ -42,7 +42,7 @@ func newAttachmentHarness(t *testing.T, signer croupier.Signer) *attachmentHarne
 	reg := providers.NewRegistry()
 	acc := account.New(account.Options{Iterations: 1000})
 	reqAuth := auth.RequireAuth(acc.Verifier())
-	// 附件限额取契约缺省(3 个 / 10 MiB),TTL 缩到 2 分钟便于断言 expiresAt 偏移。
+	// Attachment limits take the contract defaults (3 / 10 MiB); the TTL is shortened to 2 minutes to make asserting the expiresAt offset easier.
 	cp := croupier.New(croupier.Options{
 		RequireAuth:      reqAuth,
 		AttachmentSigner: signer,
@@ -64,7 +64,7 @@ func newAttachmentHarness(t *testing.T, signer croupier.Signer) *attachmentHarne
 	return &attachmentHarness{srv: srv, croupier: cp}
 }
 
-// guestToken 游客登录取 token(deviceID 不同 = 不同账号)。
+// guestToken logs in as a guest to get a token (a different deviceID = a different account).
 func (h *attachmentHarness) guestToken(t *testing.T, deviceID string) string {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/v1/identity/guest",
@@ -94,7 +94,7 @@ func (h *attachmentHarness) scope(r *http.Request) {
 	r.Header.Set("X-Courier-Env", "prod")
 }
 
-// call 带 scope 与可选 Bearer 的请求,返回状态码与响应体。
+// call sends a request with scope and an optional Bearer, returning status code and response body.
 func (h *attachmentHarness) call(t *testing.T, method, path, body, bearer string) (int, string) {
 	t.Helper()
 	var rd *strings.Reader
@@ -140,14 +140,14 @@ func mustEnv(t *testing.T, body string) envBody {
 	return e
 }
 
-// TestAttachmentUpload_V11 附件全链路:申请直传 / 详情回显 / 限额 / 上限 /
-// 归属 / 状态 / contentType 校验。
+// TestAttachmentUpload_V11 is the attachment full chain: request a direct upload / detail echo / per-ticket limit / size cap /
+// ownership / status / contentType validation.
 func TestAttachmentUpload_V11(t *testing.T) {
 	signer := &staticSigner{}
 	h := newAttachmentHarness(t, signer)
 	tok := h.guestToken(t, "att-dev-1")
 
-	// 建单(第 4 个附件前的载体)。
+	// Create a ticket (the carrier the attachments hang off).
 	status, body := h.call(t, http.MethodPost, "/v1/support/tickets",
 		`{"title":"闪退反馈","body":"启动即崩溃"}`, tok)
 	if status != http.StatusOK {
@@ -162,7 +162,7 @@ func TestAttachmentUpload_V11(t *testing.T) {
 	}
 	base := "/v1/support/tickets/" + tkt.ID + "/attachments"
 
-	// 1) 申请直传:attachmentId / uploadUrl / method PUT / headers / expiresAt。
+	// 1) request a direct upload: attachmentId / uploadUrl / method PUT / headers / expiresAt.
 	status, body = h.call(t, http.MethodPost, base,
 		`{"fileName":"crash.log","contentType":"text/plain","sizeBytes":1200,"kind":"LOG"}`, tok)
 	if status != http.StatusOK {
@@ -192,7 +192,7 @@ func TestAttachmentUpload_V11(t *testing.T) {
 		t.Fatal("expiresAt 为空")
 	}
 
-	// 2) 详情 attachments[] 回显(不返回存储路径)。
+	// 2) the detail echoes attachments[] (no storage path returned).
 	status, body = h.call(t, http.MethodGet, "/v1/support/tickets/"+tkt.ID, "", tok)
 	if status != http.StatusOK {
 		t.Fatalf("detail status=%d", status)
@@ -223,7 +223,7 @@ func TestAttachmentUpload_V11(t *testing.T) {
 		t.Fatal("downloadUrl 应为预签名 URL")
 	}
 
-	// 3) 每工单 ≤ 3 附件:第 2/3 个成功(第 1 个已建),第 4 个 409 SUPPORT_ATTACHMENT_LIMIT。
+	// 3) at most 3 attachments per ticket: the 2nd/3rd succeed (the 1st already exists), the 4th gets 409 SUPPORT_ATTACHMENT_LIMIT.
 	for i, size := range []int{100, 200} {
 		req := `{"fileName":"shot` + string(rune('0'+i)) + `.png","contentType":"image/png","sizeBytes":` +
 			strconv.Itoa(size) + `,"kind":"IMAGE"}`
@@ -238,7 +238,7 @@ func TestAttachmentUpload_V11(t *testing.T) {
 		t.Fatalf("第 4 个: status=%d body=%s", st, b)
 	}
 
-	// 4) 单文件上限(契约缺省 10 MiB):413 SUPPORT_ATTACHMENT_TOO_LARGE。
+	// 4) single-file cap (contract default 10 MiB): 413 SUPPORT_ATTACHMENT_TOO_LARGE.
 	st, b = h.call(t, http.MethodPost, "/v1/support/tickets",
 		`{"title":"大文件","body":"超限"}`, tok)
 	if st != http.StatusOK {
@@ -258,7 +258,7 @@ func TestAttachmentUpload_V11(t *testing.T) {
 		t.Fatalf("超限: status=%d body=%s", st, b)
 	}
 
-	// 5) 已关闭工单:409 SUPPORT_TICKET_CLOSED。
+	// 5) closed ticket: 409 SUPPORT_TICKET_CLOSED.
 	if err := h.croupier.AgentClose(tkt.ID); err != nil {
 		t.Fatalf("AgentClose: %v", err)
 	}
@@ -268,7 +268,7 @@ func TestAttachmentUpload_V11(t *testing.T) {
 		t.Fatalf("已关闭: status=%d body=%s", st, b)
 	}
 
-	// 6) 他人工单:404 SUPPORT_TICKET_NOT_FOUND(不泄露存在性)。
+	// 6) someone else's ticket: 404 SUPPORT_TICKET_NOT_FOUND (no existence leak).
 	st, b = h.call(t, http.MethodPost, base,
 		`{"fileName":"hack.png","contentType":"image/png","sizeBytes":10}`,
 		h.guestToken(t, "att-dev-2"))
@@ -276,22 +276,22 @@ func TestAttachmentUpload_V11(t *testing.T) {
 		t.Fatalf("他人工单: status=%d body=%s", st, b)
 	}
 
-	// 7) contentType 越界:400 COMMON_INVALID_ARGUMENT。
+	// 7) contentType out of range: 400 COMMON_INVALID_ARGUMENT.
 	st, b = h.call(t, http.MethodPost, base,
 		`{"fileName":"x.exe","contentType":"application/x-executable","sizeBytes":10}`, tok)
 	if st != http.StatusBadRequest || !strings.Contains(b, "COMMON_INVALID_ARGUMENT") {
 		t.Fatalf("contentType 越界: status=%d body=%s", st, b)
 	}
-	// fileName 越界(>255)同样 400。
+	// fileName out of range (>255) is also 400.
 	st, b = h.call(t, http.MethodPost, base,
 		`{"fileName":"`+strings.Repeat("f", 256)+`","contentType":"image/png","sizeBytes":10}`, tok)
 	if st != http.StatusBadRequest || !strings.Contains(b, "COMMON_INVALID_ARGUMENT") {
 		t.Fatalf("fileName 越界: status=%d body=%s", st, b)
 	}
 
-	// 直传面未占网关流量:全测试只经附件端点申请,未发生对象 PUT 到网关。
+	// The direct-upload surface carries no gateway traffic: the whole test only requests through the attachment endpoints, no object PUT ever hits the gateway.
 	seen := map[string]bool{}
-	for _, b := range signer.bases { // 每附件签 PUT 与 GET 各一次,共 3 个 key
+	for _, b := range signer.bases { // sign one PUT and one GET per attachment, 3 keys in total
 		seen[b] = true
 	}
 	if len(signer.bases) != 6 || len(seen) != 3 {
@@ -299,7 +299,7 @@ func TestAttachmentUpload_V11(t *testing.T) {
 	}
 }
 
-// TestAttachmentSignerMissing_V11 未配置存储:fail-closed 501,不落登记。
+// TestAttachmentSignerMissing_V11: storage unconfigured -> fail-closed 501, nothing registered.
 func TestAttachmentSignerMissing_V11(t *testing.T) {
 	h := newAttachmentHarness(t, nil)
 	tok := h.guestToken(t, "att-dev-3")

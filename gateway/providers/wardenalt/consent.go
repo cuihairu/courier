@@ -1,8 +1,8 @@
-// consent.go consent 组实现(realname.md v1.1,F31)——与 warden 同契约异构:
-// 六态状态机、防回拨、VPC TTL 幂等、S2S 判定面、审计与 SSE 全部与 warden 同
-// 形状(一致性由 e2e/realname_conformance_test.go 的 consent 场景守护)。
-// 本实现的异构点:核验判定来自注入的托管服务(不解析证件号),但 consent 的
-// 判定输入是 declare-age 的直接出生日期入参,因此分档逻辑与 warden 重合。
+// consent.go consent group implementation (realname.md v1.1, F31) — same contract as warden, different internals:
+// the six-state machine, anti-rollback, VPC TTL idempotency, the S2S decision face, audit, and SSE all share warden's
+// shape (consistency is guarded by the consent scenarios of e2e/realname_conformance_test.go).
+// This implementation's heterogeneity point: verification verdicts come from the injected managed service (no ID-number parsing), but consent's
+// decision input is the declare-age birth-date argument directly, so the banding logic coincides with warden's.
 package wardenalt
 
 import (
@@ -19,10 +19,10 @@ import (
 	"github.com/cuihairu/courier/gateway/providers/router"
 )
 
-// EventConsentUpdated 同意状态变化推送事件名(契约 v1.1;同 config.updated 帧形状)。
+// EventConsentUpdated push event name for consent status changes (contract v1.1; the same frame shape as config.updated).
 const EventConsentUpdated = "realname.consent.updated"
 
-// 同意状态(契约 v1.1 六态;与 warden 同表)。
+// Consent state (contract v1.1's six states; same table as warden).
 const (
 	consentUndeclared    = "UNDECLARED"
 	consentAdult         = "ADULT"
@@ -32,14 +32,14 @@ const (
 	consentRevoked       = "REVOKED"
 )
 
-// S2S 判定动作(Provider 运维通道,契约外)。
+// S2S verdict action (provider ops channel, outside the contract).
 const (
 	consentVerdictGrant  = "grant"
 	consentVerdictDeny   = "deny"
 	consentVerdictRevoke = "revoke"
 )
 
-// ConsentConfig 同意阈值与 VPC 配置(零值字段走缺省;换法域 = 换配置)。
+// ConsentConfig consent thresholds and VPC configuration (zero-value fields use defaults; switching jurisdictions = switching config).
 type ConsentConfig struct {
 	MinimumAge        int
 	DigitalConsentAge int
@@ -47,7 +47,7 @@ type ConsentConfig struct {
 	RequestTTL        time.Duration
 }
 
-// withDefaults 缺省填充(返回副本,不改调用方配置)。
+// withDefaults fills in defaults (returns a copy and never mutates the caller's config).
 func (c ConsentConfig) withDefaults() *ConsentConfig {
 	out := c
 	if out.DigitalConsentAge <= 0 {
@@ -62,15 +62,15 @@ func (c ConsentConfig) withDefaults() *ConsentConfig {
 	return &out
 }
 
-// consentAuditAction S2S 判定动作 → 审计事件(契约 v1.1 逐字命名)。
+// consentAuditAction S2S verdict action → audit event (named verbatim in contract v1.1).
 var consentAuditAction = map[string]string{
 	consentVerdictGrant:  audit.AuditActionConsentGranted,
 	consentVerdictDeny:   audit.AuditActionConsentDenied,
 	consentVerdictRevoke: audit.AuditActionConsentRevoked,
 }
 
-// consentRank 严格度序(防回拨):ADULT < GRANTED < PENDING_PARENT < DENIED
-// = REVOKED;UNDECLARED 最松。
+// consentRank strictness order (anti-rollback): ADULT < GRANTED < PENDING_PARENT < DENIED
+// = REVOKED; UNDECLARED is the loosest.
 func consentRank(state string) int {
 	switch state {
 	case consentUndeclared:
@@ -88,9 +88,9 @@ func consentRank(state string) int {
 
 func consentTightens(from, to string) bool { return consentRank(to) >= consentRank(from) }
 
-// verdictTarget 家长判定目标态(与 warden 同策略):grant 自
-// PENDING_PARENT/DENIED/REVOKED;deny 自 PENDING_PARENT;revoke 自
-// GRANTED/PENDING_PARENT;同态幂等;ADULT/UNDECLARED 不适用。
+// verdictTarget parent verdict target state (same policy as warden): grant from
+// PENDING_PARENT/DENIED/REVOKED; deny from PENDING_PARENT; revoke from
+// GRANTED/PENDING_PARENT; same-state verdicts are idempotent; ADULT/UNDECLARED accept none.
 func verdictTarget(from, action string) (to string, ok bool) {
 	switch action {
 	case consentVerdictGrant:
@@ -112,7 +112,7 @@ func verdictTarget(from, action string) (to string, ok bool) {
 	return from, false
 }
 
-// --- wire DTO(与 warden 同形)---
+// --- wire DTO (same shape as warden) ---
 
 type consentStatusDTO struct {
 	State            string  `json:"state"`
@@ -140,7 +140,7 @@ func (p *Provider) consentGate(resp http.ResponseWriter, req *http.Request) bool
 	return false
 }
 
-// --- consent 玩家侧端点(v1.1,挂载 /v1/realname/consent/*)---
+// --- consent player-side endpoints (v1.1, mounted under /v1/realname/consent/*) ---
 
 func (p *Provider) handleConsentStatus(resp http.ResponseWriter, req *http.Request) {
 	if !p.consentGate(resp, req) {
@@ -171,8 +171,8 @@ func (p *Provider) handleDeclareAge(resp http.ResponseWriter, req *http.Request)
 		p.writeInvalid(resp, req, "birthDate required (YYYY-MM-DD)")
 		return
 	}
-	// 入参形状与口径校验挡在边缘(400,同 warden):core 报错语义是「调用失败」
-	// (计熔断),非法输入不能走那条路。
+	// Input shape and semantics validation stops at the edge (400, same as warden): the core's error semantics are "call failure"
+	// (counts toward the breaker); illegal input must not take that path.
 	if birth, err := time.Parse("2006-01-02", body.BirthDate); err != nil ||
 		birth.Year() < 1900 || birth.After(p.clock()) {
 		p.writeInvalid(resp, req, "birthDate out of range")
@@ -231,7 +231,7 @@ func (p *Provider) writeConsentStatus(resp http.ResponseWriter, out router.Conse
 	aggregation.WriteData(resp, d)
 }
 
-// --- S2S 判定端点(v1.1 Provider 运维通道,SDK 不得调用)---
+// --- S2S verdict endpoint (v1.1 provider ops channel; SDKs must not call it) ---
 
 func (p *Provider) handleConsentVerdict(resp http.ResponseWriter, req *http.Request) {
 	if !p.consentGate(resp, req) {
@@ -265,7 +265,7 @@ func (p *Provider) handleConsentVerdict(resp http.ResponseWriter, req *http.Requ
 	p.writeConsentStatus(resp, out)
 }
 
-// --- cloudCore:consent 状态机(与 warden core 同形状)---
+// --- cloudCore: consent state machine (same shape as the warden core) ---
 
 type consentRecord struct {
 	state            string
@@ -385,7 +385,7 @@ func (c *cloudCore) consentApplyVerdict(accountID, action string) (router.Consen
 	return out, true
 }
 
-// consentVerdict 阈值分档(判定输入 = birthDate + Provider 阈值配置)。
+// consentVerdict threshold banding (verdict inputs = birthDate + provider threshold config).
 func (c *cloudCore) consentVerdict(birth time.Time) string {
 	age := ageAt(birth, c.clock())
 	cc := c.consent
@@ -429,7 +429,7 @@ func (c *cloudCore) emitConsent(state string) {
 	c.notify(EventConsentUpdated, map[string]any{"state": state})
 }
 
-// ageAt 周岁(consent 阈值分档用;不解析证件号)。
+// ageAt age in full years (used for consent threshold banding; no ID-number parsing).
 func ageAt(birth, now time.Time) int {
 	age := now.Year() - birth.Year()
 	if now.Month() < birth.Month() ||

@@ -1,4 +1,4 @@
-// F36 跑马灯文本单测:仅 CRITICAL 进跑马灯;多条 "  |  " 连接;空/无命中返回 null。
+// F36 marquee-text unit tests: only CRITICAL entries enter the marquee; multiple rows joined with "  |  "; empty/no-match returns null.
 using System.Collections.Generic;
 using Courier.Service;
 using Courier.UI;

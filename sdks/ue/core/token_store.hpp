@@ -1,6 +1,6 @@
-// L2 Core:token 存储接口(cocos tokenStore.ts / unity ITokenStore 同构)。
-// 平台持久化实现(UE 侧平台安全存储)由 L3 适配器提供;MemoryTokenStore 供
-// 测试与无持久化场景。冷启动恢复 = load 有值即已认证。
+// L2 Core: token store interface (isomorphic to cocos tokenStore.ts / unity ITokenStore).
+// The platform persistence implementation (a UE-side platform secure store) is provided by the L3 adapter; MemoryTokenStore serves
+// tests and no-persistence scenarios. Cold-start recovery = load returning a value means authenticated.
 #ifndef COURIER_CORE_TOKEN_STORE_HPP
 #define COURIER_CORE_TOKEN_STORE_HPP
 
@@ -17,7 +17,7 @@ struct TokenStore {
     virtual void clear() = 0;
 };
 
-/// 内存实现(测试/无持久化场景;进程退出即失)。
+/// In-memory implementation (tests / no-persistence scenarios; lost on process exit).
 class MemoryTokenStore : public TokenStore {
 public:
     std::optional<SessionDto> load() override { return session_; }

@@ -1,4 +1,4 @@
-// password.go 凭证派生(PBKDF2-SHA256,与自建实现同族,安全口径一致)。
+// password.go credential derivation (PBKDF2-SHA256, same family as the self-built implementation, identical security posture).
 package accountalt
 
 import (
@@ -12,7 +12,7 @@ import (
 const saltLen = 16
 const hashLen = 32
 
-// hashPassword 派生 PBKDF2-HMAC-SHA256(salt 随机 16B);契约:禁止明文、禁止可逆。
+// hashPassword derives PBKDF2-HMAC-SHA256 (random 16B salt); contract: no plaintext, no reversible form.
 func hashPassword(password string, iterations int) (hash, salt []byte, err error) {
 	salt = make([]byte, saltLen)
 	if _, err := rand.Read(salt); err != nil {
@@ -25,7 +25,7 @@ func hashPassword(password string, iterations int) (hash, salt []byte, err error
 	return dk, salt, nil
 }
 
-// verifyPassword 常数时间比对。
+// verifyPassword constant-time comparison.
 func verifyPassword(password string, salt, want []byte, iterations int) bool {
 	got, err := pbkdf2.Key(sha256.New, password, salt, iterations, hashLen)
 	if err != nil {

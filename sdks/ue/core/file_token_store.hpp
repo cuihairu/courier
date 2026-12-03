@@ -1,7 +1,7 @@
-// L3 平台适配(UE 引擎无关持久化):TokenStore 的文件实现。
-// 会话落盘到接入方提供的文件读写面(引擎侧映射到平台安全存储目录,
-// 如 Saved/ 或用户偏好目录);损坏/不可读数据按「未认证」清场,不抛。
-// 纯 ISO C++17,无引擎依赖;文件 I/O 经注入的 FileSystem 接缝(引擎/测试各自实现)。
+// L3 platform adaptation (UE engine-independent persistence): a file-backed TokenStore.
+// The session is written to disk through a file read/write surface provided by the integrator (on the engine side it maps to the platform
+// secure storage directory, e.g. Saved/ or the user-preferences directory); corrupt/unreadable data is treated as "unauthenticated" and wiped, never thrown.
+// Pure ISO C++17 with no engine dependencies; file I/O goes through the injected FileSystem seam (implemented separately by the engine and tests).
 #ifndef COURIER_CORE_FILE_TOKEN_STORE_HPP
 #define COURIER_CORE_FILE_TOKEN_STORE_HPP
 
@@ -15,9 +15,9 @@
 
 namespace courier {
 
-/// 文件系统接缝(最小面;引擎侧按平台映射,测试用真实文件或内存 fake)。
-/// read_file 成功返回 true 且 out 填内容;失败返回 false(缺失/不可读 → 未认证)。
-/// write_file 覆盖写入;remove_file 删除(缺失视为成功)。
+/// File-system seam (minimal surface; the engine side maps it per platform, tests use real files or an in-memory fake).
+/// read_file returns true on success with out filled in, false on failure (missing/unreadable → unauthenticated).
+/// write_file overwrites; remove_file deletes (a missing file counts as success).
 struct FileSystem {
     virtual ~FileSystem() = default;
     virtual bool read_file(const std::string& path, std::string& out) = 0;
@@ -25,9 +25,9 @@ struct FileSystem {
     virtual bool remove_file(const std::string& path) = 0;
 };
 
-/// 会话形状校验(契约 auth.md 会话数据模型):合法会话必须为对象且五个
-/// 必填凭证/设备字段均为非空字符串——缺失/空串/非字符串即非会话。
-/// (load 用它区分「合法 JSON 但非会话对象」与真实会话;损坏数据按未认证清场。)
+/// Session shape validation (contract auth.md session data model): a valid session must be an object and all five
+/// mandatory credential/device fields must be non-empty strings — missing/empty-string/non-string means not a session.
+/// (load uses it to distinguish "valid JSON but not a session object" from a real session; corrupt data is wiped as unauthenticated.)
 inline bool is_session_dto(const json::Value& v) {
     if (!v.is_object()) {
         return false;
@@ -43,7 +43,7 @@ inline bool is_session_dto(const json::Value& v) {
     return true;
 }
 
-/// 文件持久化 TokenStore(经注入 FileSystem;JSON 序列化整会话;clear 即删文件)。
+/// File-persisted TokenStore (through the injected FileSystem; the whole session is JSON-serialized; clear deletes the file).
 class FileTokenStore : public TokenStore {
 public:
     FileTokenStore(FileSystem* fs, std::string path,
@@ -53,7 +53,7 @@ public:
     std::optional<SessionDto> load() override {
         std::string raw;
         if (fs_ == nullptr || !fs_->read_file(path_, raw) || raw.empty()) {
-            return std::nullopt;  // 缺失/不可读:按未认证
+            return std::nullopt;  // missing/unreadable: treated as unauthenticated
         }
         json::Value v;
         std::string err;
@@ -64,7 +64,7 @@ public:
             return std::nullopt;
         }
         if (!is_session_dto(v)) {
-            // 合法 JSON 但非会话对象(字符串/数字/数组/`{}`/缺字段/空 token):按未认证清场。
+            // valid JSON but not a session object (string/number/array/`{}`/missing fields/empty token): wiped as unauthenticated.
             if (!fs_->remove_file(path_)) {
                 report_error("load: non-session clear failed for " + path_);
             }

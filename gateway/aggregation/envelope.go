@@ -1,8 +1,8 @@
-// Package aggregation 按契约输出响应信封(源:docs/contract/primitives.md、errors.md)。
+// Package aggregation emits contract-shaped response envelopes (source: docs/contract/primitives.md, errors.md).
 //
-// 成功 {"data":...};失败 {"error":{code,message,retryable},"traceId":...};二者互斥。
-// 错误码 → HTTP/retryable 映射转录自 docs/contract/errors.md v1 冻结表,
-// 域业务码随该域契约冻结时在 codeTable 登记。
+// Success {"data":...}; failure {"error":{code,message,retryable},"traceId":...}; the two are mutually exclusive.
+// The code → HTTP/retryable mapping is transcribed from the frozen table in docs/contract/errors.md v1;
+// domain business codes are registered in codeTable as each domain contract freezes.
 package aggregation
 
 import (
@@ -10,7 +10,7 @@ import (
 	"net/http"
 )
 
-// 契约冻结错误码(源:docs/contract/errors.md 错误码表 v1)。
+// Contract-frozen error codes (source: docs/contract/errors.md error table v1).
 const (
 	CodeInternal           = "COMMON_INTERNAL"
 	CodeInvalidArgument    = "COMMON_INVALID_ARGUMENT"
@@ -41,8 +41,8 @@ const (
 	CodeOauthIdentityInvalid = "OAUTH_IDENTITY_INVALID" // v6,oauth.md v1
 	CodeOauthIdentityTaken   = "OAUTH_IDENTITY_TAKEN"
 
-	CodeSupportAttachmentTooLarge = "SUPPORT_ATTACHMENT_TOO_LARGE" // v7,support.md 附件
-	CodeSupportAttachmentLimit    = "SUPPORT_ATTACHMENT_LIMIT"     // v7,support.md 附件
+	CodeSupportAttachmentTooLarge = "SUPPORT_ATTACHMENT_TOO_LARGE" // v7,support.md attachment
+	CodeSupportAttachmentLimit    = "SUPPORT_ATTACHMENT_LIMIT"     // v7,support.md attachment
 
 	CodeSupportPenaltyNotFound = "SUPPORT_PENALTY_NOT_FOUND" // v8,support.md F45
 	CodeSupportAppealExists    = "SUPPORT_APPEAL_EXISTS"     // v8,support.md F45
@@ -68,13 +68,13 @@ const (
 	CodeCdkExhausted = "CDK_EXHAUSTED"  // v9,cdk.md
 )
 
-// codeSpec 冻结映射:code → HTTP 状态 + retryable。
+// codeSpec is the frozen mapping: code → HTTP status + retryable.
 type codeSpec struct {
 	status    int
 	retryable bool
 }
 
-// codeTable 转录自 docs/contract/errors.md 错误码表 v1;表内 code 语义冻结。
+// codeTable is transcribed from the docs/contract/errors.md error table v1; the semantics of the codes are frozen.
 var codeTable = map[string]codeSpec{
 	CodeInternal:           {http.StatusInternalServerError, true},
 	CodeInvalidArgument:    {http.StatusBadRequest, false},
@@ -132,28 +132,28 @@ var codeTable = map[string]codeSpec{
 	CodeCdkExhausted: {http.StatusConflict, false},
 }
 
-// Error 契约错误体(errors.md「错误体」)。
+// Error is the contract error body (errors.md "error body").
 type Error struct {
 	Code      string `json:"code"`
 	Message   string `json:"message"`
 	Retryable bool   `json:"retryable"`
 }
 
-// failureEnvelope 失败信封:仅 error + traceId,与 data 互斥。
+// failureEnvelope is the failure envelope: only error + traceId, mutually exclusive with data.
 type failureEnvelope struct {
 	Error   Error  `json:"error"`
 	TraceID string `json:"traceId"`
 }
 
-// WriteData 写成功信封:{"data":...}(primitives.md「成功响应只有 data」)。
-// data 为 nil 时输出 {"data":null} 以外的空对象语义由调用方负责(传 struct{}{} 即 {})。
+// WriteData writes the success envelope: {"data":...} (primitives.md "a success response carries only data").
+// When data is nil the output is {"data":null}; any other empty-object semantics are the caller's job (struct{}{} gives {}).
 func WriteData(w http.ResponseWriter, data any) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": data})
 }
 
-// WriteError 写失败信封:{"error":{code,message,retryable},"traceId":...},
-// HTTP 状态与 retryable 由 codeTable 冻结映射决定;未登记的 code 保守按 500 处理。
-// traceId 必填:契约要求失败响应 body 必带 32-hex traceId。
+// WriteError writes the failure envelope: {"error":{code,message,retryable},"traceId":...};
+// the HTTP status and retryable come from the frozen codeTable mapping; unregistered codes default conservatively to 500.
+// traceId is mandatory: the contract requires every failure response body to carry a 32-hex traceId.
 func WriteError(w http.ResponseWriter, traceID, code, message string) {
 	spec, ok := codeTable[code]
 	if !ok {
@@ -168,7 +168,7 @@ func WriteError(w http.ResponseWriter, traceID, code, message string) {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	body, err := json.Marshal(v)
 	if err != nil {
-		// 信封只含字符串/布尔,marshal 不应失败;兜底写裸 500。
+		// The envelope holds only strings/booleans, so marshal should not fail; fallback: write a bare 500.
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"error":{"code":"COMMON_INTERNAL","message":"marshal failed","retryable":true},"traceId":""}`))
@@ -179,7 +179,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_, _ = w.Write(body)
 }
 
-// CodeError 契约错误(携带冻结错误码);调用方在写响应信封前可判定其 Code。
+// CodeError is a contract error (carrying a frozen error code); callers can inspect its Code before writing the envelope.
 type CodeError struct{ Code string }
 
 func (e *CodeError) Error() string { return e.Code }
