@@ -245,17 +245,21 @@ func (p *SupportProvider) AgentClose(ticketID string) error {
 }
 
 // AddFAQ admin plane: add a knowledge entry.
-func (p *SupportProvider) AddFAQ(question, answer string, keywords []string) faqDTO {
+func (p *SupportProvider) AddFAQ(question, answer string, keywords []string) (faqDTO, error) {
+	faqID, err := newUUIDv7(p.clock())
+	if err != nil {
+		return faqDTO{}, err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	f := faqRecord{
-		id:       "faq_" + newUUIDv7(p.clock()),
+		id:       "faq_" + faqID,
 		question: question,
 		answer:   answer,
 		keywords: keywords,
 	}
 	p.faqs = append(p.faqs, f)
-	return faqDTO{ID: f.id, Question: f.question, Answer: f.answer, Keywords: f.keywords}
+	return faqDTO{ID: f.id, Question: f.question, Answer: f.answer, Keywords: f.keywords}, nil
 }
 
 // ServeHTTP dispatches /v1/support/* (all require Bearer).
@@ -530,8 +534,12 @@ func (p *SupportProvider) createTicket(owner, title, body, category string, cont
 		category = "OTHER"
 	}
 	now := p.clock()
+	ticketID, err := newUUIDv7(now)
+	if err != nil {
+		return Ticket{}, err
+	}
 	rec := &ticketRecord{
-		id:        "tkt_" + newUUIDv7(now),
+		id:        "tkt_" + ticketID,
 		owner:     owner,
 		title:     title,
 		status:    "OPEN",

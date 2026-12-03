@@ -343,7 +343,12 @@ func (c *cloudCore) RequestParentConsent(accountID string) (router.ConsentReques
 		c.mu.Unlock()
 		return out, nil
 	}
-	rec.requestID = newUUIDv7(now)
+	reqID, err := newUUIDv7(now)
+	if err != nil {
+		c.mu.Unlock()
+		return router.ConsentRequestOutcome{}, err
+	}
+	rec.requestID = reqID
 	rec.requestExpiresAt = now.Add(c.consent.RequestTTL)
 	out := router.ConsentRequestOutcome{State: rec.state, RequestID: rec.requestID,
 		ExpiresAt: rec.requestExpiresAt, HasRequest: true}

@@ -179,8 +179,12 @@ func (s *Store) Options() Options { return s.opts }
 
 func (s *Store) now() time.Time { return s.opts.Clock() }
 
-func (s *Store) newID(prefix string, t time.Time) string {
-	return prefix + newUUIDv7(t)
+func (s *Store) newID(prefix string, t time.Time) (string, error) {
+	id, err := newUUIDv7(t)
+	if err != nil {
+		return "", err
+	}
+	return prefix + id, nil
 }
 
 // --- accounts ---
@@ -197,7 +201,10 @@ func (s *Store) CreateEmailAccount(email, password string) (accountRow, error) {
 	if err != nil {
 		return accountRow{}, err
 	}
-	id := s.newID("acc_", t)
+	id, err := s.newID("acc_", t)
+	if err != nil {
+		return accountRow{}, err
+	}
 	s.accounts[id] = &accountRow{id: id, typ: AccountEmail, email: email, status: StatusActive, createdAt: t, updatedAt: t}
 	s.emailIndex[email] = id
 	s.credentials[id] = &credentialRow{
@@ -221,7 +228,10 @@ func (s *Store) EnsureGuestAccount(deviceID, platform string) (acc accountRow, e
 		}
 	}
 	t := s.now()
-	id := s.newID("acc_", t)
+	id, err := s.newID("acc_", t)
+	if err != nil {
+		return accountRow{}, false, err
+	}
 	row := &accountRow{id: id, typ: AccountGuest, status: StatusActive, createdAt: t, updatedAt: t}
 	s.accounts[id] = row
 	if _, err := s.bindDeviceLocked(row, deviceID, platform, t); err != nil {
@@ -316,8 +326,12 @@ func (s *Store) bindDeviceLocked(acc *accountRow, deviceID, platform string, t t
 	if s.countDevicesLocked(acc.id) >= s.opts.MaxDevices {
 		return deviceRow{}, ErrDeviceLimit
 	}
+	devID, err := s.newID("dev_", t)
+	if err != nil {
+		return deviceRow{}, err
+	}
 	d := &deviceRow{
-		id: s.newID("dev_", t), accountID: acc.id,
+		id: devID, accountID: acc.id,
 		deviceID: deviceID, platform: platform,
 		createdAt: t, lastSeenAt: t,
 	}
@@ -413,8 +427,12 @@ func (s *Store) CreateSession(accountID, gameID, env, deviceID string) (sess ses
 	if err != nil {
 		return sessionRow{}, "", "", err
 	}
+	sessID, err := s.newID("ses_", t)
+	if err != nil {
+		return sessionRow{}, "", "", err
+	}
 	row := &sessionRow{
-		id:               s.newID("ses_", t),
+		id:               sessID,
 		accountID:        accountID,
 		gameID:           gameID,
 		env:              env,
@@ -701,7 +719,10 @@ func (s *Store) CreateOAuth(provider, subject, deviceID, platform string) (oauth
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.now()
-	id := s.newID("acc_", t)
+	id, err := s.newID("acc_", t)
+	if err != nil {
+		return oauth.Account{}, err
+	}
 	acc := &accountRow{id: id, typ: AccountOauth, status: StatusActive, createdAt: t, updatedAt: t}
 	s.accounts[id] = acc
 	if err := s.identities.Bind(id, provider, subject); err != nil {

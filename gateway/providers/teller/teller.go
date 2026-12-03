@@ -535,7 +535,14 @@ func (p *PaymentsProvider) handleCreateOrder(w http.ResponseWriter, r *http.Requ
 	p.mu.Lock()
 	// The ID is generated and checked for collision inside the lock, atomic with persistence (audit 2026-10-18 table 1 #5: the old hexfnv 16-hex
 	// could collide and overwrite an existing order; with UUIDv7 + the collision check overwriting is impossible).
-	o.ID = p.nextOrderID(now)
+	oid, err := p.nextOrderID(now)
+	if err != nil {
+		p.mu.Unlock()
+		aggregation.WriteError(w, middleware.TraceID(r.Context()),
+			aggregation.CodeInternal, "internal error")
+		return
+	}
+	o.ID = oid
 	p.orders[o.ID] = o
 	p.byOwner[o.Owner] = append(p.byOwner[o.Owner], o.ID)
 	dto := orderDTOOf(o, true) // response snapshot taken inside the lock (audit 2026-11-11 P1: reading order fields after Unlock races with callback writes from another endpoint)
@@ -707,14 +714,22 @@ func hexfnv(t time.Time, seed string) string {
 // nextOrderID generates an unclaimed order ID (UUIDv7, contract payment.md "Order IDs";
 // audit remediation 2026-10-18 table 1 #5). Must be called holding p.mu; the retry is only a fallback — with UUIDv7's
 // 74 random bits, collision probability is negligible.
-func (p *PaymentsProvider) nextOrderID(t time.Time) string {
+func (p *PaymentsProvider) nextOrderID(t time.Time) (string, error) {
 	for i := 0; i < 5; i++ {
-		id := "order_" + newUUIDv7(t)
+		raw, err := newUUIDv7(t)
+		if err != nil {
+			return "", err
+		}
+		id := "order_" + raw
 		if _, exists := p.orders[id]; !exists {
-			return id
+			return id, nil
 		}
 	}
-	return "order_" + newUUIDv7(t.Add(time.Millisecond)) // theoretically unreachable; never overwrites
+	raw, err := newUUIDv7(t.Add(time.Millisecond))
+	if err != nil {
+		return "", err
+	}
+	return "order_" + raw, nil // theoretically unreachable; never overwrites
 }
 
 // ---- wire DTO (contract data model, camelCase; default boundary outputs null / omits the field) ----

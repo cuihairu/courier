@@ -361,7 +361,9 @@ func TestAnnouncementDetailAndSupportFAQ_ContractEndpoints(t *testing.T) {
 	}
 
 	// support FAQ: keyword search hits the items injected via AddFAQ.
-	h.croupier.AddFAQ("如何充值", "在商城页点击充值按钮", []string{"充值", "商城"})
+	if _, err := h.croupier.AddFAQ("如何充值", "在商城页点击充值按钮", []string{"充值", "商城"}); err != nil {
+		t.Fatalf("add faq: %v", err)
+	}
 	status, body = h.scopeGet(t, "/v1/support/faq?keyword=%E5%85%85%E5%80%BC", token)
 	if status != http.StatusOK {
 		t.Fatalf("faq status = %d, body = %s", status, body)

@@ -337,8 +337,12 @@ func TestContextValidation(t *testing.T) {
 func TestFAQ_MatchAndValidation(t *testing.T) {
 	p, cur := harness(t, nil)
 	_ = cur
-	p.AddFAQ("如何充值", "前往商店", []string{"充值", "recharge"})
-	p.AddFAQ("如何退款", "联系客服", []string{"refund"})
+	if _, err := p.AddFAQ("如何充值", "前往商店", []string{"充值", "recharge"}); err != nil {
+		t.Fatalf("add faq: %v", err)
+	}
+	if _, err := p.AddFAQ("如何退款", "联系客服", []string{"refund"}); err != nil {
+		t.Fatalf("add faq: %v", err)
+	}
 	// keyword hits a question.
 	if rec := call(t, p, http.MethodGet, "/v1/support/faq?keyword=%E5%85%85%E5%80%BC", ""); rec.Code != 200 ||
 		!strings.Contains(rec.Body.String(), "如何充值") {

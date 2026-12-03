@@ -126,7 +126,14 @@ func (p *SupportProvider) handleRequestUpload(w http.ResponseWriter, r *http.Req
 
 	ttl := p.attachmentTTL()
 	now := p.clock()
-	recID := "att_" + newUUIDv7(now)
+	attID, err := newUUIDv7(now)
+	if err != nil {
+		p.mu.Unlock()
+		p.writeError(w, middleware.TraceID(r.Context()),
+			aggregation.CodeInternal, "internal error")
+		return
+	}
+	recID := "att_" + attID
 	// the storage key carries an account-isolation segment: players see only their own ticket attachments; the agent side goes through the admin plane.
 	base := "support/uploads/" + rec.owner + "/" + recID
 	upURL, upHeaders := p.signer.SignPresign(base, ttl)

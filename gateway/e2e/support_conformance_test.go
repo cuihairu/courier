@@ -288,10 +288,14 @@ func (h *supportHarness) agentClose(t *testing.T, useAlt bool, ticketID string) 
 func (h *supportHarness) addFAQ(t *testing.T, useAlt bool, question, answer string, keywords []string) {
 	t.Helper()
 	if useAlt {
-		h.alt.AddFAQ(question, answer, keywords)
+		if _, err := h.alt.AddFAQ(question, answer, keywords); err != nil {
+			t.Fatalf("add faq: %v", err)
+		}
 		return
 	}
-	h.coup.AddFAQ(question, answer, keywords)
+	if _, err := h.coup.AddFAQ(question, answer, keywords); err != nil {
+		t.Fatalf("add faq: %v", err)
+	}
 }
 
 // createTicket files a ticket and returns its id.

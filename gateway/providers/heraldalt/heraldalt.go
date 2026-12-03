@@ -150,9 +150,13 @@ func (p *Provider) Publish(title, body, severity string, startAt, endAt *time.Ti
 		return Announcement{}, errInvalid("endAt 早于 startAt")
 	}
 
+	annID, err := newUUIDv7(p.clock())
+	if err != nil {
+		return Announcement{}, err
+	}
 	p.mu.Lock()
 	a := Announcement{
-		ID:          "ann_" + newUUIDv7(p.clock()),
+		ID:          "ann_" + annID,
 		Title:       title,
 		Body:        body,
 		Severity:    severity,

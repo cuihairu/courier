@@ -118,7 +118,13 @@ func (p *SupportProvider) handleReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := p.clock()
-	recID := "rpt_" + newUUIDv7(now)
+	reportID, err := newUUIDv7(now)
+	if err != nil {
+		p.writeError(w, middleware.TraceID(r.Context()),
+			aggregation.CodeInternal, "internal error")
+		return
+	}
+	recID := "rpt_" + reportID
 	p.mu.Lock()
 	p.reports = append(p.reports, reportRecord{
 		id: recID, owner: id.AccountID,

@@ -161,9 +161,13 @@ func (p *Provider) Publish(owner, title, body string, attachments []Attachment, 
 			return Mail{}, errInvalid("attachment 须 id/type/amount>=0")
 		}
 	}
+	mailID, err := newUUIDv7(p.clock())
+	if err != nil {
+		return Mail{}, err
+	}
 	p.mu.Lock()
 	m := Mail{
-		ID: "mail_" + newUUIDv7(p.clock()), Owner: owner, Title: title, Body: body,
+		ID: "mail_" + mailID, Owner: owner, Title: title, Body: body,
 		Attachments: attachments, CreatedAt: p.clock(), ExpiresAt: expiresAt,
 	}
 	p.byID[m.ID] = m
@@ -415,13 +419,11 @@ func (e invalidError) Error() string { return string(e) }
 func errInvalid(msg string) error { return invalidError(msg) }
 
 // newUUIDv7 generates an RFC 9562 UUIDv7 (time-ordered; contract mail.md "ID").
-func newUUIDv7(t time.Time) string {
+// Entropy failure returns an error, never a zero-fill degrade (audit 2026-12-03).
+func newUUIDv7(t time.Time) (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		// crypto/rand being unavailable is a fatal environment problem; degrade to a zero base while keeping the shape.
-		for i := range b {
-			b[i] = 0
-		}
+		return "", fmt.Errorf("uuidv7: crypto/rand: %w", err)
 	}
 	ms := t.UnixMilli()
 	b[0] = byte(ms >> 40)
@@ -432,5 +434,5 @@ func newUUIDv7(t time.Time) string {
 	b[5] = byte(ms)
 	b[6] = (b[6] & 0x0f) | 0x70 // version 7
 	b[8] = (b[8] & 0x3f) | 0x80 // variant 10xx
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
