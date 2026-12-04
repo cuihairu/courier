@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// fakeHandler 可配置健康状态的测试 Handler。
+// fakeHandler is a test Handler with a configurable health state.
 type fakeHandler struct {
 	name    string
 	cap     Capability
@@ -69,7 +69,7 @@ func TestRegister(t *testing.T) {
 		if err := reg.Register(&fakeHandler{name: "", cap: CapSupport}); err == nil {
 			t.Fatal("空名注册应报错")
 		}
-		if err := reg.Register(nil); err == nil { //nolint:staticcheck // 显式测 nil 接口
+		if err := reg.Register(nil); err == nil { //nolint:staticcheck // explicitly testing a nil interface
 			t.Fatal("nil 注册应报错")
 		}
 	})
@@ -92,7 +92,7 @@ func TestChain(t *testing.T) {
 			Primary:   "herald",
 			Fallbacks: []string{"backup", "missing"},
 		}))
-		want := []string{"herald", "backup"} // 未注册的 missing 静默跳过
+		want := []string{"herald", "backup"} // the unregistered "missing" is skipped silently
 		if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 			t.Fatalf("chain = %v, 期望 %v", got, want)
 		}

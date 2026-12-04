@@ -1,8 +1,8 @@
 import { defineConfig } from 'vitepress'
 
 export default defineConfig({
-  // 官方 i18n：root = English（根路径），zh = 简体中文（/zh/）。
-  // 中文源文档位于 docs/zh/，英文源文档位于 docs/（由 *.en.md 提为根路径）。
+  // Official i18n: root = English (root paths), zh = Simplified Chinese (/zh/).
+  // Chinese source docs live in docs/zh/, English sources in docs/ (promoted from *.en.md to root paths).
   locales: {
     root: { label: 'English', lang: 'en' },
     zh: {

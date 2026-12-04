@@ -8,33 +8,35 @@ import (
 	"sync"
 )
 
-// Handler 能力域处理器:经 Register 挂进注册表,以 /v1/{capability}/ 为前缀服务。
+// Handler is a capability-domain processor: mounted into the registry via Register, serving under the /v1/{capability}/ prefix.
 //
-// 治理语义(docs/architecture.md「Provider 治理」):请求分发时沿降级链逐个
-// HealthCheck,失败则尝试下一个;健康缓存与熔断自批次 7 实现,批次 2 为逐请求探活。
+// Governance semantics (docs/architecture.md, "Provider governance"): on dispatch the request walks the
+// degrade chain HealthCheck-ing each provider in turn and falls through to the next one on failure;
+// the health cache and the breaker date from batch 7, batch 2 probed per request.
 type Handler interface {
-	// Name 供应商标识(如 "herald"),注册表内唯一。
+	// Name is the provider identifier (e.g. "herald"), unique within the registry.
 	Name() string
-	// Capability 能力域;同一能力可注册多个 Handler(primary + fallbacks)。
+	// Capability is the capability domain; one capability may register several Handlers (primary + fallbacks).
 	Capability() Capability
-	// HealthCheck 单次可用性探测;不可用返回非 nil error。
+	// HealthCheck is a single availability probe; return a non-nil error when unavailable.
 	HealthCheck(ctx context.Context) error
-	// ServeHTTP 服务 /v1/{capability}/ 下的请求(Path 中保留能力域前缀)。
+	// ServeHTTP serves requests under /v1/{capability}/ (the capability prefix stays in the Path).
 	ServeHTTP(w http.ResponseWriter, r *http.Request)
 }
 
-// ErrDuplicateName 同名 Provider 重复注册(首注册者保留)。
+// ErrDuplicateName is returned when a Provider registers under an already-registered name (the first registration wins).
 var ErrDuplicateName = errors.New("providers: 重复注册同名 Provider")
 
-// Registry Provider 注册表:实现方通过 Register 挂入(默认供应商、自建、第三方同一入口),
-// 路由装配只认注册表 + 配置,不感知具体供应商。
+// Registry is the Provider registry: implementers mount in via Register (default providers, self-built,
+// and third-party share the same entry point); route assembly only sees the registry plus config,
+// it knows nothing about specific providers.
 type Registry struct {
 	mu     sync.RWMutex
 	byName map[string]Handler
 	byCap  map[Capability][]Handler
 }
 
-// NewRegistry 空注册表。
+// NewRegistry returns an empty registry.
 func NewRegistry() *Registry {
 	return &Registry{
 		byName: make(map[string]Handler),
@@ -42,7 +44,8 @@ func NewRegistry() *Registry {
 	}
 }
 
-// Register 挂入一个 Handler。同名重复注册报错;同能力多注册即降级链候选。
+// Register mounts a Handler. A duplicate name is an error; several registrations for one
+// capability become that capability's degrade-chain candidates.
 func (r *Registry) Register(h Handler) error {
 	if h == nil {
 		return errors.New("providers: 注册 nil Handler")
@@ -61,7 +64,7 @@ func (r *Registry) Register(h Handler) error {
 	return nil
 }
 
-// Lookup 按供应商名查询。
+// Lookup queries a Handler by provider name.
 func (r *Registry) Lookup(name string) (Handler, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -69,9 +72,10 @@ func (r *Registry) Lookup(name string) (Handler, bool) {
 	return h, ok
 }
 
-// Chain 解析某能力域的降级链:primary + fallbacks[](保序、去重),
-// 过滤注册表中不存在的名字(未接入的供应商静默跳过,不残废);
-// Disabled 或无任何已注册候选 → nil(能力未配置,返回 COMMON_CAPABILITY_DISABLED)。
+// Chain resolves a capability domain's degrade chain: primary + fallbacks[] (order kept,
+// duplicates dropped), filtering names absent from the registry (not-yet-integrated providers are
+// skipped silently rather than left broken);
+// Disabled or no registered candidate at all -> nil (capability unconfigured, returns COMMON_CAPABILITY_DISABLED).
 func (r *Registry) Chain(cap Capability, cfg CapabilityConfig) []Handler {
 	if cfg.Disabled {
 		return nil
@@ -104,7 +108,7 @@ func (r *Registry) Chain(cap Capability, cfg CapabilityConfig) []Handler {
 	return chain
 }
 
-// CapabilityHandlers 查询某能力域的全部已注册 Handler(测试与运维观测用)。
+// CapabilityHandlers returns every Handler registered for a capability domain (for tests and ops observation).
 func (r *Registry) CapabilityHandlers(cap Capability) []Handler {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

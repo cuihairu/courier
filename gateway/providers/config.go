@@ -5,26 +5,26 @@ import (
 	"fmt"
 )
 
-// CapabilityConfig 配置驱动路由表的一行:primary + 降级链 fallbacks[]
-// (架构:docs/architecture.md「Provider 治理」)。
+// CapabilityConfig is one row of the config-driven routing table: primary plus the degrade chain fallbacks[]
+// (architecture: docs/architecture.md, "Provider governance").
 //
-//   - Primary   首选 Provider 名;为空 = 未配置。
-//   - Fallbacks 降级链,按序尝试(运行时热重载与熔断自批次 7 实现)。
-//   - Disabled  显式关闭,与未配置同样返回 COMMON_CAPABILITY_DISABLED。
+//   - Primary   preferred Provider name; empty = not configured.
+//   - Fallbacks degrade chain, tried in order (runtime hot reload and the breaker have existed since batch 7).
+//   - Disabled  explicitly closed; answers COMMON_CAPABILITY_DISABLED just like an unconfigured domain.
 type CapabilityConfig struct {
 	Primary   string   `json:"primary,omitempty"`
 	Fallbacks []string `json:"fallbacks,omitempty"`
 	Disabled  bool     `json:"disabled,omitempty"`
 }
 
-// Config 路由表:能力域 → Provider 链配置。nil = 全部未配置(全部能力降级)。
+// Config is the routing table: capability domain -> Provider chain config. nil = nothing configured (every capability degrades).
 type Config map[Capability]CapabilityConfig
 
-// LoadConfig 解析 JSON 路由表,例:
+// LoadConfig parses the JSON routing table, for example:
 //
 //	{"announcements":{"primary":"herald","fallbacks":["custom"]},"payments":{"disabled":true}}
 //
-// 未知能力域或空 Provider 名视为错误(防配置键拼错静默失效)。
+// An unknown capability domain or an empty Provider name is an error (guards against a mistyped config key failing silently).
 func LoadConfig(data []byte) (Config, error) {
 	var raw map[string]CapabilityConfig
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -41,12 +41,12 @@ func LoadConfig(data []byte) (Config, error) {
 			return nil, fmt.Errorf("providers: 未知能力域 %q", name)
 		}
 		if cc.Disabled {
-			// 显式关闭无需 primary(关闭态不需要供应商)。
+			// Explicitly disabled needs no primary (the disabled state needs no provider).
 			cfg[cap] = cc
 			continue
 		}
 		if cc.Primary == "" && len(cc.Fallbacks) == 0 {
-			// 空配置无意义,视为未配置(等价于缺席该键)。
+			// An empty config is meaningless and counts as not configured (equivalent to the key being absent).
 			continue
 		}
 		if cc.Primary == "" {
