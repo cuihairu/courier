@@ -199,6 +199,7 @@ Local gates (run all green before commit):
 
 ```text
 go test -race ./...                # root module: contractgen + packcheck + tsync
+go run ./tools/contractgen         # generated contract sources must match the fixtures (check mode)
 (cd gateway && go test -race ./...)  # gateway module: all providers + e2e
 (cd gateway && go vet ./...)       # copylocks etc. beyond go test's default vet
 gofmt -l . ; (cd gateway && gofmt -l .)  # both modules must print nothing

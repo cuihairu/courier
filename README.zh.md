@@ -187,6 +187,7 @@ tools/      仓库门禁:contractgen(契约测试骨架)、packcheck(UPM 结构)
 
 ```text
 go test -race ./...                # 根模块:contractgen + packcheck + tsync
+go run ./tools/contractgen         # 生成物必须与 fixtures 一致(校验模式)
 (cd gateway && go test -race ./...)  # gateway 模块:全部 Provider + e2e
 (cd gateway && go vet ./...)       # copylocks 等(go test 默认 vet 子集之外)
 gofmt -l . ; (cd gateway && gofmt -l .)  # 双模块必须零输出

@@ -34,7 +34,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Test gate: the exact tests.yml surface (root tools + gofmt + vet + gateway
+  # Test gate: the exact tests.yml surface (root tools + contractgen generated-source check + gofmt + vet + gateway
   # -race + govulncheck + three node SDK suites + unity dotnet + ue headless +
   # six-end examples e2e vs a locally booted gateway), plus the 48h freshness
   # gate (custos pattern): a scheduled wake with no new commit on origin/main
@@ -74,6 +74,9 @@ jobs:
       - name: root module tools
         if: steps.fresh.outputs.fresh == 'true'
         run: go test -race ./tools/...
+      - name: contractgen generated-source check
+        if: steps.fresh.outputs.fresh == 'true'
+        run: go run ./tools/contractgen
       - name: gofmt (root + gateway)
         if: steps.fresh.outputs.fresh == 'true'
         run: |

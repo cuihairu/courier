@@ -2,6 +2,7 @@
 #
 # Covers: Go (gateway module + root module tools: contractgen/packcheck/tsync, all with -race; plus a govulncheck
 # reachability scan over both modules, which needs network to fetch the vuln DB -- zero third-party deps in-repo, the only supply-chain surface is the Go stdlib/toolchain),
+# the contractgen generated-source round-trip (repo-wide check mode, so a hand-edited generated file or a drifted fixture goes red),
 # Node 24 native TS
 # (cocos / miniprogram / laybox, zero-dep node --test), UE (ISO C++17
 # standalone compilation, g++ with no engine dependency), the four Unity pure-logic dotnet projects (dotnet test,
@@ -54,6 +55,8 @@ jobs:
           go-version-file: go.mod
       - name: root module tools
         run: go test -race ./tools/...
+      - name: contractgen generated-source check
+        run: go run ./tools/contractgen
       - name: gofmt (root + gateway)
         run: |
           drift=$(gofmt -l . ; cd gateway && gofmt -l .)
